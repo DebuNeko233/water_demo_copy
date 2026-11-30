@@ -13,6 +13,22 @@ PAIRS = ((1, 2), (3, 4), (5, 6))
 
 
 @dataclass(frozen=True)
+class BaselineROI:
+    x: int
+    y: int
+    width: int
+    height: int
+    reference_y: int
+
+    def __post_init__(self):
+        if any(type(v) is not int for v in vars(self).values()):
+            raise ValueError("Baseline coordinates must be integer source pixels")
+        if not (self.x >= 0 and self.y >= 0 and self.width >= 16 and self.height >= 8
+                and self.y <= self.reference_y < self.y + self.height):
+            raise ValueError("Invalid baseline ROI")
+
+
+@dataclass(frozen=True)
 class WaveLayout:
     width: int
     height: int
@@ -23,9 +39,10 @@ class WaveLayout:
     outer_half_width: int
     inner_half_width: int
     top_half_width: int
+    baseline: BaselineROI | None = None
 
     def __post_init__(self):
-        if any(type(v) is not int for v in vars(self).values()):
+        if any(type(v) is not int for k, v in vars(self).items() if k != 'baseline'):
             raise ValueError("Layout coordinates must be integer source pixels")
         if not (1 <= self.width <= 4096 and 1 <= self.height <= 4096
                 and self.width * self.height <= 4_194_304):
@@ -38,6 +55,9 @@ class WaveLayout:
                 and 8 <= self.top_half_width <= self.outer_half_width
                 and self.outer_half_width <= min(self.center_x, self.width - self.center_x)):
             raise ValueError("Invalid horizontal bounds")
+        r = self.baseline
+        if r is not None and (not isinstance(r, BaselineROI) or r.x+r.width > self.width or r.y+r.height > self.height):
+            raise ValueError("Baseline ROI outside source image")
 
     def rectangles(self):
         c, t, s, b = self.center_x, self.top_y, self.split_y, self.bottom_y
@@ -66,6 +86,7 @@ class WaveSettings:
     green_margin: int = 28
     ng_hold_s: float = .5
     recover_hold_s: float = .5
+    baseline_down_px: float = 5.0
 
     def __post_init__(self):
         if len(self.entropy_ranges) not in (0, 6) or any(
@@ -79,7 +100,8 @@ class WaveSettings:
                 and 0 <= self.hue_min <= self.hue_max <= 179
                 and 0 <= self.saturation_min <= 255 and 0 <= self.value_min <= 255
                 and 0 <= self.green_margin <= 255
-                and 0 <= self.ng_hold_s <= 30 and 0 <= self.recover_hold_s <= 30):
+                and 0 <= self.ng_hold_s <= 30 and 0 <= self.recover_hold_s <= 30
+                and 0 <= self.baseline_down_px <= 4096):
             raise ValueError("Invalid waveform settings")
 
 
@@ -122,6 +144,26 @@ def symmetry_score(left, right, tolerance_ratio=.03):
     da = cv2.distanceTransform((~left).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
     db = cv2.distanceTransform((~right).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
     return float(((db[left] <= radius).mean() + (da[right] <= radius).mean()) / 2)
+
+
+def measure_baseline(frame, roi, settings):
+    """Lowest sufficiently long horizontal green trace within the independent ROI.
+    Return source-image row, or None when the line is not observable.
+    """
+    mask = extract_trace(frame[roi.y:roi.y+roi.height, roi.x:roi.x+roi.width], settings)
+    # Remove short/vertical features, retaining long nearly horizontal segments.
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (max(3, round(roi.width*.12)), 1))
+    lines = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, kernel)
+    coverage = lines.mean(axis=1)
+    rows = np.flatnonzero(coverage >= .35)
+    if not rows.size:
+        return None
+    bands = np.split(rows, np.where(np.diff(rows)>1)[0]+1)
+    band = bands[-1]
+    # Thick clipped or filled regions are not reliable baselines.
+    if len(band) > max(3, round(roi.height*.3)):
+        return None
+    return float(roi.y + np.average(band, weights=coverage[band]))
 
 
 class WaveformDetector:
@@ -167,6 +209,14 @@ class WaveformDetector:
         bad_pairs = [f"{a}-{b}" for (a, b), value, threshold in zip(PAIRS, symmetry, cfg.symmetry_min)
                      if value is not None and value < threshold]
         invalid_regions = [n for n, ok in enumerate(valid, 1) if not ok]
+        roi = self.layout.baseline
+        baseline_y = measure_baseline(frame, roi, cfg) if roi is not None else None
+        baseline_offset = baseline_y - roi.reference_y if baseline_y is not None and roi is not None else None
+        baseline_bad = baseline_offset is not None and baseline_offset > cfg.baseline_down_px
+        if baseline_bad:
+            bad_regions.append(7)
+        if roi is not None and baseline_y is None:
+            invalid_regions.append(7)
         reason = ""
         if invalid_regions or not cfg.entropy_ranges:
             self.status = "UNKNOWN"
@@ -192,6 +242,8 @@ class WaveformDetector:
                 "entropy": entropy, "symmetry": symmetry, "pixel_counts": pixels,
                 "invalid_regions": invalid_regions, "bad_regions": bad_regions,
                 "bad_pairs": bad_pairs,
+                "baseline_configured": roi is not None, "baseline_y": baseline_y,
+                "baseline_offset_px": baseline_offset, "baseline_bad": baseline_bad,
                 "abnormal_run_s": 0.0 if self.bad_since is None else time_s - self.bad_since}
 
 
@@ -220,4 +272,17 @@ def render_waveform_frame(frame, layout, result):
                  else (70, 200, 80) if result['status'] == 'OK' else (170, 170, 170))
         cv2.rectangle(image, (x0, y0), (x1-1, y1-1), color, 1)
         cv2.putText(image, str(n), (x0+3, y0+15), cv2.FONT_HERSHEY_SIMPLEX, .45, color, 1, cv2.LINE_AA)
+    if layout.baseline is not None:
+        r = layout.baseline
+        region = image[r.y:r.y+r.height, r.x:r.x+r.width]
+        tint = np.full_like(region, (145, 210, 235))
+        cv2.addWeighted(region, 1-REGION_FILL_OPACITY, tint, REGION_FILL_OPACITY, 0, dst=region)
+        color = (40, 50, 230) if 7 in bad else (0, 190, 255) if 7 in invalid else (70, 200, 80)
+        cv2.rectangle(image, (r.x,r.y), (r.x+r.width-1,r.y+r.height-1), color, 1)
+        cv2.line(image, (r.x,r.reference_y), (r.x+r.width-1,r.reference_y), (0,220,255), 1)
+        measured = result.get('baseline_y')
+        if measured is not None:
+            row = round(measured)
+            cv2.line(image, (r.x,row), (r.x+r.width-1,row), color, 1)
+        cv2.putText(image, '7', (r.x+3,r.y+15), cv2.FONT_HERSHEY_SIMPLEX, .45, color, 1, cv2.LINE_AA)
     return image

@@ -27,3 +27,7 @@ GET /api/waveform/profile；POST /api/waveform/profile/save、/api/waveform/arch
 `node --test tests/waveform-layout.test.mjs`；`uv run --project backend pytest backend/tests/test_waveform_detection.py backend/tests/test_waveform_video.py`；`pnpm typecheck`；`pnpm dev`。
 
 尚需实机测试：现场屏幕曝光/闪烁、摄像头畸变、正常范围与误报；旧水流代码和静态测试迁移、Windows 打包回归、实时长期运行。
+
+## 第七区：独立基线检测
+
+原六区编号、联动、熵和对称性保持不变。7 区可独立移动和调整边界，允许与六区重叠。标定时在已确认正常的画面中，把黄色虚线对准绿色公共底边，并给下方留出空间。正常参考行固定，不随当前帧变化。检测采用绿色掩膜的水平形态学开运算与行覆盖率，选择最下方足够长的水平线，输出原图像素行和有符号偏移（向下为正）。默认向下偏移超过 5 px 为异常候选，使用已有持续时间规则；阈值仅供调试，可在设置中修改。基线未检出时返回无效，不当作正常。旧 v2 配置仍能按六区工作，R7 显示未标定；打开标定窗口才生成第七区的初始建议，需人工确认后保存。仅修改第七区不清除原六区熵范围。CSV 增加基线字段；仍保留旧配置版本及 ZIP 格式。算法测量图像像素，不直接表示束流电流，需通过现场画面验证颜色、水平性和阈值。

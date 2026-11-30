@@ -287,12 +287,12 @@ export function useWaveformVideoStream() {
   function exportCSV(): void {
     if (!records.value.length) return
     const columns = ['frame', 'time_s', 'status', ...[1,2,3,4,5,6].map(n=>'entropy_'+n),
-      'symmetry_12','symmetry_34','symmetry_56', 'abnormal_run_s',
+      'symmetry_12','symmetry_34','symmetry_56','baseline_configured','baseline_y','baseline_offset_px','baseline_bad', 'abnormal_run_s',
       'bad_regions','bad_pairs','invalid_regions','reason']
     const number = (v: number | null) => v === null ? '' : v.toFixed(6)
     const csv = [columns.join(','), ...records.value.map(x => [
       x.frame_index, x.time_s.toFixed(6), x.status, ...x.entropy.map(number),
-      ...x.symmetry.map(number), x.abnormal_run_s.toFixed(6),
+      ...x.symmetry.map(number), x.baseline_configured, number(x.baseline_y), number(x.baseline_offset_px), x.baseline_bad, x.abnormal_run_s.toFixed(6),
       x.bad_regions.join(';'),x.bad_pairs.join(';'),x.invalid_regions.join(';'),x.reason
     ].join(','))].join('\r\n')
     const href = URL.createObjectURL(new Blob(['\ufeff', csv], {type:'text/csv;charset=utf-8'}))

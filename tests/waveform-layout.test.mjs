@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { REGION_COLORS, REGION_FILL_OPACITY } from '../src/renderer/src/utils/waveform-colors.mjs'
-import { defaultLayout, rectangles, validateLayout, dragLayout } from '../src/renderer/src/utils/waveform-layout.mjs'
+import { defaultLayout, rectangles, validateLayout, dragLayout, withBaseline } from '../src/renderer/src/utils/waveform-layout.mjs'
 
 test('six linked rectangles share edges and mirror',()=>{
   const l=defaultLayout(1920,1080)
@@ -46,4 +46,18 @@ test('six region colors are distinct and translucent, independent of verdict',()
   const monitor=readFileSync(new URL('../src/renderer/src/WaveformMonitor.vue',import.meta.url),'utf8')
   assert.match(overlay, /:fill="palette\[r\.id-1\]" :fill-opacity="REGION_FILL_OPACITY"/)
   assert.match(monitor, /import \{ REGION_COLORS as colors \}/)
+})
+
+test('R7 moves and resizes independently and its reference is bounded',()=>{
+  const l=withBaseline(defaultLayout(640,480))
+  for(const h of ['baseline-move','baseline-left','baseline-right','baseline-top','baseline-bottom','baseline-reference']){
+    for(const d of [-10000,-20,20,10000]){
+      const n=dragLayout(l,h,d,d)
+      assert.ok(validateLayout(n))
+      assert.deepEqual(rectangles(n),rectangles(l))
+    }
+  }
+  const moved=dragLayout(l,'move',10,-10)
+  assert.deepEqual(moved.baseline,l.baseline)
+  assert.notDeepEqual(rectangles(moved),rectangles(l))
 })

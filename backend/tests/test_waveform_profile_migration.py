@@ -19,7 +19,8 @@ def legacy_profile():
 
 def assert_migrated(profile, old):
     assert profile.version == 2
-    assert profile.model_dump()['layout'] == old['layout']
+    assert {k:v for k,v in profile.model_dump()['layout'].items() if k != 'baseline'} == old['layout']
+    assert profile.layout.baseline is None
     assert list(profile.settings.entropy_ranges) == [
         tuple(old['settings']['entropy_ranges'][i]) for i in (0, 1, 4, 5, 2, 3)
     ]

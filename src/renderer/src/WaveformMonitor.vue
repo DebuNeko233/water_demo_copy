@@ -4,7 +4,7 @@ import { REGION_COLORS as colors } from './utils/waveform-colors.mjs'
 import AdminAccessDialog from './components/AdminAccessDialog.vue'
 import WaveformCalibrationOverlay from './components/WaveformCalibrationOverlay.vue'
 import { useWaveformVideoStream } from './composables/useWaveformVideoStream'
-import { defaultLayout, validateLayout, type WaveLayout } from './utils/waveform-layout.mjs'
+import { defaultLayout, validateLayout, withBaseline, rectangles, type WaveLayout } from './utils/waveform-layout.mjs'
 import { loadWaveProfile, saveWaveProfile, exportWaveArchive, importWaveArchive, type WaveProfile, type WaveSettings } from './services/waveform-video'
 import { loadUserStatus, setupAdministrator, loginAdministrator, logoutAdministrator } from './services/user-management'
 import { publicVideoSource, adminVideoSource, saveVideoSource, cameraSnapshot, DEFAULT_VIDEO_SOURCE, type VideoSourceSettings, type VideoSourceStatus } from './services/video-source'
@@ -36,11 +36,13 @@ const sourceLabel=computed(()=>({file:'本地视频',rtsp:'RTSP 摄像头',usb:'
 const state=computed(()=>status.value==='error'?'ERROR':status.value==='connecting'?'连接中':result.value?.status??'--')
 const reason=computed(()=>{
   const r=result.value
-  if(!r) return profile.value?.layout?'等待检测':'请管理员完成六区域标定'
+  if(!r) return profile.value?.layout?'等待检测':'请管理员完成七区域标定'
   if(r.reason==='REFERENCE_REQUIRED') return '未标定正常熵值范围'
   if(r.invalid_regions.length) return '无有效波形：'+r.invalid_regions.join('、')
   const parts=[]
-  if(r.bad_regions.length) parts.push('熵异常：'+r.bad_regions.join('、'))
+  if(r.baseline_bad) parts.push('基线向下偏移：'+fmt(r.baseline_offset_px,1)+' px')
+  const entropyBad=r.bad_regions.filter(n=>n!==7)
+  if(entropyBad.length) parts.push('熵异常：'+entropyBad.join('、'))
   if(r.bad_pairs.length) parts.push('对称异常：'+r.bad_pairs.join('、'))
   return parts.join('；') || (r.status==='WARMUP'?'正在确认连续状态':r.status==='OK'?'波形正常':r.status==='NG'?'等待恢复':'')
 })
@@ -99,7 +101,7 @@ async function openVideo(detect=false){
   message.value=''
   if(!profile.value?.layout){
     if(isAdmin.value) await openCalibration()
-    else message.value='请管理员先完成六区域标定'
+    else message.value='请管理员先完成七区域标定'
     return
   }
   await d.open(0,true,detect)
@@ -152,16 +154,17 @@ async function getSnapshot(){
     snapshotTime.value=s.time_s;snapshotDuration.value=s.duration_s
     if(!layout.value||layout.value.width!==s.width||layout.value.height!==s.height){
       const l=profile.value?.layout
-      layout.value=l&&l.width===s.width&&l.height===s.height?copy(l):defaultLayout(s.width,s.height)
+      layout.value=withBaseline(l&&l.width===s.width&&l.height===s.height?copy(l):defaultLayout(s.width,s.height))
     }
   }catch{if(v===snapshotVersion)message.value='无法读取标定画面，请检查视频源'}
   finally{busy.value=false}
 }
-function resetLayout(){if(layout.value)layout.value=defaultLayout(layout.value.width,layout.value.height)}
+function resetLayout(){if(layout.value)layout.value=withBaseline(defaultLayout(layout.value.width,layout.value.height))}
 async function applyCalibration(){
   if(!token.value||!profile.value||!layout.value||!validateLayout(layout.value)||busy.value)return
   const p=copy(profile.value)
-  if(JSON.stringify(p.layout)!==JSON.stringify(layout.value))p.settings.entropy_ranges=[]
+  if(!p.layout || JSON.stringify(rectangles(p.layout))!==JSON.stringify(rectangles(layout.value)))p.settings.entropy_ranges=[]
+  if(!layout.value.baseline || !window.confirm('请确认当前画面为正常波形，黄色虚线已对准正常绿色基线。'))return
   p.layout=copy(layout.value)
   const t=snapshotTime.value
   busy.value=true
@@ -246,7 +249,7 @@ async function archive(action:'import'|'export'){
     const path=action==='import'?await window.desktop.system.chooseProfileArchive():await window.desktop.system.saveProfileArchive()
     if(!path||!token.value)return
     if(action==='import'){
-      if(!window.confirm('导入将替换六区域标定和检测参数，确定继续？'))return
+      if(!window.confirm('导入将替换七区域标定和检测参数，确定继续？'))return
       profile.value=await importWaveArchive(path,token.value)
       d.invalidate();closeModal(false)
       message.value='配置已导入'
@@ -303,7 +306,7 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
         <div class="video-stage">
           <img v-if="renderedFrame" class="video-element" :src="renderedFrame" alt="波形检测画面"/>
           <div v-if="error" class="video-error"><span>{{error}}</span><button class="btn btn-muted" @click="reconnect">重试后端连接</button></div>
-          <span v-else-if="!renderedFrame" class="data-label">{{profile?.layout?'打开视频或连接摄像头':'请先完成六区域标定'}}</span>
+          <span v-else-if="!renderedFrame" class="data-label">{{profile?.layout?'打开视频或连接摄像头':'请先完成七区域标定'}}</span>
         </div>
         <div class="video-footer">
           <input v-if="!isLive" class="progress-range" type="range" min="0" :max="duration||1" step=".01" :value="seekDraft??currentTime" :style="{'--progress':progress+'%'}" :disabled="!hasSession||!duration" @input="inputSeek" @change="commitSeek"/>
@@ -333,6 +336,13 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
               <span>{{p}}</span><b>{{percent(result?.symmetry[i])}}</b>
             </div>
           </div>
+          <div class="panel-heading"><span class="panel-title">R7 基线偏移</span></div>
+          <div class="wave-metric-grid">
+            <div class="wave-metric" style="grid-column:span 2" :class="{bad:result?.baseline_bad,invalid:result?.invalid_regions.includes(7)}">
+              <span>{{!profile?.layout?.baseline?'未标定':result?.baseline_offset_px==null?'未检出基线':result.baseline_bad?'向下超限':'有符号偏移（向下为正）'}}</span>
+              <b>{{fmt(result?.baseline_offset_px,1)}} px</b>
+            </div>
+          </div>
         </section>
         <section class="panel chart-panel wave-chart">
           <div class="panel-heading"><span class="panel-title">指标趋势</span><div class="heading-actions">
@@ -360,8 +370,8 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
     </footer>
     <AdminAccessDialog v-if="loginOpen" :configured="configured" :busy="loginBusy" :error="loginError" @cancel="loginOpen=false" @submit="authorize"/>
     <div v-if="modal==='calibration'&&isAdmin" class="modal-mask">
-      <section class="calibration-modal wave-calibration" role="dialog" aria-modal="true" aria-label="六区域标定">
-        <div class="modal-header"><h2>六区域标定</h2><button class="modal-close" :disabled="busy" @click="closeModal()">×</button></div>
+      <section class="calibration-modal wave-calibration" role="dialog" aria-modal="true" aria-label="七区域标定">
+        <div class="modal-header"><h2>七区域标定</h2><button class="modal-close" :disabled="busy" @click="closeModal()">×</button></div>
         <div class="wave-calibration-body">
           <div v-if="snapshot&&layout" class="wave-calibration-frame" :style="{aspectRatio:layout.width+'/'+layout.height,width:'min(100%, calc((100vh - 280px) * '+(layout.width/layout.height)+'))'}">
             <img :src="snapshot" alt="原始标定画面"/>
@@ -370,12 +380,12 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
           <div v-else class="wave-empty">尚未获取标定画面</div>
         </div>
         <div class="wave-calibration-tools">
-          <span class="data-label">拖动框内移动整组；拖动控制点调整相邻边界及镜像区域</span>
+          <span class="data-label">1–6 联动拖拽；7 独立拖动和缩放，黄色控制点对准正常基线</span>
           <input v-if="source.kind==='file'" v-model.number="snapshotTime" type="range" min="0" :max="snapshotDuration||1" step=".01" :disabled="busy||!snapshotDuration" @change="getSnapshot"/>
           <button class="btn btn-muted" :disabled="busy" @click="getSnapshot">刷新画面</button>
         </div>
         <div v-if="message" class="wave-modal-message">{{message}}</div>
-        <div class="modal-footer"><span>1–2 外侧 · 3–4 中间 · 5–6 顶部</span><div><button class="btn btn-muted" :disabled="busy||!layout" @click="resetLayout">重置</button><button class="btn btn-primary" :disabled="busy||!layout||!snapshot" @click="applyCalibration">保存标定</button></div></div>
+        <div class="modal-footer"><span>1–2 外侧 · 3–4 中间 · 5–6 顶部 · 7 基线</span><div><button class="btn btn-muted" :disabled="busy||!layout" @click="resetLayout">重置</button><button class="btn btn-primary" :disabled="busy||!layout||!snapshot" @click="applyCalibration">保存标定</button></div></div>
       </section>
     </div>
     <div v-if="modal==='settings'&&isAdmin" class="modal-mask">
@@ -398,6 +408,7 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
           <div class="wave-setting-grid">
             <label v-for="(p,i) in pairs" :key="p">{{p}} 最低对称性<input v-model.number="draft.settings.symmetry_min[i]" type="number" min="0" max="1" step=".01"/></label>
             <label>镜像位置容差比例<input v-model.number="draft.settings.tolerance_ratio" type="number" min="0" max=".15" step=".01"/></label>
+            <label>基线允许向下偏移 (px)<input v-model.number="draft.settings.baseline_down_px" type="number" min="0" max="4096" step="1"/></label>
             <label>异常确认时间 (s)<input v-model.number="draft.settings.ng_hold_s" type="number" min="0" max="30" step=".1"/></label>
             <label>正常恢复时间 (s)<input v-model.number="draft.settings.recover_hold_s" type="number" min="0" max="30" step=".1"/></label>
           </div>

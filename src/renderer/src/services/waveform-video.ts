@@ -14,6 +14,7 @@ export interface WaveSettings {
   green_margin: number
   ng_hold_s: number
   recover_hold_s: number
+  baseline_down_px: number
 }
 export interface WaveProfile {
   version: 2
@@ -31,6 +32,10 @@ export interface WaveResult extends WaveHistory {
   status: 'OK'|'NG'|'UNKNOWN'|'WARMUP'|'PAUSED'
   reason: string
   pixel_counts: number[]
+  baseline_configured: boolean
+  baseline_y: number | null
+  baseline_offset_px: number | null
+  baseline_bad: boolean
   invalid_regions: number[]
   bad_regions: number[]
   bad_pairs: string[]
