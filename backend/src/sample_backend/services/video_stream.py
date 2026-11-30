@@ -615,7 +615,7 @@ class PythonVideoStream:
             'entropy': [None]*6, 'symmetry': [None]*3, 'pixel_counts': [0]*6,
             'invalid_regions': [], 'bad_regions': [], 'bad_pairs': [],
             'baseline_configured': self._detector.layout.baseline is not None,
-            'baseline_y': None, 'baseline_offset_px': None, 'baseline_bad': False,
+            'baseline_pixels': None, 'baseline_bad': False,
             'abnormal_run_s': 0.0,
         })
         result.update(session_id=self._id, frame_index=index,

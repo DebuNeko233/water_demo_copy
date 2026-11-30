@@ -23,11 +23,22 @@ class WaveProfile(BaseModel):
     def migrate_region_numbering(cls, raw):
         # V1: 3/4 top, 5/6 inner. V2: 3/4 inner, 5/6 top.
         # Geometry is unchanged; thresholds must follow the physical regions.
-        if not isinstance(raw, dict) or raw.get('version') != 1:
+        if not isinstance(raw, dict):
             return raw
         migrated = dict(raw)
-        migrated['version'] = 2
+        layout = raw.get('layout')
+        if isinstance(layout, dict) and isinstance(layout.get('baseline'), dict) and 'reference_y' in layout['baseline']:
+            # The old R7 intentionally covered the baseline; it is unsafe as a forbidden ROI.
+            migrated['layout'] = {**layout, 'baseline': None}
         settings = raw.get('settings')
+        if isinstance(settings, dict):
+            settings = dict(settings)
+            settings.pop('baseline_down_px', None)
+            migrated['settings'] = settings
+        if raw.get('version') != 1:
+            return migrated
+        migrated['version'] = 2
+        settings = migrated.get('settings')
         if isinstance(settings, dict):
             settings = dict(settings)
             ranges = settings.get('entropy_ranges')

@@ -18,13 +18,11 @@ class BaselineROI:
     y: int
     width: int
     height: int
-    reference_y: int
 
     def __post_init__(self):
         if any(type(v) is not int for v in vars(self).values()):
             raise ValueError("Baseline coordinates must be integer source pixels")
-        if not (self.x >= 0 and self.y >= 0 and self.width >= 16 and self.height >= 8
-                and self.y <= self.reference_y < self.y + self.height):
+        if not (self.x >= 0 and self.y >= 0 and self.width >= 16 and self.height >= 8):
             raise ValueError("Invalid baseline ROI")
 
 
@@ -86,7 +84,7 @@ class WaveSettings:
     green_margin: int = 28
     ng_hold_s: float = .5
     recover_hold_s: float = .5
-    baseline_down_px: float = 5.0
+    baseline_min_pixels: int = 12
 
     def __post_init__(self):
         if len(self.entropy_ranges) not in (0, 6) or any(
@@ -101,7 +99,7 @@ class WaveSettings:
                 and 0 <= self.saturation_min <= 255 and 0 <= self.value_min <= 255
                 and 0 <= self.green_margin <= 255
                 and 0 <= self.ng_hold_s <= 30 and 0 <= self.recover_hold_s <= 30
-                and 0 <= self.baseline_down_px <= 4096):
+                and type(self.baseline_min_pixels) is int and 1 <= self.baseline_min_pixels <= 4_194_304):
             raise ValueError("Invalid waveform settings")
 
 
@@ -146,24 +144,10 @@ def symmetry_score(left, right, tolerance_ratio=.03):
     return float(((db[left] <= radius).mean() + (da[right] <= radius).mean()) / 2)
 
 
-def measure_baseline(frame, roi, settings):
-    """Lowest sufficiently long horizontal green trace within the independent ROI.
-    Return source-image row, or None when the line is not observable.
-    """
+def count_baseline_intrusion(frame, roi, settings):
+    """Count green trace pixels inside the fixed forbidden region below the baseline."""
     mask = extract_trace(frame[roi.y:roi.y+roi.height, roi.x:roi.x+roi.width], settings)
-    # Remove short/vertical features, retaining long nearly horizontal segments.
-    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (max(3, round(roi.width*.12)), 1))
-    lines = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, kernel)
-    coverage = lines.mean(axis=1)
-    rows = np.flatnonzero(coverage >= .35)
-    if not rows.size:
-        return None
-    bands = np.split(rows, np.where(np.diff(rows)>1)[0]+1)
-    band = bands[-1]
-    # Thick clipped or filled regions are not reliable baselines.
-    if len(band) > max(3, round(roi.height*.3)):
-        return None
-    return float(roi.y + np.average(band, weights=coverage[band]))
+    return int(mask.sum())
 
 
 class WaveformDetector:
@@ -210,15 +194,13 @@ class WaveformDetector:
                      if value is not None and value < threshold]
         invalid_regions = [n for n, ok in enumerate(valid, 1) if not ok]
         roi = self.layout.baseline
-        baseline_y = measure_baseline(frame, roi, cfg) if roi is not None else None
-        baseline_offset = baseline_y - roi.reference_y if baseline_y is not None and roi is not None else None
-        baseline_bad = baseline_offset is not None and baseline_offset > cfg.baseline_down_px
+        baseline_pixels = count_baseline_intrusion(frame, roi, cfg) if roi is not None else None
+        baseline_bad = baseline_pixels is not None and baseline_pixels >= cfg.baseline_min_pixels
         if baseline_bad:
             bad_regions.append(7)
-        if roi is not None and baseline_y is None:
-            invalid_regions.append(7)
         reason = ""
-        if invalid_regions or not cfg.entropy_ranges:
+        # A confirmed intrusion is evidence of a fault even if another region is invalid.
+        if not baseline_bad and (invalid_regions or not cfg.entropy_ranges):
             self.status = "UNKNOWN"
             self.bad_since = self.good_since = None
             reason = "INVALID_TRACE" if invalid_regions else "REFERENCE_REQUIRED"
@@ -242,8 +224,8 @@ class WaveformDetector:
                 "entropy": entropy, "symmetry": symmetry, "pixel_counts": pixels,
                 "invalid_regions": invalid_regions, "bad_regions": bad_regions,
                 "bad_pairs": bad_pairs,
-                "baseline_configured": roi is not None, "baseline_y": baseline_y,
-                "baseline_offset_px": baseline_offset, "baseline_bad": baseline_bad,
+                "baseline_configured": roi is not None, "baseline_pixels": baseline_pixels,
+                "baseline_bad": baseline_bad,
                 "abnormal_run_s": 0.0 if self.bad_since is None else time_s - self.bad_since}
 
 
@@ -279,10 +261,5 @@ def render_waveform_frame(frame, layout, result):
         cv2.addWeighted(region, 1-REGION_FILL_OPACITY, tint, REGION_FILL_OPACITY, 0, dst=region)
         color = (40, 50, 230) if 7 in bad else (0, 190, 255) if 7 in invalid else (70, 200, 80)
         cv2.rectangle(image, (r.x,r.y), (r.x+r.width-1,r.y+r.height-1), color, 1)
-        cv2.line(image, (r.x,r.reference_y), (r.x+r.width-1,r.reference_y), (0,220,255), 1)
-        measured = result.get('baseline_y')
-        if measured is not None:
-            row = round(measured)
-            cv2.line(image, (r.x,row), (r.x+r.width-1,row), color, 1)
         cv2.putText(image, '7', (r.x+3,r.y+15), cv2.FONT_HERSHEY_SIMPLEX, .45, color, 1, cv2.LINE_AA)
     return image

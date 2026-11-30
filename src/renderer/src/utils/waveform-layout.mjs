@@ -12,19 +12,18 @@ export function validateLayout(l) {
 }
 
 function validBaseline(r,w,h) {
-  return [r.x,r.y,r.width,r.height,r.reference_y].every(Number.isInteger) &&
+  return [r.x,r.y,r.width,r.height].every(Number.isInteger) &&
     r.x>=0 && r.y>=0 && r.width>=16 && r.height>=8 &&
-    r.x+r.width<=w && r.y+r.height<=h &&
-    r.reference_y>=r.y && r.reference_y<r.y+r.height
+    r.x+r.width<=w && r.y+r.height<=h
 }
 
-// Initial suggestion only; the administrator must position the reference on a known normal image.
+// Initial suggestion only; position the top edge just below the normal green baseline.
 export function withBaseline(l) {
   if (l.baseline) return l
-  const y=clamp(l.bottom_y-Math.max(4,l.height*.02),0,l.height-8)
+  const y=clamp(l.bottom_y+1,0,l.height-8)
   const bottom=clamp(l.bottom_y+Math.max(8,l.height*.07),y+8,l.height)
   return {...l, baseline:{x:l.center_x-l.outer_half_width,y,width:2*l.outer_half_width,
-    height:bottom-y,reference_y:clamp(l.bottom_y,y,bottom-1)}}
+    height:bottom-y}}
 }
 
 export function defaultLayout(width, height) {
@@ -55,14 +54,13 @@ export function dragLayout(l, handle, dx, dy) {
       case 'baseline-move': {
         const x=clamp(r.x+dx,0,l.width-r.width)
         const y=clamp(r.y+dy,0,l.height-r.height)
-        b.x=x; b.y=y; b.reference_y+=y-r.y
+        b.x=x; b.y=y
         break
       }
       case 'baseline-left': b.x=clamp(r.x+dx,0,right-16); b.width=right-b.x; break
       case 'baseline-right': b.width=clamp(r.width+dx,16,l.width-r.x); break
-      case 'baseline-top': b.y=clamp(r.y+dy,0,Math.min(bottom-8,r.reference_y)); b.height=bottom-b.y; break
-      case 'baseline-bottom': b.height=clamp(r.height+dy,Math.max(8,r.reference_y-r.y+1),l.height-r.y); break
-      case 'baseline-reference': b.reference_y=clamp(r.reference_y+dy,r.y,bottom-1); break
+      case 'baseline-top': b.y=clamp(r.y+dy,0,bottom-8); b.height=bottom-b.y; break
+      case 'baseline-bottom': b.height=clamp(r.height+dy,8,l.height-r.y); break
       default: throw new Error('Unknown baseline handle')
     }
     return {...n,baseline:b}

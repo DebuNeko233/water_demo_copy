@@ -37,10 +37,10 @@ const state=computed(()=>status.value==='error'?'ERROR':status.value==='connecti
 const reason=computed(()=>{
   const r=result.value
   if(!r) return profile.value?.layout?'等待检测':'请管理员完成七区域标定'
-  if(r.reason==='REFERENCE_REQUIRED') return '未标定正常熵值范围'
-  if(r.invalid_regions.length) return '无有效波形：'+r.invalid_regions.join('、')
   const parts=[]
-  if(r.baseline_bad) parts.push('基线向下偏移：'+fmt(r.baseline_offset_px,1)+' px')
+  if(r.baseline_bad) parts.push('基线侵入 R7')
+  if(r.reason==='REFERENCE_REQUIRED') parts.push('未标定正常熵值范围')
+  if(r.invalid_regions.length) parts.push('无有效波形：'+r.invalid_regions.join('、'))
   const entropyBad=r.bad_regions.filter(n=>n!==7)
   if(entropyBad.length) parts.push('熵异常：'+entropyBad.join('、'))
   if(r.bad_pairs.length) parts.push('对称异常：'+r.bad_pairs.join('、'))
@@ -164,7 +164,7 @@ async function applyCalibration(){
   if(!token.value||!profile.value||!layout.value||!validateLayout(layout.value)||busy.value)return
   const p=copy(profile.value)
   if(!p.layout || JSON.stringify(rectangles(p.layout))!==JSON.stringify(rectangles(layout.value)))p.settings.entropy_ranges=[]
-  if(!layout.value.baseline || !window.confirm('请确认当前画面为正常波形，黄色虚线已对准正常绿色基线。'))return
+  if(!layout.value.baseline || !window.confirm('请确认当前画面为正常波形，7 号框紧贴基线下方且框内没有绿色波形。'))return
   p.layout=copy(layout.value)
   const t=snapshotTime.value
   busy.value=true
@@ -336,11 +336,11 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
               <span>{{p}}</span><b>{{percent(result?.symmetry[i])}}</b>
             </div>
           </div>
-          <div class="panel-heading"><span class="panel-title">R7 基线偏移</span></div>
+          <div class="panel-heading"><span class="panel-title">R7 基线越界</span></div>
           <div class="wave-metric-grid">
             <div class="wave-metric" style="grid-column:span 2" :class="{bad:result?.baseline_bad,invalid:result?.invalid_regions.includes(7)}">
-              <span>{{!profile?.layout?.baseline?'未标定':result?.baseline_offset_px==null?'未检出基线':result.baseline_bad?'向下超限':'有符号偏移（向下为正）'}}</span>
-              <b>{{fmt(result?.baseline_offset_px,1)}} px</b>
+              <span>{{!profile?.layout?.baseline?'未标定':result?.baseline_pixels==null?'未检测':result.baseline_bad?'波形进入框内':'未越界'}}</span>
+              <b>{{result?.baseline_pixels ?? '--'}} px</b>
             </div>
           </div>
         </section>
@@ -380,7 +380,7 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
           <div v-else class="wave-empty">尚未获取标定画面</div>
         </div>
         <div class="wave-calibration-tools">
-          <span class="data-label">1–6 联动拖拽；7 独立拖动和缩放，黄色控制点对准正常基线</span>
+          <span class="data-label">1–6 联动拖拽；7 独立拖动和缩放，框的上边缘紧贴正常基线下方</span>
           <input v-if="source.kind==='file'" v-model.number="snapshotTime" type="range" min="0" :max="snapshotDuration||1" step=".01" :disabled="busy||!snapshotDuration" @change="getSnapshot"/>
           <button class="btn btn-muted" :disabled="busy" @click="getSnapshot">刷新画面</button>
         </div>
@@ -408,7 +408,7 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
           <div class="wave-setting-grid">
             <label v-for="(p,i) in pairs" :key="p">{{p}} 最低对称性<input v-model.number="draft.settings.symmetry_min[i]" type="number" min="0" max="1" step=".01"/></label>
             <label>镜像位置容差比例<input v-model.number="draft.settings.tolerance_ratio" type="number" min="0" max=".15" step=".01"/></label>
-            <label>基线允许向下偏移 (px)<input v-model.number="draft.settings.baseline_down_px" type="number" min="0" max="4096" step="1"/></label>
+            <label>R7 最少入侵像素<input v-model.number="draft.settings.baseline_min_pixels" type="number" min="1" max="4194304" step="1"/></label>
             <label>异常确认时间 (s)<input v-model.number="draft.settings.ng_hold_s" type="number" min="0" max="30" step=".1"/></label>
             <label>正常恢复时间 (s)<input v-model.number="draft.settings.recover_hold_s" type="number" min="0" max="30" step=".1"/></label>
           </div>

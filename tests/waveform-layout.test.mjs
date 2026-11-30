@@ -48,9 +48,9 @@ test('six region colors are distinct and translucent, independent of verdict',()
   assert.match(monitor, /import \{ REGION_COLORS as colors \}/)
 })
 
-test('R7 moves and resizes independently and its reference is bounded',()=>{
+test('R7 moves and resizes independently without changing the original six regions',()=>{
   const l=withBaseline(defaultLayout(640,480))
-  for(const h of ['baseline-move','baseline-left','baseline-right','baseline-top','baseline-bottom','baseline-reference']){
+  for(const h of ['baseline-move','baseline-left','baseline-right','baseline-top','baseline-bottom']){
     for(const d of [-10000,-20,20,10000]){
       const n=dragLayout(l,h,d,d)
       assert.ok(validateLayout(n))
@@ -60,4 +60,10 @@ test('R7 moves and resizes independently and its reference is bounded',()=>{
   const moved=dragLayout(l,'move',10,-10)
   assert.deepEqual(moved.baseline,l.baseline)
   assert.notDeepEqual(rectangles(moved),rectangles(l))
+})
+
+test('suggested R7 starts below the six-region bottom when space permits',()=>{
+  const l=withBaseline(defaultLayout(640,480))
+  assert.ok(l.baseline.y>l.bottom_y)
+  assert.equal('reference_y' in l.baseline,false)
 })

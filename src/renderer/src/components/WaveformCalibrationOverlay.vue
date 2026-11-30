@@ -16,7 +16,6 @@ const baselineHandles = computed(() => {
     {key:'baseline-right',x:r.x+r.width,y:r.y+r.height/2},
     {key:'baseline-top',x:r.x+r.width/2,y:r.y},
     {key:'baseline-bottom',x:r.x+r.width/2,y:r.y+r.height},
-    {key:'baseline-reference',x:r.x+r.width*.25,y:r.reference_y},
   ] as {key:WaveHandle;x:number;y:number}[]
 })
 const handles = computed(() => {
@@ -74,15 +73,12 @@ function end(e:PointerEvent) {
             fill="#ebd291" :fill-opacity="REGION_FILL_OPACITY" stroke="#ebd291"
             stroke-width="1.6" vector-effect="non-scaling-stroke"
             class="wave-region" @pointerdown="begin($event,'baseline-move')"/>
-      <line :x1="baseline.x" :x2="baseline.x+baseline.width" :y1="baseline.reference_y" :y2="baseline.reference_y"
-            stroke="#facc15" stroke-dasharray="5 4" stroke-width="2"
-            vector-effect="non-scaling-stroke" pointer-events="none"/>
       <text :x="baseline.x+baseline.width/2" :y="baseline.y+baseline.height/2" fill="#ebd291"
             :font-size="Math.max(12,modelValue.height*.035)" text-anchor="middle" dominant-baseline="central">7</text>
     </g>
     <g v-if="!readonly">
       <circle v-for="h in baselineHandles" :key="h.key" :cx="h.x" :cy="h.y"
-              :r="Math.max(4,modelValue.height*.009)" :fill="h.key==='baseline-reference'?'#facc15':'#fff'"
+              :r="Math.max(4,modelValue.height*.009)" fill="#fff"
               stroke="#334155" vector-effect="non-scaling-stroke"
               :class="['wave-handle', ['baseline-left','baseline-right'].includes(h.key)?'horizontal':'vertical']"
               @pointerdown="begin($event,h.key)"/>
