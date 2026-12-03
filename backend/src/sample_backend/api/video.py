@@ -96,6 +96,7 @@ class VideoSnapshotInput(VideoSourceAdminInput):
 class SaveVideoSourceInput(VideoSourceAdminInput):
     source: VideoSourceSettings
     csv_text: str | None = Field(default=None, max_length=12_000_000)
+    csv_path: str | None = Field(default=None, min_length=1, max_length=4096)
 
 
 @router.get('/source')
@@ -118,7 +119,7 @@ def save_video_source(req: SaveVideoSourceInput, request: Request) -> dict:
         request.app.state.user_access.require_admin(req.admin_token)
         store = request.app.state.video_source
         before = store.current()
-        result = store.save(req.source, req.csv_text)
+        result = store.save(req.source, req.csv_text, req.csv_path)
         # 换坐标、窗口、通道或输入类型后，旧熵值参考不再可比；七个框仍保留。
         keys = ('kind', 'raw_window_s', 'scan_min', 'scan_max', 'beam_min', 'beam_max',
                 'scan_channel', 'beam_channel', 'raw_collector', 'demo_sample_rate')

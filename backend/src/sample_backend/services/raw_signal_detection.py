@@ -21,9 +21,9 @@ FEATURES = {
 }
 
 
-def validate(data, allow_short=False):
-    if data.ndim != 2 or data.shape[1] != 3 or not 100 <= len(data) <= MAX_SAMPLES:
-        raise ValueError('数据须为 time_s,scan,beam 三列，100–240000 行')
+def validate(data, allow_short=False, *, max_samples=MAX_SAMPLES):
+    if data.ndim != 2 or data.shape[1] != 3 or not 100 <= len(data) <= max_samples:
+        raise ValueError(f'数据须为 time_s,scan,beam 三列，100–{max_samples} 行')
     if not np.isfinite(data).all():
         raise ValueError('数据含 NaN/Inf 或非数值，不能作为正常样本')
     dt = np.diff(data[:, 0])

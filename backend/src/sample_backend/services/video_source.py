@@ -90,15 +90,23 @@ class VideoSourceStore:
                                     '采集窗口连续性未验证，仅显示分区指标' if source.raw_collector else '导入 SCAN/BEAM 数据')
             return result
 
-    def save(self, settings: VideoSourceSettings, csv_text: str | None = None) -> VideoSourceSettings:
+    def save(self, settings: VideoSourceSettings, csv_text: str | None = None, csv_path: str | None = None) -> VideoSourceSettings:
         with self._lock:
+            if csv_text is not None and csv_path is not None:
+                raise ValueError('CSV 内容和文件路径不能同时提供')
+            if csv_path is not None and settings.kind != 'csv':
+                raise ValueError('请先选择 CSV 数据来源')
             previous_raw_id = self._source.raw_id
             created = None
             if settings.kind == 'csv':
-                if csv_text is not None:
-                    from .collector_csv import read_signal_csv
+                if csv_text is not None or csv_path is not None:
                     import numpy as np
-                    data, acquisition = read_signal_csv(csv_text, settings.scan_channel, settings.beam_channel)
+                    if csv_path is not None:
+                        from .raw_signal_file import read_signal_file
+                        data, acquisition = read_signal_file(csv_path, settings.scan_channel, settings.beam_channel)
+                    else:
+                        from .collector_csv import read_signal_csv
+                        data, acquisition = read_signal_csv(csv_text, settings.scan_channel, settings.beam_channel)
                     raw_id = uuid4().hex
                     directory = data_directory() / 'video' / 'raw'
                     directory.mkdir(parents=True, exist_ok=True)

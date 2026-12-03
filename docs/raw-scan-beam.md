@@ -19,7 +19,7 @@
 ## 数据与绘图
 
 - 普通 CSV 首行为 `time_s,scan,beam`，可含 UTF-8 BOM。每行是同时采样的一对通道数值；时间必须递增、等间隔，无缺口、重复、NaN/Inf。
-- 普通 CSV 支持 100–240000 行、1–120 s；界面限制文件不超过 12 MB，服务端限制 12000000 字符。采集 CSV 允许不足 1 s 的短片段。
+- 桌面本机三列 CSV 支持 100–6000000 行、1–120 s、最多 256 MB，可导入 30 s / 200 kSa/s 的连续模拟数据。Python 直接读取所选 CSV，不经 Renderer/IPC 复制整份大文本。采集 CSV 仍限 240000 点 / 12 MB，并允许不足 1 s 的短片段；没有本机文件路径的兼容文本导入仍限 240000 点 / 12 MB。
 - SCAN 为横轴、BEAM 为纵轴，固定映射到 640×480 画布。默认显示窗 0.5 s、回放 25 帧/s；设置中的“波形显示设置”可调整显示窗和两轴量程。默认 SCAN 为 −3 至 3、BEAM 为 −0.2 至 2.2，适合内置模拟数据。
 - 每窗所有同步点参与固定栅格投影，再以固定一像素半径扩展为绿色轨迹；不连接可能不连续的采集窗口，不随当前幅值自动缩放。超出量程的点不绘制，空白区域沿用原算法的无效波形处理。
 - 检测直接使用该固定 BGR 画布进入原 `WaveformDetector`，再叠加七区标记并编码显示 JPEG；不对显示 JPEG 再检测。因此使用的仍是原有空间熵、宽容镜像对称性、R7 像素计数及持续确认/恢复逻辑。
@@ -63,16 +63,16 @@ uv run --project backend python backend/tools/generate_raw_samples.py --out samp
 | --- | --- |
 | GET /api/video/source | 返回当前来源类型和模拟/采集连续性提示，不返回文件路径或凭据 |
 | POST /api/video/source/config | 管理员读取完整来源设置 |
-| POST /api/video/source/save | `{admin_token, source, csv_text?}`；保存来源，验证并持久化导入数据；返回 `reference_invalidated` |
+| POST /api/video/source/save | `{admin_token, source, csv_text?, csv_path?}`；保存来源，验证并持久化导入数据；返回 `reference_invalidated` |
 | POST /api/video/snapshot | 原标定快照接口，也支持模拟和 CSV，使用相同固定坐标 |
 | GET /api/raw-signal/scenarios | 模拟场景目录 |
 | POST /api/waveform/profile/save | 保存原有七区域及检测参数 |
 | POST /api/waveform/open | 打开已批准的数据来源，创建同一检测会话 |
 | POST /api/video/next、seek、detection/start、detection/stop、stop | 原播放和检测控制，不另建原始数据会话 |
 
-`VideoSourceSettings.kind` 扩展 `demo` 和 `csv`，并增加模拟参数、显示量程、窗口和通道映射。导入文件由 Python 分配随机 ID；Renderer 仅传用户选中的文件内容，不提供任意服务器文件路径。
+`VideoSourceSettings.kind` 扩展 `demo` 和 `csv`，并增加模拟参数、显示量程、窗口和通道映射。导入文件由 Python 分配随机 ID；Renderer 使用现有 `getPathForFile` 获取用户选中的本机 CSV 路径；API 在管理员校验后检查绝对路径、CSV 后缀、表头、256 MB 文件大小、600 万行和时间戳。路径与文本互斥，读取失败不替换原数据。
 
-`/api/video/source/save` 的 Main JSON 上限为 26000000 字符，以容纳最多 12 MB CSV 和 JSON 编码；其余原请求上限保持不变。此前 `/api/raw-signal/demo、csv、view、export` 实验接口保留供开发兼容，不参与桌面主流程；其临时会话与数值结果不会替换七区配置或结果。
+`/api/video/source/save` 的 Main JSON 上限为 26000000 字符，以保留原最多 12 MB 文本导入兼容；大文件只传路径，不提高 JSON 容量。该来源保存请求允许最多 120 s 等待解析及压缩保存；其余原请求上限保持不变。此前 `/api/raw-signal/demo、csv、view、export` 实验接口保留供开发兼容，不参与桌面主流程；其临时会话与数值结果不会替换七区配置或结果。
 
 ## 验证边界
 

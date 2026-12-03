@@ -7,6 +7,7 @@
 2026-12-03：暂无硬件和实测数据，先构造同步 SCAN/BEAM 数值供导入测试。用户最新确认：保留原来的界面、操作流程和整套七区域检测；不要分成原始数据/视频检测，不要另做数值检测页面。参数全部放在原设置窗口。采集端为 `DebuNeko233/wave_collector`，暂定 CH1 → SCAN、CH2 → BEAM。
 
 ## Completed
+- 新增长数据导入：普通本机三列 CSV 最多 600 万点 / 256 MB，Python 直接读取经管理员批准的 CSV 文件；保留原文件选择、设置和检测流程。已生成连续 30 s / 200 kSa/s 正常模拟数据，未重复拼接短片段。
 - 去掉两个模式切换和独立 RawSignalPanel/RawSignalPlot；恢复唯一原主界面、结果卡片、趋势和底部控制。
 - 原数据来源设置中增加模拟 SCAN/BEAM、导入 CSV；13 种模拟场景、通道映射、显示窗和固定量程都在此设置。
 - `RawWaveCapture` 将同步数值映射到固定 640×480 绿色 XY 画布，经原有 `PythonVideoStream` / `WaveformDetector` / 七区标定流程分析；播放、跳转、开始/停止检测、最近正常样本和结果导出共用原接口。
@@ -25,7 +26,8 @@
 - 之前的 `raw_signal_detection.py`、`raw_signal_session.py` 和 `/api/raw-signal/{demo,csv,view,export}` 仅保留供开发兼容，不参与桌面检测；生成器附带的数值结果不能当作七区结果。
 
 ## Verification
-- `pnpm test:backend`：130 passed，原视频/摄像头回归也通过。
+- 真实 30 s / 200 kSa/s / 600 万行 / 206.6 MB CSV 通过构建后 Vue + 实际 Python 完成导入（本环境约 9.5 s）、七区域标定、开始/暂停检测、跳转至 25 s；桥只传路径，无整份 CSV JSON。浏览器测试替代了 Electron 的 File→路径桥，未做 Windows 实机验收。
+- `pnpm test:backend`：132 passed，原视频/摄像头回归也通过。
 - `pnpm test:scripts`：107 passed、3 skipped。
 - `pnpm typecheck`：通过。
 - `pnpm exec electron-vite build`：Main、Preload、Renderer 源码构建通过。
@@ -36,7 +38,7 @@
 ## Constraints
 - 采集端 CSV 缺少可验证的跨触发窗口连续性及窗口边界。不能把同步通道标记或递增索引当作连续记录；当前不直接读取 zwraw 或拼接分段。
 - 模拟 SCAN 假定三角扫描，BEAM 为形态示意，单位 a.u.；不是硬件电压、电流或束流物理模型。
-- 每份 CSV 最多 240000 点 / 12 MB，不是长记录流式处理；没有硬件连接、控制、BLK 或通道延迟补偿。
+- 普通本机 CSV 最多 600 万点 / 256 MB / 120 s；采集格式及兼容文本导入仍限 24 万点 / 12 MB。采用有界整份 NumPy 数组，尚非无限长记录流式处理。没有硬件连接、控制、BLK 或通道延迟补偿。
 - 固定栅格空间指标的结果受采样显示窗、量程和区域设置影响，不能替代频率等原始时域测量；无现场准确率或长期运行结论。
 - Linux 上未运行 Windows `pnpm build` / Windows 安装包 smoke，没有 Windows 设备验收。
 

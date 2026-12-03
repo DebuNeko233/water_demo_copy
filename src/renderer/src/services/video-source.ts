@@ -44,9 +44,9 @@ export function adminVideoSource(adminToken: string): Promise<VideoSourceSetting
   })
 }
 
-export function saveVideoSource(source: VideoSourceSettings, adminToken: string, csvText?: string): Promise<{ source: VideoSourceSettings; reference_invalidated: boolean }> {
+export function saveVideoSource(source: VideoSourceSettings, adminToken: string, csvText?: string, csvPath?: string): Promise<{ source: VideoSourceSettings; reference_invalidated: boolean }> {
   return window.desktop.backend.request('POST', '/api/video/source/save', {
-    source, admin_token: adminToken, csv_text: csvText,
+    source, admin_token: adminToken, csv_text: csvText, csv_path: csvPath,
   })
 }
 

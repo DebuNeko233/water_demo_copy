@@ -6,6 +6,7 @@ import numpy as np
 
 from .raw_signal_simulation import generate
 from .raw_signal_detection import validate
+from .raw_signal_file import MAX_FILE_SAMPLES
 from .water_session import InvalidFrame
 from sample_backend.core.config import data_directory
 
@@ -23,11 +24,11 @@ class RawWaveCapture:
             try:
                 with np.load(data_directory() / 'video' / 'raw' / (source.raw_id + '.npz'),
                              allow_pickle=False) as saved:
-                    self.data = saved['data'].copy()
+                    self.data = saved['data']
                     self.continuity_unverified = bool(saved['collector'])
             except (OSError, ValueError, KeyError) as exc:
                 raise InvalidFrame('请在设置中重新导入 CSV 数据') from exc
-        validate(self.data, allow_short=True)
+        validate(self.data, allow_short=True, max_samples=MAX_FILE_SAMPLES)
         self.data[:, 0] -= self.data[0, 0]
         self.duration_s = float(self.data[-1, 0] + np.median(np.diff(self.data[:, 0])))
         self.frame_count = max(1, math.ceil(self.duration_s * self.fps))

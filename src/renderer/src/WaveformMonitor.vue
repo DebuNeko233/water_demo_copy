@@ -202,9 +202,19 @@ async function applySource(){
   if(!token.value||busy.value)return
   busy.value=true
   try{
-    if(csvFile.value && csvFile.value.size>12_000_000)throw new Error('CSV 文件不能超过 12 MB')
-    const csv=sourceDraft.value.kind==='csv'&&csvFile.value?await csvFile.value.text():undefined
-    const r=await saveVideoSource({...sourceDraft.value},token.value,csv)
+    const file=sourceDraft.value.kind==='csv'?csvFile.value:null
+    if(file&&file.size>256_000_000)throw new Error('CSV 文件不能超过 256 MB')
+    let csv:string|undefined, csvPath:string|undefined
+    if(file){
+      message.value='正在导入 CSV，请稍候…'
+      // 使用现有受限 File→本机路径桥；避免整份复制，也支持文本较短但行数多的 CSV。
+      csvPath=window.desktop.system.getPathForFile?.(file)||undefined
+      if(!csvPath){
+        if(file.size>12_000_000)throw new Error('无法获取本机文件，请在桌面软件中重新选择 CSV')
+        csv=await file.text()
+      }
+    }
+    const r=await saveVideoSource({...sourceDraft.value},token.value,csv,csvPath)
     source.value=await publicVideoSource()
     profile.value=await loadWaveProfile()
     d.invalidate();closeModal(false);message.value=r.reference_invalidated?'数据来源已保存，请核对区域并重新建立正常熵值参考':'数据来源已保存'
@@ -420,7 +430,7 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
           </template>
           <template v-if="sourceDraft.kind==='csv'">
             <label>CSV 文件<input type="file" accept=".csv,text/csv" @change="csvFile=($event.target as HTMLInputElement).files?.[0]??null"/></label>
-            <p class="data-label">{{sourceDraft.raw_id?'已保存导入数据；不选文件则继续使用。':'请选择文件。'}} 支持 time_s,scan,beam 三列或 Wave Collector 导出，最多 240000 点 / 12 MB。</p>
+            <p class="data-label">{{sourceDraft.raw_id?'已保存导入数据；不选文件则继续使用。':'请选择文件。'}} 支持 time_s,scan,beam 三列（最多 600 万点 / 256 MB）或 Wave Collector 导出（24 万点 / 12 MB）。</p>
             <div class="wave-setting-grid">
               <label>SCAN 通道<select v-model="sourceDraft.scan_channel"><option v-for="(ch,i) in ['X1','Y1','X2','Y2']" :key="ch" :value="ch">CH{{i+1}} ({{ch}})</option></select></label>
               <label>BEAM 通道<select v-model="sourceDraft.beam_channel"><option v-for="(ch,i) in ['X1','Y1','X2','Y2']" :key="ch" :value="ch">CH{{i+1}} ({{ch}})</option></select></label>
