@@ -226,9 +226,9 @@ export class BackendManager {
       throw new Error('Invalid API path')
     }
     const json = body === undefined ? undefined : JSON.stringify(body)
-    // Detector frame transport contains a lossless PNG encoded as base64. Keep the
-    // larger payload cap limited to this one trusted local API route.
-    const maxSize = apiPath === '/api/detection/frame' ? 25_000_000 : 65_536
+    // 大请求仅放行无损帧及有界 CSV 导入；其余业务仍保留 64 KiB 上限。
+    const maxSize = apiPath === '/api/detection/frame' ? 25_000_000
+      : apiPath === '/api/raw-signal/csv' ? 26_000_000 : 65_536
     if (json && json.length > maxSize) throw new Error('Request too large')
     await this.waitUntilReady()
     // RTSP cameras can need several seconds for network/codec negotiation.

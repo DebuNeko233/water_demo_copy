@@ -1,8 +1,14 @@
 # ZeboVision 注入机波形检测系统
 
-基于 Electron + Vue 3 + TypeScript + Python FastAPI + OpenCV 的桌面应用，分析摄像头拍摄的离子注入机 SCAN–BEAM 束流轮廓。采用传统图像处理，无需采集原始电压或训练神经网络。
+基于 Electron + Vue 3 + TypeScript + Python FastAPI + OpenCV 的桌面应用。支持原始同步 SCAN/BEAM 数值实验及摄像头波形视频检测。
 
-## 功能
+## 原始数据模式
+
+默认打开原始数据页：内置 13 个可复现模拟场景，显示同步时域波形与 SCAN–BEAM XY 点图，支持回放、CSV 导入导出和逐秒检测。模拟数据明确标注为任意单位；真实数据需要独立正常参考，不自动套用模拟阈值。
+
+点击标题栏“视频检测”可返回原有视频页面。详见 [原始 SCAN/BEAM 使用说明](docs/raw-scan-beam.md)。
+
+## 视频检测功能
 
 - 本地视频、RTSP、USB 摄像头，原始 BGR 逐帧检测。
 - 六区域联动标定：1/2 外侧、3/4 中间、5/6 顶部；整组拖拽、共享边界、镜像约束。

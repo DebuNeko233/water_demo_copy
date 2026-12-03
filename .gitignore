@@ -17,3 +17,4 @@ backend/.pytest_cache/
 # This starter resolves compatible dependencies from version ranges.
 pnpm-lock.yaml
 backend/uv.lock
+samples/raw-scan-beam/

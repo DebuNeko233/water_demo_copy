@@ -11,6 +11,7 @@ from .api.control import router as control_router
 from .api.detection import router as detection_router
 from .api.video import router as video_router
 from .api.waveform import router as waveform_router
+from .api.raw_signal import router as raw_signal_router
 from .api.users import router as users_router
 from .api.stations import router as stations_router
 from .api.routes import router as api_router
@@ -25,6 +26,7 @@ from .services.station_position import StageProfileStore
 from .services.video_source import VideoSourceStore
 from .services.waveform_profile import WaveProfileStore
 from .services.event_hub import EventHub
+from .services.raw_signal_session import RawSignalSession
 
 
 @asynccontextmanager
@@ -39,6 +41,7 @@ async def lifespan(app: FastAPI):
     app.state.waveform_profile = WaveProfileStore()
     app.state.video_stream = PythonVideoStream(app.state.station_profile)
     app.state.user_access = LocalUserAccess()
+    app.state.raw_signal = RawSignalSession()
     logger.info("FastAPI is starting")
     try:
         yield
@@ -68,6 +71,7 @@ def create_app() -> FastAPI:
     app.include_router(detection_router)
     app.include_router(video_router)
     app.include_router(waveform_router)
+    app.include_router(raw_signal_router)
     app.include_router(users_router)
     app.include_router(stations_router)
     app.include_router(websocket_router)
