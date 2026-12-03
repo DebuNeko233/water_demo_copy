@@ -1,0 +1,132 @@
+"""Raw sources must use the existing calibration, replay and seven-region detector."""
+from dataclasses import asdict
+
+import numpy as np
+from fastapi.testclient import TestClient
+
+from sample_backend.main import create_app
+from sample_backend.services.raw_signal_simulation import generate
+from sample_backend.services.raw_signal_detection import write_csv
+from sample_backend.services.video_source import VideoSourceSettings
+from sample_backend.services.raw_wave_capture import RawWaveCapture
+from sample_backend.services.waveform_detection import WaveLayout, BaselineROI
+
+LAYOUT = WaveLayout(640, 480, 320, 72, 192, 408, 256, 140, 140,
+                    BaselineROI(64, 409, 512, 32))
+
+
+def post(client, path, body):
+    response = client.post(path, json=body)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_same_workflow_normal_reference_alarm_recovery_and_source_change(monkeypatch, tmp_path):
+    monkeypatch.setenv('APP_DATA_DIR', str(tmp_path))
+    with TestClient(create_app()) as c:
+        token = post(c, '/api/users/setup', {'password': 'UnifiedWave123'})['admin_token']
+        source = {'kind': 'demo'}
+        save = lambda value: post(c, '/api/video/source/save', {'admin_token': token, 'source': value})
+        save(source)
+        assert c.post('/api/video/source/save', json={'admin_token': 'bad', 'source': source}).status_code == 403
+        assert c.post('/api/waveform/open', json={}).status_code == 422
+        snap = post(c, '/api/video/snapshot', {'admin_token': token, 'time_s': 1.2})
+        assert (snap['width'], snap['height'], snap['time_s'], snap['duration_s']) == (640, 480, 1.2, 6.)
+        profile = {'layout': asdict(LAYOUT), 'settings': {}}
+        post(c, '/api/waveform/profile/save', {'admin_token': token, 'profile': profile})
+        opened = post(c, '/api/waveform/open', {})
+        assert not opened['is_live'] and opened['source_kind'] == 'demo'
+        sid = opened['session_id']
+        assert opened['frame']['result']['status'] == 'PAUSED'
+        post(c, '/api/video/detection/start', {'session_id': sid})
+        samples = [post(c, '/api/video/next', {'session_id': sid})['result'] for _ in range(40)]
+        assert all(r['reason'] == 'REFERENCE_REQUIRED' for r in samples)
+        assert all(len(r['entropy']) == 6 and len(r['symmetry']) == 3 for r in samples)
+        assert all(r['baseline_pixels'] == 0 for r in samples)
+        profile['settings']['entropy_ranges'] = [
+            [max(0, min(r['entropy'][i] for r in samples)-.04),
+             min(1, max(r['entropy'][i] for r in samples)+.04)] for i in range(6)]
+        post(c, '/api/waveform/profile/save', {'admin_token': token, 'profile': profile})
+        assert c.post('/api/video/next', json={'session_id': sid}).status_code == 409
+        # Scenario changes keep reference coordinates and thresholds; no separate detector.
+        saved = save({'kind': 'demo', 'demo_case': 'intermittent'})
+        assert not saved['reference_invalidated']
+        opened = post(c, '/api/waveform/open', {'detecting': True})
+        sid = opened['session_id']
+        frames = [opened['frame']]
+        for _ in range(149):
+            frames.append(post(c, '/api/video/next', {'session_id': sid}))
+        assert frames[30]['result']['status'] == 'OK'
+        assert frames[75]['result']['status'] == 'NG'
+        assert frames[75]['result']['baseline_bad']
+        assert frames[140]['result']['status'] == 'OK'
+        assert post(c, '/api/video/next', {'session_id': sid})['ended']
+        sought = post(c, '/api/video/seek', {'session_id': sid, 'time_s': 0})
+        assert sought['time_s'] == 0 and len(sought['result']['history']) == 1
+        post(c, '/api/video/detection/stop', {'session_id': sid})
+        assert post(c, '/api/video/next', {'session_id': sid})['result']['status'] == 'PAUSED'
+        assert save({'kind': 'demo', 'scan_max': 4})['reference_invalidated']
+        assert c.get('/api/waveform/profile').json()['settings']['entropy_ranges'] == []
+        assert c.get('/api/waveform/profile').json()['layout'] == asdict(LAYOUT)
+
+
+def test_import_atomicity_restart_and_mapping(monkeypatch, tmp_path):
+    monkeypatch.setenv('APP_DATA_DIR', str(tmp_path))
+    csv = write_csv(generate(duration=1))
+    with TestClient(create_app()) as c:
+        token = post(c, '/api/users/setup', {'password': 'UnifiedWave123'})['admin_token']
+        req = {'admin_token': token, 'source': {'kind': 'csv'}, 'csv_text': csv}
+        saved = post(c, '/api/video/source/save', req)['source']
+        first = post(c, '/api/video/snapshot', {'admin_token': token})
+        req['csv_text'] = 'invalid CSV'
+        assert c.post('/api/video/source/save', json=req).status_code == 422
+        assert post(c, '/api/video/source/config', {'admin_token': token}) == saved
+        assert post(c, '/api/video/snapshot', {'admin_token': token}) == first
+        assert c.post('/api/video/source/save', json={'admin_token': token, 'source': {**saved, 'scan_channel': 'X2'}}).status_code == 422
+        assert c.post('/api/video/source/save', json={'admin_token': token, 'source': {**saved, 'raw_id': '../bad'}}).status_code == 422
+        assert c.post('/api/video/source/save', json={'admin_token': token, 'source': {**saved, 'beam_max': -.2}}).status_code == 422
+        post(c, '/api/waveform/profile/save', {'admin_token': token, 'profile': {'layout': asdict(LAYOUT)}})
+    with TestClient(create_app()) as c:
+        opened = post(c, '/api/waveform/open', {})
+        assert opened['source_kind'] == 'csv' and opened['duration_s'] == 1
+        assert opened['frame']['jpeg_base64']
+
+
+def test_collector_units_and_unknown_continuity_use_same_regions(monkeypatch, tmp_path):
+    monkeypatch.setenv('APP_DATA_DIR', str(tmp_path))
+    data = generate(duration=1)[:2000]
+    text = ('meta_key,meta_value,sample_index,X1,Y1\nformat,zhuru-wave-v1,,,\n'
+            'sample_rate_hz,20000,,,\nchannel_count,2,,,\nchannel_names,X1|Y1,,,\n'
+            'amplitude_unit,mV,,,\nsynchronized,true,,,\nsource,zwraw-v1,,,\noriginal_start_index,0,,,\n')
+    text += '\n'.join(f',,{i},{x*1000},{y*1000}' for i, (_, x, y) in enumerate(data))
+    with TestClient(create_app()) as c:
+        token = post(c, '/api/users/setup', {'password': 'UnifiedWave123'})['admin_token']
+        source = post(c, '/api/video/source/save', {'admin_token': token, 'source': {'kind': 'csv'}, 'csv_text': text})['source']
+        capture = RawWaveCapture(VideoSourceSettings(**source))
+        np.testing.assert_allclose(capture.data, data)
+        assert capture.continuity_unverified
+        post(c, '/api/waveform/profile/save', {'admin_token': token, 'profile': {
+            'layout': asdict(LAYOUT), 'settings': {'entropy_ranges': [[0, 1]]*6, 'ng_hold_s': 0, 'recover_hold_s': 0}}})
+        session = post(c, '/api/waveform/open', {'detecting': True})
+        result = session['frame']['result']
+        assert not session['is_live'] and abs(session['duration_s']-.1) < 1e-9
+        assert result['status'] == 'UNKNOWN' and result['reason'] == 'ACQUISITION_CONTINUITY_UNVERIFIED'
+        assert len(result['entropy']) == 6 and all(v is not None for v in result['entropy'])
+        assert len(result['symmetry']) == 3 and result['baseline_pixels'] == 0
+        assert '连续性' in c.get('/api/video/source').json()['notice']
+
+
+def test_fixed_mapping_deterministic_seek_and_no_auto_scale():
+    normal = RawWaveCapture(VideoSourceSettings(kind='demo'))
+    assert normal.set(1, 30)  # cv2.CAP_PROP_POS_FRAMES
+    first = normal.read()[1]
+    normal.set(1, 30)
+    np.testing.assert_array_equal(first, normal.read()[1])
+    # With the same range, the known simulated baseline decrease moves DOWN.
+    baseline = RawWaveCapture(VideoSourceSettings(kind='demo', demo_case='baseline_down'))
+    baseline.set(1, 30)
+    down = baseline.read()[1]
+    assert np.count_nonzero(first[409:441, :, 1]) == 0
+    assert np.count_nonzero(down[409:441, :, 1]) > 100
+    normal.release()
+    assert normal.read() == (False, None)

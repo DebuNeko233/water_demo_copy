@@ -29,5 +29,12 @@ test('large CSV is confined to its route and keeps authentication and JSON trans
   await assert.rejects(manager.request('POST', '/api/raw-signal/csv/other', payload), /Request too large/)
   await assert.rejects(manager.request('POST', '/api/raw-signal/csv', { csv: 'x'.repeat(26_000_000) }), /Request too large/)
   await assert.rejects(manager.request('POST', '/api/raw-signal/csv?path=x', payload), /Invalid API path/)
-  assert.equal(calls.length, 1)
+  const sourcePayload = { admin_token: 'admin-test', source: { kind: 'csv' }, csv_text: payload.csv }
+  assert.deepEqual(await manager.request('POST', '/api/video/source/save', sourcePayload), { accepted: true })
+  assert.deepEqual(JSON.parse(calls[1].init.body), sourcePayload)
+  assert.equal(calls[1].init.headers['x-session-token'], 'test-only-token')
+  await assert.rejects(manager.request('POST', '/api/video/source/config', sourcePayload), /Request too large/)
+  await assert.rejects(manager.request('POST', '/api/video/source/save/other', sourcePayload), /Request too large/)
+  await assert.rejects(manager.request('POST', '/api/video/source/save', { csv_text: 'x'.repeat(26_000_000) }), /Request too large/)
+  assert.equal(calls.length, 2)
 })

@@ -95,6 +95,7 @@ class VideoSnapshotInput(VideoSourceAdminInput):
 
 class SaveVideoSourceInput(VideoSourceAdminInput):
     source: VideoSourceSettings
+    csv_text: str | None = Field(default=None, max_length=12_000_000)
 
 
 @router.get('/source')
@@ -115,13 +116,25 @@ def admin_video_source(req: VideoSourceAdminInput, request: Request) -> dict:
 def save_video_source(req: SaveVideoSourceInput, request: Request) -> dict:
     try:
         request.app.state.user_access.require_admin(req.admin_token)
-        result = request.app.state.video_source.save(req.source)
+        store = request.app.state.video_source
+        before = store.current()
+        result = store.save(req.source, req.csv_text)
+        # 换坐标、窗口、通道或输入类型后，旧熵值参考不再可比；七个框仍保留。
+        keys = ('kind', 'raw_window_s', 'scan_min', 'scan_max', 'beam_min', 'beam_max',
+                'scan_channel', 'beam_channel', 'raw_collector', 'demo_sample_rate')
+        invalidated = (before.kind in ('demo', 'csv') or result.kind in ('demo', 'csv')) and any(
+            getattr(before, k) != getattr(result, k) for k in keys)
+        if invalidated:
+            from dataclasses import replace
+            profile = request.app.state.waveform_profile.current()
+            request.app.state.waveform_profile.save(profile.model_copy(update={
+                'settings': replace(profile.settings, entropy_ranges=())}))
         request.app.state.video_stream.close()
-        return {'source': result.model_dump()}
+        return {'source': result.model_dump(), 'reference_invalidated': invalidated}
     except AccessDenied as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
     except (ValueError, OSError) as exc:
-        raise HTTPException(status_code=422, detail='视频源配置保存失败') from exc
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post('/snapshot')
@@ -131,14 +144,14 @@ def camera_snapshot(req: VideoSnapshotInput, request: Request) -> dict:
         source = request.app.state.video_source.current()
         duration_s = 0.0
         time_s = 0.0
-        if source.kind == 'file':
+        if source.kind not in ('rtsp', 'usb'):
             cap = open_capture(source)
             try:
                 fps = float(cap.get(cv2.CAP_PROP_FPS))
                 frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
                 if not math.isfinite(fps) or fps <= 0 or frames <= 0:
                     raise InvalidFrame('视频时长或帧率不可读取')
-                duration_s = frames / fps
+                duration_s = getattr(cap, 'duration_s', frames / fps)
                 frame_index = min(frames - 1, max(0, round(req.time_s * fps)))
                 if not cap.set(cv2.CAP_PROP_POS_FRAMES, frame_index) and frame_index:
                     raise InvalidFrame('无法定位视频帧')

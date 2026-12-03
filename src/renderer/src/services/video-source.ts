@@ -1,19 +1,36 @@
 /** Backend-owned video selection. Only admins may edit camera endpoints. */
-export type VideoSourceKind = 'file' | 'rtsp' | 'usb'
+export type VideoSourceKind = 'file' | 'rtsp' | 'usb' | 'demo' | 'csv'
 
 export interface VideoSourceSettings {
   kind: VideoSourceKind
+  demo_case: string
+  demo_seed: number
+  demo_duration: number
+  demo_sample_rate: number
+  raw_window_s: number
+  scan_min: number
+  scan_max: number
+  beam_min: number
+  beam_max: number
+  scan_channel: 'X1'|'Y1'|'X2'|'Y2'
+  beam_channel: 'X1'|'Y1'|'X2'|'Y2'
+  raw_id: string
+  raw_collector: boolean
   file_path: string
   rtsp_url: string
   usb_index: number
 }
 
 export interface VideoSourceStatus {
+  notice?: string
   kind: VideoSourceKind
   usb_index: number
 }
 
 export const DEFAULT_VIDEO_SOURCE: VideoSourceSettings = {
+  demo_case: 'normal', demo_seed: 42, demo_duration: 6, demo_sample_rate: 20000,
+  raw_window_s: .5, scan_min: -3, scan_max: 3, beam_min: -.2, beam_max: 2.2,
+  scan_channel: 'X1', beam_channel: 'Y1', raw_id: '', raw_collector: false,
   kind: 'file', file_path: '', rtsp_url: '', usb_index: 0,
 }
 
@@ -27,9 +44,9 @@ export function adminVideoSource(adminToken: string): Promise<VideoSourceSetting
   })
 }
 
-export function saveVideoSource(source: VideoSourceSettings, adminToken: string): Promise<{ source: VideoSourceSettings }> {
+export function saveVideoSource(source: VideoSourceSettings, adminToken: string, csvText?: string): Promise<{ source: VideoSourceSettings; reference_invalidated: boolean }> {
   return window.desktop.backend.request('POST', '/api/video/source/save', {
-    source, admin_token: adminToken,
+    source, admin_token: adminToken, csv_text: csvText,
   })
 }
 

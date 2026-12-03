@@ -1,6 +1,6 @@
 # 通信契约：IPC / HTTP / WebSocket / 进程生命周期
 
-原始 SCAN/BEAM 实验台新增的 `/api/raw-signal/...` 请求、CSV 大小限制和会话失效规则见 [原始数值接口](raw-scan-beam.md#http)。仍沿用本文件描述的会话认证及受限 HTTP 桥，没有新增 Preload 权限。
+SCAN/BEAM 通过原有源设置、标定、播放和检测接口接入；扩展字段、CSV 大小限制、连续性处理及开发兼容接口见 [数据来源接口](raw-scan-beam.md#http)。会话认证和受限 HTTP 桥保持不变。
 
 **这是当前实现的接口契约，不是计划中的未来架构。**
 修改接口时同步更新前端类型、代码、测试与本文件。

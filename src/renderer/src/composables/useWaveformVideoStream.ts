@@ -29,7 +29,7 @@ export function useWaveformVideoStream() {
   const currentTime = ref(0)
   const duration = ref(0)
   const isLive = ref(false)
-  const sourceKind = ref<'file' | 'rtsp' | 'usb'>('file')
+  const sourceKind = ref<'file' | 'rtsp' | 'usb' | 'demo' | 'csv'>('file')
   const videoWidth = ref(0)
   const videoHeight = ref(0)
   const isPlaying = ref(false)

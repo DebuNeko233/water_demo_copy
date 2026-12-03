@@ -228,7 +228,7 @@ export class BackendManager {
     const json = body === undefined ? undefined : JSON.stringify(body)
     // 大请求仅放行无损帧及有界 CSV 导入；其余业务仍保留 64 KiB 上限。
     const maxSize = apiPath === '/api/detection/frame' ? 25_000_000
-      : apiPath === '/api/raw-signal/csv' ? 26_000_000 : 65_536
+      : (apiPath === '/api/raw-signal/csv' || apiPath === '/api/video/source/save') ? 26_000_000 : 65_536
     if (json && json.length > maxSize) throw new Error('Request too large')
     await this.waitUntilReady()
     // RTSP cameras can need several seconds for network/codec negotiation.

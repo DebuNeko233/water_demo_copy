@@ -45,10 +45,12 @@ def main():
         writer.writeheader(); writer.writerows(summary)
     (args.out / 'README.txt').write_text(
         '全部是模拟数据，不是设备实测。SCAN、BEAM 为任意单位。\n'
-        '软件主界面 → 右上角设置 → 数据源 → 原始 CSV：选择某个场景 CSV，\n'
-        '正常参考选择 normal_reference.csv，再点“应用”。\n'
-        '不选参考时仅显示图像。intermittent.csv 在 2–4 s 注入基线下降。\n'
-        'summary.csv 为本次开发仿真结果，不是现场准确率。\n', encoding='utf-8')
+        '原界面 → 管理员设置 → 数据来源 → 导入 CSV，选择 normal_reference.csv 并保存。\n'
+        '区域标定 → 开始检测 → 设置/检测参数/使用最近正常样本 → 保存。\n'
+        '再导入待测场景 CSV，使用原来的开始检测、停止检测和导出结果。\n'
+        'intermittent.csv 在 2–4 s 注入基线下降。\n'
+        'summary.csv 和 *_results.json 为独立数值实验算法结果，不是主界面七区域检测结果。\n'
+        '主界面结果取决于七区域和设置中的正常参考；模拟结果不是现场准确率。\n', encoding='utf-8')
     print(f'Generated {len(SCENARIOS)} scenarios + independent normal reference in {args.out}')
 
 

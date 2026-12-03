@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { REGION_COLORS as colors } from './utils/waveform-colors.mjs'
 import AdminAccessDialog from './components/AdminAccessDialog.vue'
 import WaveformCalibrationOverlay from './components/WaveformCalibrationOverlay.vue'
-import RawSignalPanel from './components/RawSignalPanel.vue'
+import { rawScenarios, type RawScenario } from './services/raw-signal'
 import { useWaveformVideoStream } from './composables/useWaveformVideoStream'
 import { defaultLayout, validateLayout, withBaseline, rectangles, type WaveLayout } from './utils/waveform-layout.mjs'
 import { loadWaveProfile, saveWaveProfile, exportWaveArchive, importWaveArchive, type WaveProfile, type WaveSettings } from './services/waveform-video'
@@ -12,16 +12,8 @@ import { publicVideoSource, adminVideoSource, saveVideoSource, cameraSnapshot, D
 import brandIconUrl from './assets/brand-icon.ico?url'
 
 const d=useWaveformVideoStream()
-const inputMode=ref<'raw'|'video'>('raw')
-const rawPanel=ref<InstanceType<typeof RawSignalPanel>|null>(null)
-function openCurrentSettings(){
-  if(inputMode.value==='raw')rawPanel.value?.openSettings()
-  else void openSettings()
-}
-function setInputMode(mode:'raw'|'video'){
-  if(mode==='raw')d.pause()
-  inputMode.value=mode
-}
+const scenarios=ref<RawScenario[]>([])
+const csvFile=ref<File|null>(null)
 const {status,result,error,records,renderedFrame,sourceFrameRate,currentTime,duration,isLive,videoWidth,videoHeight,isPlaying,hasSession,isDetecting}=d
 const profile=ref<WaveProfile|null>(null)
 const draft=ref<WaveProfile|null>(null)
@@ -43,12 +35,16 @@ let resumeModal=false
 let snapshotVersion=0
 let off: (()=>void)|undefined
 const isAdmin=computed(()=>!!token.value)
-const sourceLabel=computed(()=>({file:'本地视频',rtsp:'RTSP 摄像头',usb:'USB 摄像头'}[source.value.kind]))
+const sourceLabel=computed(()=>({file:'本地视频',rtsp:'RTSP 摄像头',usb:'USB 摄像头',demo:'模拟数据',csv:'SCAN/BEAM CSV'}[source.value.kind]))
+const sourceIsLive=computed(()=>source.value.kind==='rtsp'||source.value.kind==='usb')
+const openSourceLabel=computed(()=>sourceIsLive.value?'连接摄像头':source.value.kind==='file'?'打开视频':'打开数据')
+const rawSourceDraft=computed(()=>sourceDraft.value.kind==='demo'||sourceDraft.value.kind==='csv')
 const state=computed(()=>status.value==='error'?'ERROR':status.value==='connecting'?'连接中':result.value?.status??'--')
 const reason=computed(()=>{
   const r=result.value
   if(!r) return profile.value?.layout?'等待检测':'请管理员完成七区域标定'
   const parts=[]
+  if(r.reason==='ACQUISITION_CONTINUITY_UNVERIFIED') parts.push('采集窗口连续性未验证，仅显示分区指标')
   if(r.baseline_bad) parts.push('基线侵入 R7')
   if(r.reason==='REFERENCE_REQUIRED') parts.push('未标定正常熵值范围')
   if(r.invalid_regions.length) parts.push('无有效波形：'+r.invalid_regions.join('、'))
@@ -92,7 +88,7 @@ async function reconnect(){
 async function switchRole(){
   if(token.value){
     const old=token.value;token.value='';loginOpen.value=false;closeModal()
-    sourceDraft.value={...DEFAULT_VIDEO_SOURCE}
+    sourceDraft.value={...DEFAULT_VIDEO_SOURCE};csvFile.value=null
     await logoutAdministrator(old).catch(()=>undefined)
   }else{
     loginError.value='';loginOpen.value=true
@@ -167,7 +163,7 @@ async function getSnapshot(){
       const l=profile.value?.layout
       layout.value=withBaseline(l&&l.width===s.width&&l.height===s.height?copy(l):defaultLayout(s.width,s.height))
     }
-  }catch{if(v===snapshotVersion)message.value='无法读取标定画面，请检查视频源'}
+  }catch{if(v===snapshotVersion)message.value='无法读取标定画面，请检查数据来源'}
   finally{busy.value=false}
 }
 function resetLayout(){if(layout.value)layout.value=withBaseline(defaultLayout(layout.value.width,layout.value.height))}
@@ -182,8 +178,8 @@ async function applyCalibration(){
   try{
     profile.value=await saveWaveProfile(p,token.value)
     closeModal(false);d.invalidate()
-    await d.open(source.value.kind==='file'?t:0,true,false)
-    message.value=p.settings.entropy_ranges.length?'标定已保存':'标定已保存，请用已确认正常的视频建立熵值参考'
+    await d.open(sourceIsLive.value?0:t,true,false)
+    message.value=p.settings.entropy_ranges.length?'标定已保存':'标定已保存，请用已确认正常的数据建立熵值参考'
   }catch{message.value='标定保存失败'}
   finally{busy.value=false}
 }
@@ -194,7 +190,8 @@ async function openSettings(){
   try{
     const [p,s]=await Promise.all([loadWaveProfile(),adminVideoSource(token.value)])
     if(modal.value!=='settings'||!token.value)return
-    draft.value=copy(p);sourceDraft.value=s
+    draft.value=copy(p);sourceDraft.value=s;csvFile.value=null
+    scenarios.value=await rawScenarios()
   }catch{message.value='读取设置失败'}
 }
 async function browse(){
@@ -205,10 +202,13 @@ async function applySource(){
   if(!token.value||busy.value)return
   busy.value=true
   try{
-    const r=await saveVideoSource({...sourceDraft.value},token.value)
-    source.value={kind:r.source.kind,usb_index:r.source.usb_index}
-    d.invalidate();closeModal(false);message.value='视频源已保存'
-  }catch{message.value='视频源保存失败，请检查地址或文件'}
+    if(csvFile.value && csvFile.value.size>12_000_000)throw new Error('CSV 文件不能超过 12 MB')
+    const csv=sourceDraft.value.kind==='csv'&&csvFile.value?await csvFile.value.text():undefined
+    const r=await saveVideoSource({...sourceDraft.value},token.value,csv)
+    source.value=await publicVideoSource()
+    profile.value=await loadWaveProfile()
+    d.invalidate();closeModal(false);message.value=r.reference_invalidated?'数据来源已保存，请核对区域并重新建立正常熵值参考':'数据来源已保存'
+  }catch(e){message.value='数据来源保存失败：'+String(e)}
   finally{busy.value=false}
 }
 function enableRanges(e:Event){
@@ -222,12 +222,13 @@ function useNormalSamples(){
     message.value='波形提取参数已变更，请先保存并重新采集正常样本';return
   }
   const last=records.value.at(-1)
-  if(!last||!isDetecting.value){message.value='请先播放已确认正常的视频并开始检测';return}
+  if(last?.reason==='ACQUISITION_CONTINUITY_UNVERIFIED'){message.value='该采集片段连续性未验证，暂不用于建立正常参考';return}
+  if(!last||!isDetecting.value){message.value='请先播放已确认正常的数据并开始检测';return}
   const recent=records.value.filter(x=>x.time_s>=last.time_s-5&&x.time_s<=last.time_s)
   if(recent.length<20||last.time_s-(recent[0]?.time_s??last.time_s)<1||recent.some(x=>x.entropy.some(v=>v==null))){
     message.value='需要最近至少 20 帧且跨越 1 秒的有效波形数据';return
   }
-  if(!window.confirm('确认最近这段视频为正常工况？将根据已检测的有效帧生成六个熵值范围，仍需现场验证。'))return
+  if(!window.confirm('确认最近这段数据为正常工况？将根据已检测的有效帧生成六个熵值范围，仍需现场验证。'))return
   draft.value.settings.entropy_ranges=Array.from({length:6},(_,i)=>{
     const v=recent.map(r=>r.entropy[i] as number)
     return [Math.max(0,Math.min(...v)-.04),Math.min(1,Math.max(...v)+.04)]
@@ -248,7 +249,7 @@ async function applyDetector(){
     if(changed)next.settings.entropy_ranges=[]
     profile.value=await saveWaveProfile(next,token.value)
     closeModal(false);d.invalidate()
-    if(opened&&profile.value.layout)await d.open(source.value.kind==='file'?t:0,resume,detect)
+    if(opened&&profile.value.layout)await d.open(sourceIsLive.value?0:t,resume,detect)
     message.value=changed?'提取参数已保存，请重新建立正常熵值范围':'检测参数已保存'
   }catch{message.value='参数无效或保存失败，请检查取值范围'}
   finally{busy.value=false}
@@ -299,10 +300,8 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
       <div class="brand"><div class="brand-icon"><img :src="brandIconUrl" alt=""/></div><div class="brand-name">ZeboVision</div></div>
       <div class="app-title">注入机波形检测系统</div>
       <div class="header-actions">
-        <button class="btn" :class="{'btn-primary':inputMode==='raw'}" @click="setInputMode('raw')">原始数据</button>
-        <button class="btn" :class="{'btn-primary':inputMode==='video'}" @click="setInputMode('video')">视频检测</button>
         <button class="role-switch" @click="switchRole" :aria-label="isAdmin?'退出管理员':'切换管理员'"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>{{isAdmin?'管理员':'操作员'}}</span></button>
-        <button v-if="isAdmin||inputMode==='raw'" class="algorithm-gear" title="系统设置" aria-label="系统设置" :disabled="busy" @click="openCurrentSettings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4.2 4.2l2.1 2.1m11.4 11.4 2.1 2.1M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></button>
+        <button v-if="isAdmin" class="algorithm-gear" title="系统设置" aria-label="系统设置" :disabled="busy" @click="openSettings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4.2 4.2l2.1 2.1m11.4 11.4 2.1 2.1M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></button>
         <div class="window-controls">
           <button title="最小化" @click="windowAction('minimize')">—</button>
           <button title="最大化或还原" @click="windowAction('toggleMaximize')">□</button>
@@ -310,17 +309,16 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
         </div>
       </div>
     </header>
-    <RawSignalPanel ref="rawPanel" v-show="inputMode==='raw'" :active="inputMode==='raw'"/>
-    <main v-show="inputMode==='video'" class="workspace">
+    <main class="workspace">
       <section class="panel video-panel">
         <div class="panel-heading"><span class="panel-title">检测画面</span><div class="heading-actions">
           <button v-if="isAdmin" class="btn btn-muted" :disabled="busy" @click="openCalibration">区域标定</button>
-          <button class="btn btn-muted video-open-icon" :title="source.kind==='file'?'打开视频':'连接摄像头'" :aria-label="source.kind==='file'?'打开视频':'连接摄像头'" :disabled="busy||status==='connecting'" @click="openVideo()"><svg v-if="source.kind==='file'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 8V6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v3"/><path d="M3 9h19l-3 11H5Z"/></svg><svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M5.7 9a7 7 0 0 1 12.1-2L20 12M4 12l2.2 5a7 7 0 0 0 12.1-2"/></svg></button>
+          <button class="btn btn-muted video-open-icon" :title="openSourceLabel" :aria-label="openSourceLabel" :disabled="busy||status==='connecting'" @click="openVideo()"><svg v-if="!sourceIsLive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 8V6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v3"/><path d="M3 9h19l-3 11H5Z"/></svg><svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M5.7 9a7 7 0 0 1 12.1-2L20 12M4 12l2.2 5a7 7 0 0 0 12.1-2"/></svg></button>
         </div></div>
         <div class="video-stage">
           <img v-if="renderedFrame" class="video-element" :src="renderedFrame" alt="波形检测画面"/>
           <div v-if="error" class="video-error"><span>{{error}}</span><button class="btn btn-muted" @click="reconnect">重试后端连接</button></div>
-          <span v-else-if="!renderedFrame" class="data-label">{{profile?.layout?'打开视频或连接摄像头':'请先完成七区域标定'}}</span>
+          <span v-else-if="!renderedFrame" class="data-label">{{profile?.layout?'打开数据或连接摄像头':'请先完成七区域标定'}}</span>
         </div>
         <div class="video-footer">
           <input v-if="!isLive" class="progress-range" type="range" min="0" :max="duration||1" step=".01" :value="seekDraft??currentTime" :style="{'--progress':progress+'%'}" :disabled="!hasSession||!duration" @input="inputSeek" @change="commitSeek"/>
@@ -374,8 +372,8 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
         </section>
       </div>
     </main>
-    <footer v-show="inputMode==='video'" class="bottom-bar">
-      <div class="file-info"><strong>{{sourceLabel}}</strong><span v-if="videoWidth">{{videoWidth}} × {{videoHeight}} · {{sourceFrameRate.toFixed(1)}} FPS</span><span v-if="message" class="wave-message" role="status">{{message}}</span></div>
+    <footer class="bottom-bar">
+      <div class="file-info"><strong>{{sourceLabel}}</strong><span v-if="source.notice">{{source.notice}}</span><span v-if="videoWidth">{{videoWidth}} × {{videoHeight}} · {{sourceFrameRate.toFixed(1)}} FPS</span><span v-if="message" class="wave-message" role="status">{{message}}</span></div>
       <div class="footer-actions">
         <button class="btn btn-primary" :disabled="busy||isDetecting||status==='connecting'" @click="runDetection">开始检测</button>
         <button class="btn btn-danger" :disabled="busy||!isDetecting" @click="stopDetection">停止检测</button>
@@ -395,7 +393,7 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
         </div>
         <div class="wave-calibration-tools">
           <span class="data-label">1–6 联动拖拽；7 独立拖动和缩放，框的上边缘紧贴正常基线下方</span>
-          <input v-if="source.kind==='file'" v-model.number="snapshotTime" type="range" min="0" :max="snapshotDuration||1" step=".01" :disabled="busy||!snapshotDuration" @change="getSnapshot"/>
+          <input v-if="!sourceIsLive" v-model.number="snapshotTime" type="range" min="0" :max="snapshotDuration||1" step=".01" :disabled="busy||!snapshotDuration" @change="getSnapshot"/>
           <button class="btn btn-muted" :disabled="busy" @click="getSnapshot">刷新画面</button>
         </div>
         <div v-if="message" class="wave-modal-message">{{message}}</div>
@@ -405,12 +403,40 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
     <div v-if="modal==='settings'&&isAdmin" class="modal-mask">
       <section class="calibration-modal wave-settings" role="dialog" aria-modal="true" aria-label="系统设置">
         <div class="modal-header"><h2>系统设置</h2><button class="modal-close" :disabled="busy" @click="closeModal()">×</button></div>
-        <div class="wave-settings-tabs"><button class="btn" :class="{'btn-primary':tab==='source'}" @click="tab='source'">视频源</button><button class="btn" :class="{'btn-primary':tab==='detector'}" @click="tab='detector'">检测参数</button><span class="wave-spacer"/><button class="btn btn-muted" :disabled="busy" @click="archive('import')">导入配置</button><button class="btn btn-muted" :disabled="busy" @click="archive('export')">导出配置</button></div>
+        <div class="wave-settings-tabs"><button class="btn" :class="{'btn-primary':tab==='source'}" @click="tab='source'">数据来源</button><button class="btn" :class="{'btn-primary':tab==='detector'}" @click="tab='detector'">检测参数</button><span class="wave-spacer"/><button class="btn btn-muted" :disabled="busy" @click="archive('import')">导入配置</button><button class="btn btn-muted" :disabled="busy" @click="archive('export')">导出配置</button></div>
         <div v-if="tab==='source'" class="wave-settings-body">
-          <label>视频源<select v-model="sourceDraft.kind"><option value="file">本地视频</option><option value="rtsp">RTSP</option><option value="usb">USB 摄像头</option></select></label>
+          <label>数据来源<select v-model="sourceDraft.kind"><option value="demo">模拟 SCAN/BEAM</option><option value="csv">导入 CSV</option><option value="file">本地视频</option><option value="rtsp">RTSP</option><option value="usb">USB 摄像头</option></select></label>
           <label v-if="sourceDraft.kind==='file'">视频文件<div class="wave-inline"><input v-model="sourceDraft.file_path" readonly/><button class="btn" @click="browse">浏览…</button></div></label>
           <label v-if="sourceDraft.kind==='rtsp'">RTSP 地址<input v-model="sourceDraft.rtsp_url" type="password" autocomplete="off"/></label>
           <label v-if="sourceDraft.kind==='usb'">设备编号<input v-model.number="sourceDraft.usb_index" type="number" min="0" max="15"/></label>
+          <template v-if="sourceDraft.kind==='demo'">
+            <label>模拟场景<select v-model="sourceDraft.demo_case"><option v-for="item in scenarios" :key="item.key" :value="item.key">{{item.label}}</option></select></label>
+            <div class="wave-setting-grid">
+              <label>随机种子<input v-model.number="sourceDraft.demo_seed" type="number" min="0" max="2147483647"/></label>
+              <label>数据时长 (s)<input v-model.number="sourceDraft.demo_duration" type="number" min="1" max="12" step="1"/></label>
+              <label>采样率 (Sa/s)<input v-model.number="sourceDraft.demo_sample_rate" type="number" min="10000" max="40000" step="1000"/></label>
+            </div>
+            <p class="data-label">用于测试流程的模拟数值，幅度单位为 a.u.，不是设备实测数据；最多 240000 点。</p>
+          </template>
+          <template v-if="sourceDraft.kind==='csv'">
+            <label>CSV 文件<input type="file" accept=".csv,text/csv" @change="csvFile=($event.target as HTMLInputElement).files?.[0]??null"/></label>
+            <p class="data-label">{{sourceDraft.raw_id?'已保存导入数据；不选文件则继续使用。':'请选择文件。'}} 支持 time_s,scan,beam 三列或 Wave Collector 导出，最多 240000 点 / 12 MB。</p>
+            <div class="wave-setting-grid">
+              <label>SCAN 通道<select v-model="sourceDraft.scan_channel"><option v-for="(ch,i) in ['X1','Y1','X2','Y2']" :key="ch" :value="ch">CH{{i+1}} ({{ch}})</option></select></label>
+              <label>BEAM 通道<select v-model="sourceDraft.beam_channel"><option v-for="(ch,i) in ['X1','Y1','X2','Y2']" :key="ch" :value="ch">CH{{i+1}} ({{ch}})</option></select></label>
+            </div>
+            <p class="data-label">通道映射用于采集 CSV，更改后需重选文件；采集数据统一换算为 V，三列 CSV 保留输入单位。</p>
+          </template>
+          <details v-if="rawSourceDraft"><summary>波形显示设置</summary>
+            <div class="wave-setting-grid">
+              <label>显示窗口 (s)<input v-model.number="sourceDraft.raw_window_s" type="number" min=".02" max="2" step=".02"/></label>
+              <label>SCAN 下限<input v-model.number="sourceDraft.scan_min" type="number" step=".1"/></label>
+              <label>SCAN 上限<input v-model.number="sourceDraft.scan_max" type="number" step=".1"/></label>
+              <label>BEAM 下限<input v-model.number="sourceDraft.beam_min" type="number" step=".1"/></label>
+              <label>BEAM 上限<input v-model.number="sourceDraft.beam_max" type="number" step=".1"/></label>
+            </div>
+            <p class="data-label">横轴 SCAN，纵轴 BEAM。量程在回放中固定；超出范围的点不显示。修改量程或窗口后请核对区域并重建正常参考。</p>
+          </details>
         </div>
         <div v-else-if="draft" class="wave-settings-body">
           <div class="wave-inline"><label class="wave-check"><input type="checkbox" :checked="draft.settings.entropy_ranges.length===6" @change="enableRanges"/>已设定正常熵值范围</label><button class="btn btn-muted" @click="useNormalSamples">使用最近正常样本</button></div>

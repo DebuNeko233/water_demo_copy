@@ -1,18 +1,18 @@
 # ZeboVision 注入机波形检测系统
 
-基于 Electron + Vue 3 + TypeScript + Python FastAPI + OpenCV 的桌面应用。支持原始同步 SCAN/BEAM 数值实验及摄像头波形视频检测。
+基于 Electron + Vue 3 + TypeScript + Python FastAPI + OpenCV 的桌面应用。保留原来的单一主界面、七区域标定和检测流程，支持在系统设置中选择模拟 SCAN/BEAM、导入 CSV、本地视频、RTSP 或 USB 来源。
 
-## 原始数据模式
+## 使用原始 SCAN/BEAM 数据
 
-默认打开原始数据页：内置 13 个可复现模拟场景，可切换同步时域波形与 SCAN–BEAM XY 点图，支持回放、CSV 导入导出和逐秒检测。主界面沿用左图右指标的布局，数据源、模拟参数、CSV 文件和显示选项统一放在右上角“系统设置”。模拟数据明确标注为任意单位；真实数据需要独立正常参考，不自动套用模拟阈值。
+登录管理员 → 系统设置/数据来源 → 模拟 SCAN/BEAM 或导入 CSV → 区域标定 → 开始检测。用已确认正常的数据在设置的检测参数页建立熵值参考，再切换待测数据。原来的结果卡片、播放/暂停、进度条、停止检测和导出结果继续使用。标题栏没有单独模式切换，所有新增参数放在设置中。
 
-支持 [Wave Collector](https://github.com/DebuNeko233/wave_collector) 导出的 `zhuru-wave-v1` CSV，可设置物理通道映射并自动换算 V/mV；此采集格式连续性未验证时仅显示波形。
+内置 13 个可复现模拟场景，明确标为非实测数据。支持 [Wave Collector](https://github.com/DebuNeko233/wave_collector) 的 `zhuru-wave-v1` CSV，默认 CH1 → SCAN、CH2 → BEAM，支持通道修改和 V/mV 换算。采集格式连续性未验证时，在同一画面显示分区指标，总体状态为 UNKNOWN。
 
-点击标题栏“视频检测”可返回原有视频页面。详见 [原始 SCAN/BEAM 使用说明](docs/raw-scan-beam.md)。
+详见 [SCAN/BEAM 接入说明](docs/raw-scan-beam.md)。
 
-## 视频检测功能
+## 检测功能
 
-- 本地视频、RTSP、USB 摄像头，原始 BGR 逐帧检测。
+- 模拟/CSV 的固定坐标 XY 画布与原本的视频帧共用七区域检测器；本地视频、RTSP、USB 的读取功能保留。
 - 六区域联动标定：1/2 外侧、3/4 中间、5/6 顶部；整组拖拽、共享边界、镜像约束。
 - 6 个独立空间熵与 3 组宽容镜像对称性；默认对称性 75%，位置容差为 ROI 短边 5%，不是工艺验收阈值。
 - 正常样本建立熵值范围；无参考或无有效轨迹时不输出 OK。
@@ -24,13 +24,13 @@
 Windows x64，Node.js 22+，pnpm。原有 uv 自动引导和独立 Python 运行机制保留。
 
 ~~~powershell
-git clone -b waveform-monitor https://github.com/DebuNeko233/water_demo_copy.git
+git clone -b feature/raw-scan-beam-demo https://github.com/DebuNeko233/water_demo_copy.git
 cd water_demo_copy
 pnpm install
 pnpm dev
 ~~~
 
-先登录管理员 → 设置视频源 → 区域标定 → 开始检测。播放已确认正常的视频后，在设置的检测参数页使用最近正常样本建立熵范围，保存后再开展正式检测。
+先登录管理员 → 设置数据来源 → 区域标定 → 开始检测。播放已确认正常的数据后，在设置的检测参数页使用最近正常样本建立熵范围，保存后再开展正式检测。
 
 ~~~powershell
 pnpm test:backend
@@ -43,4 +43,4 @@ Windows 绿色程序仍输出 `dist/win-unpacked/ZeboVision.exe`，发布时需�
 
 详见 [波形改造与算法说明](docs/waveform-migration.md)、[原有开发运行指南](docs/getting-started.md)。
 
-本分支已切换默认桌面入口及视频检测业务；旧水流模块和测试仍保留，待后续清理。现场阈值和实机可靠性需要正常及异常视频验证。本软件不作为晶圆剂量验收或安全联锁。
+本分支已切换默认桌面入口及视频检测业务；旧水流模块和测试仍保留，待后续清理。现场阈值和实机可靠性需要正常及异常数据验证。本软件不作为晶圆剂量验收或安全联锁。

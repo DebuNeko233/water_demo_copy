@@ -59,7 +59,7 @@ export interface WaveSession {
   height:number
   duration_s:number
   is_live:boolean
-  source_kind:'file'|'rtsp'|'usb'
+  source_kind:'file'|'rtsp'|'usb'|'demo'|'csv'
   detecting:boolean
   frame:WaveFrame
 }

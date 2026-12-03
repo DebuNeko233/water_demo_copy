@@ -20,13 +20,35 @@ from .water_session import InvalidFrame
 
 
 class VideoSourceSettings(BaseModel):
-    kind: Literal['file', 'rtsp', 'usb'] = 'file'
+    kind: Literal['file', 'rtsp', 'usb', 'demo', 'csv'] = 'file'
+    demo_case: str = 'normal'
+    demo_seed: int = Field(default=42, ge=0, le=2147483647)
+    demo_duration: float = Field(default=6, ge=1, le=12, allow_inf_nan=False)
+    demo_sample_rate: int = Field(default=20000, ge=10000, le=40000)
+    raw_window_s: float = Field(default=.5, ge=.02, le=2, allow_inf_nan=False)
+    scan_min: float = Field(default=-3, ge=-1e6, le=1e6, allow_inf_nan=False)
+    scan_max: float = Field(default=3, ge=-1e6, le=1e6, allow_inf_nan=False)
+    beam_min: float = Field(default=-.2, ge=-1e6, le=1e6, allow_inf_nan=False)
+    beam_max: float = Field(default=2.2, ge=-1e6, le=1e6, allow_inf_nan=False)
+    scan_channel: Literal['X1', 'Y1', 'X2', 'Y2'] = 'X1'
+    beam_channel: Literal['X1', 'Y1', 'X2', 'Y2'] = 'Y1'
+    raw_id: str = Field(default='', pattern=r'^(?:[a-f0-9]{32})?$')
+    raw_collector: bool = False
     rtsp_url: str = Field(default='', max_length=2048)
     usb_index: int = Field(default=0, ge=0, le=15)
     file_path: str = Field(default='', max_length=4096)
 
     @model_validator(mode='after')
     def check_source(self):
+        from .raw_signal_simulation import SCENARIOS
+        if self.demo_case not in {s.key for s in SCENARIOS}:
+            raise ValueError('未知模拟场景')
+        if self.demo_duration * self.demo_sample_rate > 240000:
+            raise ValueError('模拟数据不能超过 240000 点')
+        if self.scan_min >= self.scan_max or self.beam_min >= self.beam_max:
+            raise ValueError('坐标下限必须小于上限')
+        if self.scan_channel == self.beam_channel:
+            raise ValueError('SCAN 和 BEAM 必须使用不同通道')
         if self.kind == 'file' and self.file_path:
             from .video_stream import VIDEO_SUFFIXES
             target = Path(self.file_path)
@@ -62,10 +84,38 @@ class VideoSourceStore:
         with self._lock:
             source = self._source
             # Never leak URL username/password or camera host to an operator.
-            return {'kind': source.kind, 'usb_index': source.usb_index}
+            result = {'kind': source.kind, 'usb_index': source.usb_index}
+            if source.kind in ('demo', 'csv'):
+                result['notice'] = ('模拟数据 · 非实测' if source.kind == 'demo' else
+                                    '采集窗口连续性未验证，仅显示分区指标' if source.raw_collector else '导入 SCAN/BEAM 数据')
+            return result
 
-    def save(self, settings: VideoSourceSettings) -> VideoSourceSettings:
+    def save(self, settings: VideoSourceSettings, csv_text: str | None = None) -> VideoSourceSettings:
         with self._lock:
+            previous_raw_id = self._source.raw_id
+            created = None
+            if settings.kind == 'csv':
+                if csv_text is not None:
+                    from .collector_csv import read_signal_csv
+                    import numpy as np
+                    data, acquisition = read_signal_csv(csv_text, settings.scan_channel, settings.beam_channel)
+                    raw_id = uuid4().hex
+                    directory = data_directory() / 'video' / 'raw'
+                    directory.mkdir(parents=True, exist_ok=True)
+                    # 唯一文件先完整写入，再原子替换源配置；旧配置仍指向旧数据。
+                    created = directory / (raw_id + '.npz')
+                    try:
+                        np.savez_compressed(created, data=data, collector=acquisition is not None)
+                    except OSError:
+                        created.unlink(missing_ok=True)
+                        raise
+                    settings = settings.model_copy(update={'raw_id': raw_id, 'raw_collector': acquisition is not None})
+                else:
+                    if not settings.raw_id or settings.raw_id != self._source.raw_id:
+                        raise ValueError('请先导入 CSV 文件')
+                    if (settings.scan_channel, settings.beam_channel) != (self._source.scan_channel, self._source.beam_channel):
+                        raise ValueError('更改通道后请重新选择 CSV 文件')
+                    settings = settings.model_copy(update={'raw_collector': self._source.raw_collector})
             if settings.kind == 'file' and settings.file_path:
                 if not Path(settings.file_path).is_file():
                     raise InvalidFrame('所选本地视频不存在')
@@ -76,14 +126,26 @@ class VideoSourceStore:
                 with os.fdopen(descriptor, 'w', encoding='utf-8') as output:
                     output.write(settings.model_dump_json(indent=2))
                 os.replace(tmp, self.path)
+            except OSError:
+                if created is not None:
+                    created.unlink(missing_ok=True)
+                raise
             finally:
                 tmp.unlink(missing_ok=True)
             self._source = settings.model_copy()
+            if created is not None and previous_raw_id and previous_raw_id != settings.raw_id:
+                try:
+                    (data_directory() / 'video' / 'raw' / (previous_raw_id + '.npz')).unlink(missing_ok=True)
+                except OSError:
+                    pass  # 新数据已保存；旧副本清理失败不应把成功导入显示为失败。
             return self.current()
 
 
 def open_capture(source: VideoSourceSettings, file_path: str = '') -> cv2.VideoCapture:
     """Use only the configured capture class; no arbitrary filesystem/device URL."""
+    if source.kind in ('demo', 'csv'):
+        from .raw_wave_capture import RawWaveCapture
+        return RawWaveCapture(source)
     if source.kind == 'file':
         from .video_stream import VIDEO_SUFFIXES
         target = Path(source.file_path or file_path)
