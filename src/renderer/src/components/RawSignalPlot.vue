@@ -31,7 +31,8 @@ function draw() {
       c.strokeStyle = '#e2e8ef'; c.lineWidth = 1; c.beginPath()
       c.moveTo(left, py); c.lineTo(right, py); c.moveTo(px, top); c.lineTo(px, bottom); c.stroke()
       c.fillStyle = '#62758b'; c.textAlign = 'right'; c.fillText((yr[0] + (yr[1] - yr[0]) * i / 4).toFixed(2), left - 8, py + 4)
-      c.textAlign = 'center'; c.fillText((xr[0] + (xr[1] - xr[0]) * i / 4).toFixed(2), px, bottom + 18)
+      const digits = xr[1] - xr[0] < .001 ? 6 : xr[1] - xr[0] < .1 ? 4 : 2
+      c.textAlign = 'center'; c.fillText((xr[0] + (xr[1] - xr[0]) * i / 4).toFixed(digits), px, bottom + 18)
     }
     return { x, y }
   }
@@ -54,7 +55,7 @@ function draw() {
     ctx.textAlign = 'center'; ctx.fillStyle = '#253749'; ctx.fillText('相对时间 (s)', width / 2, height - 3)
   }
 }
-watch(() => props.view, draw, { flush: 'post' })
+watch(() => [props.view, props.mode, props.units], draw, { flush: 'post' })
 onMounted(() => { observer = new ResizeObserver(draw); if (canvas.value) observer.observe(canvas.value); draw() })
 onBeforeUnmount(() => observer?.disconnect())
 </script>

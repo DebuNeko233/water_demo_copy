@@ -1,10 +1,12 @@
 """临时原始数据实验台；不写入设备配置、不启动视频或采集硬件。"""
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
+from typing import Literal
 
 from sample_backend.services.raw_signal_detection import MAX_CSV_CHARS, calibrate, read_csv
 from sample_backend.services.raw_signal_session import RawSessionExpired, catalog, demo_reference
 from sample_backend.services.raw_signal_simulation import generate
+from sample_backend.services.collector_csv import read_signal_csv
 
 router = APIRouter(prefix='/api/raw-signal')
 
@@ -20,6 +22,8 @@ class DemoInput(BaseModel):
 class CSVInput(BaseModel):
     csv: str = Field(min_length=1, max_length=MAX_CSV_CHARS)
     reference_csv: str | None = Field(default=None, max_length=MAX_CSV_CHARS)
+    scan_channel: Literal['X1', 'Y1', 'X2', 'Y2'] = 'X1'
+    beam_channel: Literal['X1', 'Y1', 'X2', 'Y2'] = 'Y1'
 
 
 class SessionInput(BaseModel):
@@ -50,7 +54,12 @@ def demo(req: DemoInput, request: Request):
 @router.post('/csv')
 def load_csv(req: CSVInput, request: Request):
     try:
-        data = read_csv(req.csv)
+        data, acquisition = read_signal_csv(req.csv, req.scan_channel, req.beam_channel)
+        if acquisition:
+            return request.app.state.raw_signal.load(data, None, 'imported', 'Wave Collector',
+                                                     acquisition=acquisition, original_csv=req.csv)
+        if req.reference_csv and 'zhuru-wave-v1' in req.reference_csv:
+            raise ValueError('采集参考的窗口连续性未验证，不能作为跨窗正常参考')
         model = calibrate(read_csv(req.reference_csv)) if req.reference_csv else None
         return request.app.state.raw_signal.load(data, model, 'imported', '导入 CSV')
     except ValueError as exc:

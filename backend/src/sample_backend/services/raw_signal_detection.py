@@ -21,7 +21,7 @@ FEATURES = {
 }
 
 
-def validate(data):
+def validate(data, allow_short=False):
     if data.ndim != 2 or data.shape[1] != 3 or not 100 <= len(data) <= MAX_SAMPLES:
         raise ValueError('数据须为 time_s,scan,beam 三列，100–240000 行')
     if not np.isfinite(data).all():
@@ -33,7 +33,7 @@ def validate(data):
     if np.max(np.abs(dt - step)) > step * .1 or np.std(dt) / step > .01:
         raise ValueError('时间戳存在缺口或不等间隔，请分段或修复采集数据')
     duration = float(data[-1, 0] - data[0, 0] + step)
-    if not 1 <= duration <= 120:
+    if (duration <= 0 if allow_short else duration < 1) or duration > 120:
         raise ValueError('数据须覆盖 1–120 s；不要省略时间单位换算')
     return 1 / step, duration
 

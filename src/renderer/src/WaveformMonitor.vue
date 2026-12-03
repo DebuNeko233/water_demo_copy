@@ -13,6 +13,11 @@ import brandIconUrl from './assets/brand-icon.ico?url'
 
 const d=useWaveformVideoStream()
 const inputMode=ref<'raw'|'video'>('raw')
+const rawPanel=ref<InstanceType<typeof RawSignalPanel>|null>(null)
+function openCurrentSettings(){
+  if(inputMode.value==='raw')rawPanel.value?.openSettings()
+  else void openSettings()
+}
 function setInputMode(mode:'raw'|'video'){
   if(mode==='raw')d.pause()
   inputMode.value=mode
@@ -297,7 +302,7 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
         <button class="btn" :class="{'btn-primary':inputMode==='raw'}" @click="setInputMode('raw')">原始数据</button>
         <button class="btn" :class="{'btn-primary':inputMode==='video'}" @click="setInputMode('video')">视频检测</button>
         <button class="role-switch" @click="switchRole" :aria-label="isAdmin?'退出管理员':'切换管理员'"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>{{isAdmin?'管理员':'操作员'}}</span></button>
-        <button v-if="isAdmin" class="algorithm-gear" title="系统设置" aria-label="系统设置" :disabled="busy" @click="openSettings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4.2 4.2l2.1 2.1m11.4 11.4 2.1 2.1M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></button>
+        <button v-if="isAdmin||inputMode==='raw'" class="algorithm-gear" title="系统设置" aria-label="系统设置" :disabled="busy" @click="openCurrentSettings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4.2 4.2l2.1 2.1m11.4 11.4 2.1 2.1M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></button>
         <div class="window-controls">
           <button title="最小化" @click="windowAction('minimize')">—</button>
           <button title="最大化或还原" @click="windowAction('toggleMaximize')">□</button>
@@ -305,7 +310,7 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
         </div>
       </div>
     </header>
-    <RawSignalPanel v-show="inputMode==='raw'" :active="inputMode==='raw'"/>
+    <RawSignalPanel ref="rawPanel" v-show="inputMode==='raw'" :active="inputMode==='raw'"/>
     <main v-show="inputMode==='video'" class="workspace">
       <section class="panel video-panel">
         <div class="panel-heading"><span class="panel-title">检测画面</span><div class="heading-actions">

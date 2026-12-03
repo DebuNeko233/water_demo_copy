@@ -26,11 +26,15 @@ class RawSignalSession:
         self._id = None
         self._data = None
 
-    def load(self, data, model, source, label):
-        fs, duration = validate(data)
+    def load(self, data, model, source, label, acquisition=None, original_csv=None):
+        fs, duration = validate(data, allow_short=acquisition is not None)
+        # 导出文件没有触发窗口边界/连续性证据；索引递增不能作为正常判定依据。
+        if acquisition is not None:
+            model = None
         windows = analyze(data, model)
         with self._lock:
             self._id, self._data = uuid4().hex, data
+            self._original_csv = original_csv
             self._duration = duration
             # 坐标范围在整份数据内固定；含参考量程，避免切窗自动缩放掩盖偏移。
             scan_bounds = [float(data[:, 1].min()), float(data[:, 1].max())]
@@ -45,8 +49,10 @@ class RawSignalSession:
                       for state in ('REFERENCE_LIKE', 'SUSPECT', 'ALARM', 'UNASSESSABLE')}
             return {'session_id': self._id, 'source': source, 'label': label, 'sample_rate': fs,
                     'sample_count': len(data), 'duration_s': duration, 'time_origin_s': float(data[0, 0]),
-                    'units': {'scan': 'a.u.' if source == 'synthetic' else 'CSV unit',
-                              'beam': 'a.u.' if source == 'synthetic' else 'CSV unit'},
+                    'units': {'scan': 'V' if acquisition else 'a.u.' if source == 'synthetic' else 'CSV unit',
+                              'beam': 'V' if acquisition else 'a.u.' if source == 'synthetic' else 'CSV unit'},
+                    'acquisition': acquisition,
+                    'analysis_note': '采集窗口连续性未验证，本次仅显示波形，暂不使用正常参考。' if acquisition else None,
                     'reference': model, 'windows': windows, 'counts': counts,
                     'feature_labels': {k: v[0] for k, v in FEATURES.items()},
                     'view': self.view(self._id, 0, .5)}
@@ -82,7 +88,8 @@ class RawSignalSession:
     def export(self, session_id):
         with self._lock:
             self._require(session_id)
-            return write_csv(self._data)
+            # 保留采集元信息，避免导出成普通三列 CSV 后丢失连续性限制。
+            return self._original_csv if self._original_csv is not None else write_csv(self._data)
 
 
 def catalog():
