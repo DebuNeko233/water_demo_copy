@@ -6,7 +6,7 @@ import WaveformCalibrationOverlay from './components/WaveformCalibrationOverlay.
 import { rawScenarios, type RawScenario } from './services/raw-signal'
 import { useWaveformVideoStream } from './composables/useWaveformVideoStream'
 import { defaultLayout, validateLayout, withBaseline, rectangles, type WaveLayout } from './utils/waveform-layout.mjs'
-import { loadWaveProfile, saveWaveProfile, exportWaveArchive, importWaveArchive, type WaveProfile, type WaveSettings } from './services/waveform-video'
+import { loadWaveProfile, loadWaveDefaults, saveWaveProfile, exportWaveArchive, importWaveArchive, type WaveProfile, type WaveSettings, type WaveDefaults } from './services/waveform-video'
 import { loadUserStatus, setupAdministrator, loginAdministrator, logoutAdministrator } from './services/user-management'
 import { publicVideoSource, adminVideoSource, saveVideoSource, cameraSnapshot, DEFAULT_VIDEO_SOURCE, type VideoSourceSettings, type VideoSourceStatus } from './services/video-source'
 import brandIconUrl from './assets/brand-icon.ico?url'
@@ -17,6 +17,8 @@ const csvFile=ref<File|null>(null)
 const {status,result,error,records,renderedFrame,sourceFrameRate,currentTime,duration,isLive,videoWidth,videoHeight,isPlaying,hasSession,isDetecting}=d
 const profile=ref<WaveProfile|null>(null)
 const draft=ref<WaveProfile|null>(null)
+const defaults=ref<WaveDefaults|null>(null)
+const usingDefaults=ref(false)
 const source=ref<VideoSourceStatus>({kind:'file',usb_index:0})
 const sourceDraft=ref<VideoSourceSettings>({...DEFAULT_VIDEO_SOURCE})
 const token=ref('')
@@ -140,6 +142,7 @@ function beginModal(name:'settings'|'calibration'){
 }
 function closeModal(resume=true){
   snapshotVersion++;modal.value=null;draft.value=null;layout.value=null;snapshot.value=''
+  defaults.value=null;usingDefaults.value=false
   if(resume&&resumeModal)d.play()
   resumeModal=false
 }
@@ -188,9 +191,10 @@ async function openSettings(){
   beginModal('settings')
   tab.value='source'
   try{
-    const [p,s]=await Promise.all([loadWaveProfile(),adminVideoSource(token.value)])
+    const [p,s,preset]=await Promise.all([loadWaveProfile(),adminVideoSource(token.value),loadWaveDefaults()])
     if(modal.value!=='settings'||!token.value)return
     draft.value=copy(p);sourceDraft.value=s;csvFile.value=null
+    defaults.value=preset;usingDefaults.value=false
     scenarios.value=await rawScenarios()
   }catch{message.value='读取设置失败'}
 }
@@ -226,8 +230,18 @@ function enableRanges(e:Event){
   draft.value.settings.entropy_ranges=(e.target as HTMLInputElement).checked
     ?Array.from({length:6},()=>[0,1] as [number,number]):[]
 }
+function useSimulationDefaults(){
+  if(!defaults.value||source.value.kind!=='csv'||sourceDraft.value.kind!=='csv'||csvFile.value){
+    message.value='请先在数据来源中导入并保存模拟 CSV';return
+  }
+  if(sourceDraft.value.raw_collector){message.value='采集片段连续性未验证，请先核实，不能直接套用模拟正常参考';return}
+  draft.value=copy(defaults.value.profile)
+  usingDefaults.value=true
+  message.value=defaults.value.notice+' 点击保存后生效。'
+}
 function useNormalSamples(){
   if(!draft.value)return
+  if(usingDefaults.value){message.value='请先保存模拟默认值，再播放正常数据重新采样';return}
   if(!profile.value||!samePreprocessing(draft.value.settings,profile.value.settings)){
     message.value='波形提取参数已变更，请先保存并重新采集正常样本';return
   }
@@ -254,7 +268,17 @@ async function applyDetector(){
   busy.value=true
   try{
     const next=copy(draft.value)
-    const changed=profile.value&&!samePreprocessing(next.settings,profile.value.settings)
+    if(usingDefaults.value&&defaults.value){
+      // 使用当前已批准的 CSV，仅更新预设要求的显示参数；不顺带保存来源页的其它草稿。
+      const current=await adminVideoSource(token.value)
+      if(current.kind!=='csv'||current.raw_collector||current.raw_id!==sourceDraft.value.raw_id)
+        throw new Error('CSV 来源已改变，请重新打开设置')
+      await saveVideoSource({...current,...defaults.value.display},token.value)
+      // 来源保存已关闭后端会话；后续保存失败时也不能恢复旧会话。
+      d.invalidate();resumeModal=false
+    }
+    const referenceSettings=usingDefaults.value?defaults.value?.profile.settings:profile.value?.settings
+    const changed=referenceSettings&&!samePreprocessing(next.settings,referenceSettings)
     // Entropy references from a different mask/grid definition are not comparable.
     if(changed)next.settings.entropy_ranges=[]
     profile.value=await saveWaveProfile(next,token.value)
@@ -449,6 +473,7 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
           </details>
         </div>
         <div v-else-if="draft" class="wave-settings-body">
+          <div v-if="source.kind==='csv'" class="wave-inline"><button class="btn btn-muted" :disabled="busy||!defaults" @click="useSimulationDefaults">使用模拟测试默认值</button><span class="data-label">中央隆起模拟数据 · 同时应用显示窗、量程和七区域位置</span></div>
           <div class="wave-inline"><label class="wave-check"><input type="checkbox" :checked="draft.settings.entropy_ranges.length===6" @change="enableRanges"/>已设定正常熵值范围</label><button class="btn btn-muted" @click="useNormalSamples">使用最近正常样本</button></div>
           <div v-if="draft.settings.entropy_ranges.length===6" class="wave-thresholds">
             <span>区域</span><span>熵值下限</span><span>熵值上限</span>
@@ -460,7 +485,7 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
             <label>镜像位置容差比例<input v-model.number="draft.settings.tolerance_ratio" type="number" min="0" max=".15" step=".01"/></label>
             <label>R7 最少入侵像素<input v-model.number="draft.settings.baseline_min_pixels" type="number" min="1" max="4194304" step="1"/></label>
             <label>异常确认时间 (s)<input v-model.number="draft.settings.ng_hold_s" type="number" min="0" max="30" step=".1"/></label>
-            <label>正常恢复时间 (s)<input v-model.number="draft.settings.recover_hold_s" type="number" min="0" max="30" step=".1"/></label>
+            <label>正常恢复时间 (s)<input v-model.number="draft.settings.recover_hold_s" type="number" min="0" max="30" step=".01"/></label>
           </div>
           <details><summary>波形提取参数</summary><div class="wave-setting-grid"><label v-for="a in advanced" :key="a.key">{{a.label}}<input v-model.number="draft.settings[a.key]" type="number" :min="a.min" :max="a.max" :step="a.step"/></label></div></details>
         </div>

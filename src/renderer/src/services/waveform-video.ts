@@ -21,6 +21,12 @@ export interface WaveProfile {
   layout: WaveLayout | null
   settings: WaveSettings
 }
+export interface WaveDefaults {
+  id: string
+  profile: WaveProfile
+  display: { raw_window_s: number; scan_min: number; scan_max: number; beam_min: number; beam_max: number }
+  notice: string
+}
 export interface WaveHistory {
   time_s: number
   entropy: (number|null)[]
@@ -65,6 +71,9 @@ export interface WaveSession {
 }
 export function loadWaveProfile():Promise<WaveProfile> {
   return window.desktop.backend.request('GET','/api/waveform/profile')
+}
+export function loadWaveDefaults():Promise<WaveDefaults> {
+  return window.desktop.backend.request('GET','/api/waveform/profile/defaults')
 }
 export function saveWaveProfile(profile:WaveProfile,adminToken:string):Promise<WaveProfile> {
   // Vue reactive objects cannot be structured-cloned by Electron IPC.

@@ -28,6 +28,13 @@ def get_profile(request: Request):
     return request.app.state.waveform_profile.current()
 
 
+@router.get('/profile/defaults')
+def get_defaults():
+    # 只读出厂预设；应用仍走原管理员保存来源、保存标定接口。
+    from sample_backend.services.waveform_defaults import simulation_defaults
+    return simulation_defaults()
+
+
 @router.post('/profile/save')
 def save_profile(req: SaveProfile, request: Request):
     try:

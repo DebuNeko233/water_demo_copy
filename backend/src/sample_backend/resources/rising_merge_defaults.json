@@ -1,0 +1,65 @@
+{
+  "version": 2,
+  "layout": {
+    "width": 640,
+    "height": 480,
+    "center_x": 320,
+    "top_y": 72,
+    "split_y": 192,
+    "bottom_y": 408,
+    "outer_half_width": 256,
+    "inner_half_width": 140,
+    "top_half_width": 140,
+    "baseline": {
+      "x": 64,
+      "y": 389,
+      "width": 512,
+      "height": 32
+    }
+  },
+  "settings": {
+    "entropy_ranges": [
+      [
+        0.6967554355352324,
+        0.7805915697882634
+      ],
+      [
+        0.6967554355352324,
+        0.7805915697882634
+      ],
+      [
+        0.7443394391334098,
+        0.8800383578334624
+      ],
+      [
+        0.7443394391334098,
+        0.8800383578334624
+      ],
+      [
+        0.7305190907602469,
+        0.87845202471528
+      ],
+      [
+        0.7305190907602469,
+        0.87845202471528
+      ]
+    ],
+    "symmetry_min": [
+      0.7,
+      0.7,
+      0.7
+    ],
+    "tolerance_ratio": 0.03,
+    "min_pixels": 12,
+    "max_fill": 0.9,
+    "grid_size": 8,
+    "hue_min": 35,
+    "hue_max": 95,
+    "saturation_min": 65,
+    "value_min": 90,
+    "green_margin": 28,
+    "ng_hold_s": 0.2,
+    "recover_hold_s": 0.32,
+    "baseline_min_pixels": 12
+  }
+}

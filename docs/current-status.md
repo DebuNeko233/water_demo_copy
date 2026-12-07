@@ -4,9 +4,15 @@
 `feature/raw-scan-beam-demo`，基于 `waveform-monitor` 的 `474cbd1127d26ca751043e6faf10e2c0b68bf1c0`。
 
 ## Active task
+2026-12-07：生成中央隆起形态异常数据，使用原七区算法搜索阈值，独立留出验证后内置为设置中的“模拟测试默认值”。已完成，使用与检出边界见 [模拟阈值报告](simulation-thresholds.md)。
+
+历史范围：
 2026-12-03：暂无硬件和实测数据，先构造同步 SCAN/BEAM 数值供导入测试。用户最新确认：保留原来的界面、操作流程和整套七区域检测；不要分成原始数据/视频检测，不要另做数值检测页面。参数全部放在原设置窗口。采集端为 `DebuNeko233/wave_collector`，暂定 CH1 → SCAN、CH2 → BEAM。
 
 ## Completed
+- 240 组候选仅在训练集搜索并冻结；40 条/408 s/10200 帧模拟数据经原渲染和原检测器验证。独立验证 12 段持续形态异常 11 段 NG，1 段强不对称 UNKNOWN；两段信号丢失 UNKNOWN，4 ms 尖峰未触发持续 NG。正常评价帧 0 NG、5.47% WARMUP；不宣称实测准确率。
+- 设置 → 检测参数新增“使用模拟测试默认值”，以配套量程/.04 s 窗口/七区域/阈值整体应用，保存走原管理员接口。保留已有配置；读取/取消不覆盖用户值，不新增界面模式。具体数值及限制见报告。
+- `backend/tools/calibration/` 可重现数据、240 组搜索和留出验证；可导出 30 s / 600 万点混合异常 CSV、事件时间表、逐帧结果和原配置格式 ZIP。生成的大文件留在忽略目录，不提交 Git。
 - 新增长数据导入：普通本机三列 CSV 最多 600 万点 / 256 MB，Python 直接读取经管理员批准的 CSV 文件；保留原文件选择、设置和检测流程。已生成连续 30 s / 200 kSa/s 正常模拟数据，未重复拼接短片段。
 - 去掉两个模式切换和独立 RawSignalPanel/RawSignalPlot；恢复唯一原主界面、结果卡片、趋势和底部控制。
 - 原数据来源设置中增加模拟 SCAN/BEAM、导入 CSV；13 种模拟场景、通道映射、显示窗和固定量程都在此设置。
@@ -18,6 +24,9 @@
 - 本地视频、RTSP、USB 功能继续保留；未修改采集端仓库。
 
 ## Key files
+- `backend/src/sample_backend/resources/rising_merge_defaults.json`、`services/waveform_defaults.py`：带配套布局的模拟测试预设。
+- `backend/tests/test_waveform_defaults.py`：原 API 导入、默认值应用、NG/恢复、UNKNOWN、配置 ZIP、窗长变更失效和管理员权限。
+- `docs/simulation-thresholds.md`、`docs/validation/rising-merge-report.json`：实验设计、实际结果、遗漏和复现命令。
 - `backend/src/sample_backend/services/raw_wave_capture.py`：原始数值到统一画布的离线采样源。
 - `services/video_source.py`、`services/video_stream.py`、`api/video.py`：批准来源、持久化、原播放协议及参考失效处理。
 - `src/renderer/src/WaveformMonitor.vue`、`services/video-source.ts`：原界面中的设置扩展。
@@ -26,6 +35,7 @@
 - 之前的 `raw_signal_detection.py`、`raw_signal_session.py` 和 `/api/raw-signal/{demo,csv,view,export}` 仅保留供开发兼容，不参与桌面检测；生成器附带的数值结果不能当作七区结果。
 
 ## Verification
+- 2026-12-07：原 132 项后端测试通过，另新增 2 项默认值集成测试通过；`pnpm typecheck` 通过；Node 测试 107 passed/3 skipped；Electron/Vue 源码构建通过。实际 API 验证 CSV→NG→恢复与配置持久化；本次未做浏览器交互或 Windows 实机测试。
 - 真实 30 s / 200 kSa/s / 600 万行 / 206.6 MB CSV 通过构建后 Vue + 实际 Python 完成导入（本环境约 9.5 s）、七区域标定、开始/暂停检测、跳转至 25 s；桥只传路径，无整份 CSV JSON。浏览器测试替代了 Electron 的 File→路径桥，未做 Windows 实机验收。
 - `pnpm test:backend`：132 passed，原视频/摄像头回归也通过。
 - `pnpm test:scripts`：107 passed、3 skipped。
@@ -47,6 +57,7 @@
 - 不同 shell 工具调用的 localhost 不互通；联调需在同一 Node 进程启动 Python 和静态服务器。
 
 ## Next
+0. 更新当前分支，在原设置导入新的中央隆起 CSV，然后检测参数 → 使用模拟测试默认值 → 保存；该预设不用于旧内置演示形态或摄像头视频。后续优先评估现场正常数据的 WARMUP、轻微幅度下降漏报、强不对称 UNKNOWN 和短尖峰盲区。
 1. 用户在 Windows 切换此分支，`pnpm install`、`pnpm dev`；按设置来源 → 区域标定 → 正常参考 → 检测进行体验。
 2. 获取实测正常/异常数据及通道物理含义、单位、采样率、极性、连续性和延迟信息后，核对量程和阈值。
 3. 如需安装包，在 Windows 执行 `pnpm build` 和打包版 smoke；如需 1 MSa/s 长记录，再扩展分块处理。
