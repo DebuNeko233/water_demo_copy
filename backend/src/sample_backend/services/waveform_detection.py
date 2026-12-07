@@ -8,6 +8,7 @@ import math
 
 import cv2
 import numpy as np
+from .waveform_roles import role_features, judge_roles, PROFILE_BINS
 
 PAIRS = ((1, 2), (3, 4), (5, 6))
 
@@ -70,6 +71,12 @@ class WaveLayout:
 
 @dataclass(frozen=True)
 class WaveSettings:
+    # 旧配置兼容由 profile 迁移处理；新建配置/重新学习及出厂预设采用区域分工。
+    role_detection: bool = False
+    role_reference: tuple[tuple[tuple[float, float], ...], ...] = ()
+    expansion_min_pixels: int = 24
+    side_error_px: float = 4.
+    top_error_px: float = 4.
     # Empty ranges mean no approved reference; do not report OK.
     entropy_ranges: tuple[tuple[float, float], ...] = ()
     symmetry_min: tuple[float, float, float] = (.75, .75, .75)
@@ -87,6 +94,12 @@ class WaveSettings:
     baseline_min_pixels: int = 12
 
     def __post_init__(self):
+        if (type(self.role_detection) is not bool or len(self.role_reference) not in (0, 4)
+                or any(len(p) != PROFILE_BINS or any(not (0 <= a <= b <= 4096) for a, b in p)
+                       for p in self.role_reference)
+                or type(self.expansion_min_pixels) is not int or not 1 <= self.expansion_min_pixels <= 4_194_304
+                or not 0 <= self.side_error_px <= 4096 or not 0 <= self.top_error_px <= 4096):
+            raise ValueError('Invalid role thresholds or envelope reference')
         if len(self.entropy_ranges) not in (0, 6) or any(
             not (0 <= low <= high <= 1) for low, high in self.entropy_ranges
         ):
@@ -193,6 +206,11 @@ class WaveformDetector:
         bad_pairs = [f"{a}-{b}" for (a, b), value, threshold in zip(PAIRS, symmetry, cfg.symmetry_min)
                      if value is not None and value < threshold]
         invalid_regions = [n for n, ok in enumerate(valid, 1) if not ok]
+        features = role_features(masks, cfg.max_fill)
+        scores, role_bad, role_invalid, role_reason = judge_roles(features, cfg)
+        if cfg.role_detection:
+            # 熵与整幅镜像对称性保留作辅助显示，不再代替各区的具体分工。
+            bad_regions, bad_pairs, invalid_regions = role_bad, [], role_invalid
         roi = self.layout.baseline
         baseline_pixels = count_baseline_intrusion(frame, roi, cfg) if roi is not None else None
         baseline_bad = baseline_pixels is not None and baseline_pixels >= cfg.baseline_min_pixels
@@ -200,10 +218,12 @@ class WaveformDetector:
             bad_regions.append(7)
         reason = ""
         # A confirmed intrusion is evidence of a fault even if another region is invalid.
-        if not baseline_bad and (invalid_regions or not cfg.entropy_ranges):
+        unknown = (role_reason if cfg.role_detection else
+                   'INVALID_TRACE' if invalid_regions else 'REFERENCE_REQUIRED' if not cfg.entropy_ranges else '')
+        if not baseline_bad and unknown:
             self.status = "UNKNOWN"
             self.bad_since = self.good_since = None
-            reason = "INVALID_TRACE" if invalid_regions else "REFERENCE_REQUIRED"
+            reason = unknown
         elif bad_regions or bad_pairs:
             self.good_since = None
             if self.bad_since is None:
@@ -221,6 +241,7 @@ class WaveformDetector:
             elif self.status != "NG":
                 self.status = "WARMUP"
         return {"status": self.status, "reason": reason, "time_s": time_s,
+                "role_detection": cfg.role_detection, "role_features": features, "role_scores": scores,
                 "entropy": entropy, "symmetry": symmetry, "pixel_counts": pixels,
                 "invalid_regions": invalid_regions, "bad_regions": bad_regions,
                 "bad_pairs": bad_pairs,

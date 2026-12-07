@@ -20,11 +20,19 @@ EVENTS = [
     ('signal_loss', 20., 22., 1.), ('spike', 24., 24.004, .7),
     ('strong_asymmetry', 26., 28., .35),
 ]
+ROLE_EVENTS = [
+    ('scan_gain', 2., 4., .12), ('one_side_expand', 5., 7., .12),
+    ('side_dent', 8., 10., .12), ('top_shift', 11., 13., .08),
+    ('top_tilt', 14., 16., .12), ('baseline_down', 17., 19., .06),
+    ('strong_asymmetry', 20., 22., .35), ('signal_loss', 23., 25., 1.),
+    ('spike', 27., 27.004, .7),
+]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--roles', action='store_true', help='按七区分工生成扩展/侧边/顶端/基线测试事件')
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     target = args.out/'mixed_faults_30s_200kSa.csv'
@@ -35,7 +43,8 @@ def main():
     t, x, y = data.T
     original = y.copy()
     rng = np.random.default_rng(20261208)
-    for fault, start, end, amount in EVENTS:
+    events = ROLE_EVENTS if args.roles else EVENTS
+    for fault, start, end, amount in events:
         active = (t >= start) & (t < end)
         if fault in ('asymmetry', 'strong_asymmetry'):
             active &= x > 0
@@ -54,6 +63,16 @@ def main():
             y[active] = .2+rng.normal(0, .0018, active.sum())
         elif fault == 'spike':
             y[active] += amount*np.sin(np.pi*(t[active]-start)/(end-start))
+        elif fault == 'one_side_expand':
+            x[active & (x > 0)] *= 1+amount
+        elif fault == 'side_dent':
+            y[active] -= amount*np.clip((y[active]-.2)/.4, 0, 1)*np.exp(-((x[active]-1.55)/.13)**2)
+        elif fault == 'top_shift':
+            top = active & (y > 1.4)
+            y[top] += amount*np.clip((y[top]-1.4)/.2, 0, 1)
+        elif fault == 'top_tilt':
+            top = active & (y > 1.4)
+            y[top] += amount*x[top]*np.clip((y[top]-1.4)/.2, 0, 1)
     np.savetxt(target, data, delimiter=',', header='time_s,scan,beam', comments='', fmt='%.10g')
     # 以写出后的十进制 CSV 回读，逐帧验证交付给用户的确切数值。
     from sample_backend.services.raw_signal_file import read_signal_file
@@ -67,12 +86,13 @@ def main():
     rows = [detector.process(cap.read()[1], i/25) for i in range(cap.frame_count)]
     (args.out/'mixed_frame_results.json').write_text(json.dumps(rows, indent=2))
     results = []
-    for fault, start, end, severity in EVENTS:
+    for fault, start, end, severity in events:
         event = [r for r in rows if start <= r['time_s'] < end]
         hits = [r for r in event if r['status'] == 'NG']
         results.append({'fault': fault, 'start_s': start, 'end_s': end, 'severity': severity,
                         'detected_ng': bool(hits), 'ng_delay_s': round(hits[0]['time_s']-start, 3) if hits else None,
-                        'unknown': any(r['status'] == 'UNKNOWN' for r in event)})
+                        'unknown': any(r['status'] == 'UNKNOWN' for r in event),
+                        'regions': ';'.join(map(str, sorted({n for r in event for n in r['bad_regions']})))})
     with (args.out/'events.csv').open('w', newline='', encoding='utf-8-sig') as f:
         writer = csv.DictWriter(f, fieldnames=list(results[0]))
         writer.writeheader()

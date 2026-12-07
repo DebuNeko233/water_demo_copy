@@ -48,14 +48,19 @@ const reason=computed(()=>{
   const parts=[]
   if(r.reason==='ACQUISITION_CONTINUITY_UNVERIFIED') parts.push('采集窗口连续性未验证，仅显示分区指标')
   if(r.baseline_bad) parts.push('基线侵入 R7')
-  if(r.reason==='REFERENCE_REQUIRED') parts.push('未标定正常熵值范围')
+  if(r.reason==='REFERENCE_REQUIRED') parts.push(r.role_detection?'未建立正常轮廓参考':'未标定正常熵值范围')
   if(r.invalid_regions.length) parts.push('无有效波形：'+r.invalid_regions.join('、'))
   const entropyBad=r.bad_regions.filter(n=>n!==7)
-  if(entropyBad.length) parts.push('熵异常：'+entropyBad.join('、'))
+  if(r.role_detection){
+    if(entropyBad.some(n=>n===1||n===2))parts.push('向两侧扩展：'+entropyBad.filter(n=>n<=2).join('、'))
+    if(entropyBad.some(n=>n===3||n===4))parts.push('侧边轮廓异常：'+entropyBad.filter(n=>n===3||n===4).join('、'))
+    if(entropyBad.some(n=>n===5||n===6))parts.push('顶端异常：'+entropyBad.filter(n=>n===5||n===6).join('、'))
+  }else if(entropyBad.length) parts.push('熵异常：'+entropyBad.join('、'))
   if(r.bad_pairs.length) parts.push('对称异常：'+r.bad_pairs.join('、'))
   return parts.join('；') || (r.status==='WARMUP'?'正在确认连续状态':r.status==='OK'?'波形正常':r.status==='NG'?'等待恢复':'')
 })
 const pairs=['1–2','3–4','5–6']
+const roles=['左侧扩展','右侧扩展','左侧轮廓','右侧轮廓','左侧顶端','右侧顶端']
 const timeLabel=(v:number)=>v.toFixed(1)+' s'
 const fmt=(v:number|null|undefined,digits=3)=>v==null?'--':v.toFixed(digits)
 const percent=(v:number|null|undefined)=>v==null?'--':(100*v).toFixed(1)+'%'
@@ -173,7 +178,9 @@ function resetLayout(){if(layout.value)layout.value=withBaseline(defaultLayout(l
 async function applyCalibration(){
   if(!token.value||!profile.value||!layout.value||!validateLayout(layout.value)||busy.value)return
   const p=copy(profile.value)
-  if(!p.layout || JSON.stringify(rectangles(p.layout))!==JSON.stringify(rectangles(layout.value)))p.settings.entropy_ranges=[]
+  if(!p.layout || JSON.stringify(rectangles(p.layout))!==JSON.stringify(rectangles(layout.value))){
+    p.settings.entropy_ranges=[];p.settings.role_reference=[]
+  }
   if(!layout.value.baseline || !window.confirm('请确认当前画面为正常波形，7 号框紧贴基线下方且框内没有绿色波形。'))return
   p.layout=copy(layout.value)
   const t=snapshotTime.value
@@ -182,7 +189,7 @@ async function applyCalibration(){
     profile.value=await saveWaveProfile(p,token.value)
     closeModal(false);d.invalidate()
     await d.open(sourceIsLive.value?0:t,true,false)
-    message.value=p.settings.entropy_ranges.length?'标定已保存':'标定已保存，请用已确认正常的数据建立熵值参考'
+    message.value=(p.settings.role_detection?p.settings.role_reference.length:p.settings.entropy_ranges.length)?'标定已保存':'标定已保存，请用已确认正常的数据建立正常参考'
   }catch{message.value='标定保存失败'}
   finally{busy.value=false}
 }
@@ -221,7 +228,7 @@ async function applySource(){
     const r=await saveVideoSource({...sourceDraft.value},token.value,csv,csvPath)
     source.value=await publicVideoSource()
     profile.value=await loadWaveProfile()
-    d.invalidate();closeModal(false);message.value=r.reference_invalidated?'数据来源已保存，请核对区域并重新建立正常熵值参考':'数据来源已保存'
+    d.invalidate();closeModal(false);message.value=r.reference_invalidated?'数据来源已保存，请核对区域并重新建立正常参考':'数据来源已保存'
   }catch(e){message.value='数据来源保存失败：'+String(e)}
   finally{busy.value=false}
 }
@@ -249,15 +256,26 @@ function useNormalSamples(){
   if(last?.reason==='ACQUISITION_CONTINUITY_UNVERIFIED'){message.value='该采集片段连续性未验证，暂不用于建立正常参考';return}
   if(!last||!isDetecting.value){message.value='请先播放已确认正常的数据并开始检测';return}
   const recent=records.value.filter(x=>x.time_s>=last.time_s-5&&x.time_s<=last.time_s)
-  if(recent.length<20||last.time_s-(recent[0]?.time_s??last.time_s)<1||recent.some(x=>x.entropy.some(v=>v==null))){
+  if(recent.length<20||last.time_s-(recent[0]?.time_s??last.time_s)<1||recent.some(x=>!x.role_features||x.role_features.coverage.some(v=>v<.6))){
     message.value='需要最近至少 20 帧且跨越 1 秒的有效波形数据';return
   }
-  if(!window.confirm('确认最近这段数据为正常工况？将根据已检测的有效帧生成六个熵值范围，仍需现场验证。'))return
-  draft.value.settings.entropy_ranges=Array.from({length:6},(_,i)=>{
-    const v=recent.map(r=>r.entropy[i] as number)
-    return [Math.max(0,Math.min(...v)-.04),Math.min(1,Math.max(...v)+.04)]
-  })
-  message.value='正常熵值范围已生成，可微调后保存'
+  if(recent.some(x=>x.role_features!.expansion_pixels.some(v=>v>=draft.value!.settings.expansion_min_pixels))){
+    message.value='正常轨迹进入了 1/2 扩展区，请把两区内边界放到正常侧边之外，再重新采样';return
+  }
+  if(!window.confirm('确认最近这段数据为正常工况？将学习两侧和顶端轮廓，仍需现场验证。'))return
+  const reference:[number,number][][]=[]
+  for(let j=0;j<4;j++){
+    const bins:[number,number][]=[]
+    for(let k=0;k<16;k++){
+      const values=recent.map(r=>r.role_features!.profiles[j][k]).filter((v):v is number=>v!==null&&Number.isFinite(v))
+      if(!values.length){message.value='轮廓存在未覆盖位置，请重新采集正常样本';return}
+      bins.push([Math.min(...values),Math.max(...values)])
+    }
+    reference.push(bins)
+  }
+  draft.value.settings.role_detection=true
+  draft.value.settings.role_reference=reference
+  message.value='两侧及顶端正常参考已生成，可微调阈值后保存'
 }
 function samePreprocessing(a:WaveSettings,b:WaveSettings){
   return (['grid_size','hue_min','hue_max','saturation_min','value_min','green_margin'] as const).every(k=>a[k]===b[k])
@@ -280,11 +298,11 @@ async function applyDetector(){
     const referenceSettings=usingDefaults.value?defaults.value?.profile.settings:profile.value?.settings
     const changed=referenceSettings&&!samePreprocessing(next.settings,referenceSettings)
     // Entropy references from a different mask/grid definition are not comparable.
-    if(changed)next.settings.entropy_ranges=[]
+    if(changed){next.settings.entropy_ranges=[];next.settings.role_reference=[]}
     profile.value=await saveWaveProfile(next,token.value)
     closeModal(false);d.invalidate()
     if(opened&&profile.value.layout)await d.open(sourceIsLive.value?0:t,resume,detect)
-    message.value=changed?'提取参数已保存，请重新建立正常熵值范围':'检测参数已保存'
+    message.value=changed?'提取参数已保存，请重新建立正常参考':'检测参数已保存'
   }catch{message.value='参数无效或保存失败，请检查取值范围'}
   finally{busy.value=false}
 }
@@ -370,13 +388,13 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
           <div><div class="data-label">异常持续时间</div><strong>{{fmt(result?.abnormal_run_s,2)}} s</strong><p class="status-description">{{reason}}</p></div>
         </section>
         <section class="panel wave-metrics">
-          <div class="panel-heading"><span class="panel-title">分区熵值</span></div>
+          <div class="panel-heading"><span class="panel-title">{{profile?.settings.role_detection?'分区检测指标':'分区熵值'}}</span></div>
           <div class="wave-metric-grid">
             <div v-for="n in 6" :key="n" class="wave-metric" :class="{bad:result?.bad_regions.includes(n),invalid:result?.invalid_regions.includes(n)}">
-              <span :style="{color:colors[n-1]}">R{{n}}</span><b>{{fmt(result?.entropy[n-1])}}</b>
+              <span :style="{color:colors[n-1]}">R{{n}} {{profile?.settings.role_detection?roles[n-1]:''}}</span><b>{{profile?.settings.role_detection?fmt(result?.role_scores?.[n-1],n<=2?0:2):fmt(result?.entropy[n-1])}}<small v-if="profile?.settings.role_detection"> px</small></b>
             </div>
           </div>
-          <div class="panel-heading"><span class="panel-title">镜像对称性</span></div>
+          <div class="panel-heading"><span class="panel-title">镜像对称性{{profile?.settings.role_detection?'（辅助）':''}}</span></div>
           <div class="wave-metric-grid symmetry">
             <div v-for="(p,i) in pairs" :key="p" class="wave-metric" :class="{bad:result?.bad_pairs.includes(p.replace('–','-'))}">
               <span>{{p}}</span><b>{{percent(result?.symmetry[i])}}</b>
@@ -474,14 +492,20 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
         </div>
         <div v-else-if="draft" class="wave-settings-body">
           <div v-if="source.kind==='csv'" class="wave-inline"><button class="btn btn-muted" :disabled="busy||!defaults" @click="useSimulationDefaults">使用模拟测试默认值</button><span class="data-label">中央隆起模拟数据 · 同时应用显示窗、量程和七区域位置</span></div>
-          <div class="wave-inline"><label class="wave-check"><input type="checkbox" :checked="draft.settings.entropy_ranges.length===6" @change="enableRanges"/>已设定正常熵值范围</label><button class="btn btn-muted" @click="useNormalSamples">使用最近正常样本</button></div>
-          <div v-if="draft.settings.entropy_ranges.length===6" class="wave-thresholds">
+          <div class="wave-inline"><span v-if="draft.settings.role_detection" class="data-label">{{draft.settings.role_reference.length?'已建立两侧及顶端正常参考':'尚未建立正常轮廓参考'}}</span><label v-else class="wave-check"><input type="checkbox" :checked="draft.settings.entropy_ranges.length===6" @change="enableRanges"/>已设定正常熵值范围</label><button class="btn btn-muted" @click="useNormalSamples">使用最近正常样本</button></div>
+          <div v-if="!draft.settings.role_detection&&draft.settings.entropy_ranges.length===6" class="wave-thresholds">
             <span>区域</span><span>熵值下限</span><span>熵值上限</span>
             <template v-for="(r,i) in draft.settings.entropy_ranges" :key="i"><b>R{{i+1}}</b><input v-model.number="r[0]" type="number" min="0" max="1" step=".01"/><input v-model.number="r[1]" type="number" min="0" max="1" step=".01"/></template>
           </div>
-          <p v-else class="data-label">未设置正常范围时只输出指标，不判定 OK。</p>
+          <p v-if="draft.settings.role_detection" class="data-label">1/2 判断向两边扩展；3/4 比较两侧包络；5/6 比较顶端包络；7 检测基线下移。熵和镜像对称性作为辅助指标。</p>
+          <p v-else-if="!draft.settings.entropy_ranges.length" class="data-label">未设置正常范围时只输出指标，不判定 OK。</p>
           <div class="wave-setting-grid">
-            <label v-for="(p,i) in pairs" :key="p">{{p}} 最低对称性<input v-model.number="draft.settings.symmetry_min[i]" type="number" min="0" max="1" step=".01"/></label>
+            <template v-if="draft.settings.role_detection">
+              <label>R1/2 最少扩展像素<input v-model.number="draft.settings.expansion_min_pixels" type="number" min="1" max="4194304" step="1"/></label>
+              <label>R3/4 侧边容差 (px)<input v-model.number="draft.settings.side_error_px" type="number" min="0" max="4096" step=".5"/></label>
+              <label>R5/6 顶端容差 (px)<input v-model.number="draft.settings.top_error_px" type="number" min="0" max="4096" step=".5"/></label>
+            </template>
+            <template v-else><label v-for="(p,i) in pairs" :key="p">{{p}} 最低对称性<input v-model.number="draft.settings.symmetry_min[i]" type="number" min="0" max="1" step=".01"/></label></template>
             <label>镜像位置容差比例<input v-model.number="draft.settings.tolerance_ratio" type="number" min="0" max=".15" step=".01"/></label>
             <label>R7 最少入侵像素<input v-model.number="draft.settings.baseline_min_pixels" type="number" min="1" max="4194304" step="1"/></label>
             <label>异常确认时间 (s)<input v-model.number="draft.settings.ng_hold_s" type="number" min="0" max="30" step=".1"/></label>

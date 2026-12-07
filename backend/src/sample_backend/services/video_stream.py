@@ -613,6 +613,8 @@ class PythonVideoStream:
                 self._history.popleft()
         self._live_overlay_result = data
         result = (dict(data) if data is not None else {
+            'role_detection': self._detector.settings.role_detection,
+            'role_scores': [None]*6, 'role_features': None,
             'status': 'PAUSED', 'reason': 'DETECTION_STOPPED', 'time_s': t,
             'entropy': [None]*6, 'symmetry': [None]*3, 'pixel_counts': [0]*6,
             'invalid_regions': [], 'bad_regions': [], 'bad_pairs': [],

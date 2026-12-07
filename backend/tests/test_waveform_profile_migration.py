@@ -18,7 +18,7 @@ def legacy_profile():
 
 
 def assert_migrated(profile, old):
-    assert profile.version == 2
+    assert profile.version == 3
     assert {k:v for k,v in profile.model_dump()['layout'].items() if k != 'baseline'} == old['layout']
     assert profile.layout.baseline is None
     assert list(profile.settings.entropy_ranges) == [
@@ -35,7 +35,7 @@ def test_old_profile_preserves_physical_thresholds_and_does_not_swap_twice(tmp_p
     assert_migrated(store.current(), old)
     saved = store.save(store.current())
     assert_migrated(saved, old)
-    assert json.loads(path.read_text(encoding='utf-8'))['version'] == 2
+    assert json.loads(path.read_text(encoding='utf-8'))['version'] == 3
     assert_migrated(WaveProfileStore(path).current(), old)
 
 
@@ -49,11 +49,11 @@ def test_legacy_archive_migrates_and_new_archive_keeps_numbering(tmp_path):
     target = tmp_path / 'new.zip'
     export_wave_profile(profile, target)
     with zipfile.ZipFile(target) as archive:
-        assert archive.namelist() == ['waveform-profile-v2.json']
+        assert archive.namelist() == ['waveform-profile-v3.json']
     assert_migrated(read_wave_profile(target), old)
 
 
 def test_empty_reference_stays_empty():
     p = WaveProfile.model_validate({'version': 1, 'settings': {'entropy_ranges': []}})
-    assert p.version == 2
+    assert p.version == 3
     assert p.settings.entropy_ranges == ()

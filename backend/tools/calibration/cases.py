@@ -32,6 +32,11 @@ SEVERITIES = {
     'delay': ((.00010, .00040), (.00020, .00055)),
     'signal_loss': ((1., 1.), (1., 1.)),
     'spike': ((.5, 1.), (.7, 1.2)),
+    'one_side_expand': ((.08, .20), (.12, .25)),
+    'side_dent': ((.06, .12), (.08, .16)),
+    'symmetric_side_ripple': ((.05, .10), (.07, .14)),
+    'top_shift': ((.04, .10), (.06, .14)),
+    'top_tilt': ((.06, .12), (.08, .16)),
 }
 
 
@@ -84,6 +89,21 @@ def generate(case):
         beam[active] = .2
     elif case.fault == 'spike':
         beam[active] += severity*np.sin(np.pi*(t[active]-case.start)/(case.end-case.start))
+    elif case.fault == 'one_side_expand':
+        scan[active & (scan > 0)] *= 1+severity
+    elif case.fault == 'side_dent':
+        # 仅变形侧边，不能把同一 x 处的公共基线一同拉低，否则会被 R7 代检。
+        gate = np.clip((beam[active]-.2)/.4, 0, 1)
+        beam[active] -= severity*gate*np.exp(-((scan[active]-1.55)/.13)**2)
+    elif case.fault == 'symmetric_side_ripple':
+        gate = np.clip((beam[active]-.2)/.4, 0, 1)
+        beam[active] += severity*gate*np.sin(30*np.abs(scan[active]))*np.exp(-((np.abs(scan[active])-1.55)/.28)**4)
+    elif case.fault == 'top_shift':
+        top = active & (beam > 1.4)
+        beam[top] += severity*np.clip((beam[top]-1.4)/.2, 0, 1)
+    elif case.fault == 'top_tilt':
+        top = active & (beam > 1.4)
+        beam[top] += severity*scan[top]*np.clip((beam[top]-1.4)/.2, 0, 1)
     elif case.fault != 'normal':
         raise ValueError(case.fault)
     scan = scan*rng.uniform(.997, 1.003)+rng.uniform(-.003, .003)

@@ -1,0 +1,9 @@
+{
+  "file": "normal_rising_merge_30s_200kSa.csv",
+  "samples": 6000000,
+  "duration_s": 30,
+  "status_counts_including_startup": {
+    "WARMUP": 8,
+    "OK": 742
+  }
+}

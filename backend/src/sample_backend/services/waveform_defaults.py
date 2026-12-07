@@ -10,9 +10,10 @@ RAW_DISPLAY = {'raw_window_s': .04, 'scan_min': -3., 'scan_max': 3.,
 def simulation_defaults():
     path = Path(__file__).resolve().parents[1] / 'resources' / 'rising_merge_defaults.json'
     return {
-        'id': 'rising-merge-v2-20261207',
+        'id': 'region-roles-v3-20261207',
         'profile': WaveProfile.model_validate_json(path.read_text(encoding='utf-8')),
         'display': dict(RAW_DISPLAY),
         'notice': '适用于中央隆起并入外框的模拟 CSV：200 kSa/s、640×480、0.04 s 窗口。'
+                  '1/2 扩展、3/4 两侧、5/6 顶端、7 基线。'
                   '将同时采用测试用七区域位置和量程；实测数据仍需重新建立正常参考。',
     }

@@ -4,15 +4,19 @@
 `feature/raw-scan-beam-demo`，基于 `waveform-monitor` 的 `474cbd1127d26ca751043e6faf10e2c0b68bf1c0`。
 
 ## Active task
-2026-12-07：生成中央隆起形态异常数据，使用原七区算法搜索阈值，独立留出验证后内置为设置中的“模拟测试默认值”。已完成，使用与检出边界见 [模拟阈值报告](simulation-thresholds.md)。
+2026-12-07 最新：按用户纠正的分工重写检测——1/2扩展，3/4两侧，5/6顶端，7基线；重新模拟标定并设置默认值。完成，详见 [七区算法、定框与验证](region-role-detection.md)。
 
 历史范围：
 2026-12-03：暂无硬件和实测数据，先构造同步 SCAN/BEAM 数值供导入测试。用户最新确认：保留原来的界面、操作流程和整套七区域检测；不要分成原始数据/视频检测，不要另做数值检测页面。参数全部放在原设置窗口。采集端为 `DebuNeko233/wave_collector`，暂定 CH1 → SCAN、CH2 → BEAM。
 
 ## Completed
-- 240 组候选仅在训练集搜索并冻结；40 条/408 s/10200 帧模拟数据经原渲染和原检测器验证。独立验证 12 段持续形态异常 11 段 NG，1 段强不对称 UNKNOWN；两段信号丢失 UNKNOWN，4 ms 尖峰未触发持续 NG。正常评价帧 0 NG、5.47% WARMUP；不宣称实测准确率。
+- 新分工：1/2正常为空的扩展保护带，3/4逐行外包络，5/6逐列上包络，7固定基线侵入。1–4排除底部15%基线带；内半宽从140调整为196，独立R7仍位于y=389。熵/镜像对称保留辅助显示。
+- 252组候选仅用训练集选择；共60条/568 s/14200帧。留出正常5532评价帧0 NG/UNKNOWN/WARMUP；22段持续异常20段NG，两个较弱侧边异常未持续确认。信号丢失UNKNOWN、4 ms尖峰不报。强不对称由4/6确认NG。
+- 新默认值：扩展96像素、侧边1.5 px、顶部4 px、R7 12像素、确认.20 s、恢复.32 s；含4×16格正常包络。设置保存时成套采用.04 s窗口、固定量程和布局。
+- 保持原主界面和控制流程，仅原分区卡片显示对应指标/原因，参数集中在设置。原“使用最近正常样本”按钮学习包络；来源/几何/提取参数变更使参考失效。v3配置读入兼容v1/v2，旧配置不静默替换算法。
+- 上一版统一熵/对称性实验（已由v3替代）：240组候选，40条/408 s；相关历史报告保留但不再是当前默认值。
 - 设置 → 检测参数新增“使用模拟测试默认值”，以配套量程/.04 s 窗口/七区域/阈值整体应用，保存走原管理员接口。保留已有配置；读取/取消不覆盖用户值，不新增界面模式。具体数值及限制见报告。
-- `backend/tools/calibration/` 可重现数据、240 组搜索和留出验证；可导出 30 s / 600 万点混合异常 CSV、事件时间表、逐帧结果和原配置格式 ZIP。生成的大文件留在忽略目录，不提交 Git。
+- `backend/tools/calibration/` 可重现数据、v3 的 252 组搜索和留出验证；可导出 30 s / 600 万点混合异常 CSV、事件时间表、逐帧结果和原配置格式 ZIP。生成的大文件留在忽略目录，不提交 Git。
 - 新增长数据导入：普通本机三列 CSV 最多 600 万点 / 256 MB，Python 直接读取经管理员批准的 CSV 文件；保留原文件选择、设置和检测流程。已生成连续 30 s / 200 kSa/s 正常模拟数据，未重复拼接短片段。
 - 去掉两个模式切换和独立 RawSignalPanel/RawSignalPlot；恢复唯一原主界面、结果卡片、趋势和底部控制。
 - 原数据来源设置中增加模拟 SCAN/BEAM、导入 CSV；13 种模拟场景、通道映射、显示窗和固定量程都在此设置。
@@ -24,6 +28,9 @@
 - 本地视频、RTSP、USB 功能继续保留；未修改采集端仓库。
 
 ## Key files
+- `services/waveform_roles.py`：扩展、侧边/顶部包络特征、正常参考与职责判定。
+- `backend/tools/calibration/calibrate_roles.py`、`plot_region_layout.py`：分工标定和定框示意图；`export_mixed.py --roles`生成配套30秒异常数据。
+- `backend/tests/test_waveform_roles.py`、`docs/region-role-detection.md`：分区独立回归、框坐标和灵敏度边界。
 - `backend/src/sample_backend/resources/rising_merge_defaults.json`、`services/waveform_defaults.py`：带配套布局的模拟测试预设。
 - `backend/tests/test_waveform_defaults.py`：原 API 导入、默认值应用、NG/恢复、UNKNOWN、配置 ZIP、窗长变更失效和管理员权限。
 - `docs/simulation-thresholds.md`、`docs/validation/rising-merge-report.json`：实验设计、实际结果、遗漏和复现命令。
@@ -35,6 +42,7 @@
 - 之前的 `raw_signal_detection.py`、`raw_signal_session.py` 和 `/api/raw-signal/{demo,csv,view,export}` 仅保留供开发兼容，不参与桌面检测；生成器附带的数值结果不能当作七区结果。
 
 ## Verification
+- v3发布：143项Python测试、109项Node测试（另3项跳过）、TypeScript检查、Electron/Vue源码构建通过；原30 s正常数据8帧启动WARMUP+742帧OK。配套混合CSV回读6百万行并逐帧检验，右侧凹陷由R4识别且R7无误入。新轮廓参考随原配置导出/保存并正确失效。
 - 2026-12-07：原 132 项后端测试通过，另新增 2 项默认值集成测试通过；`pnpm typecheck` 通过；Node 测试 107 passed/3 skipped；Electron/Vue 源码构建通过。实际 API 验证 CSV→NG→恢复与配置持久化；本次未做浏览器交互或 Windows 实机测试。
 - 真实 30 s / 200 kSa/s / 600 万行 / 206.6 MB CSV 通过构建后 Vue + 实际 Python 完成导入（本环境约 9.5 s）、七区域标定、开始/暂停检测、跳转至 25 s；桥只传路径，无整份 CSV JSON。浏览器测试替代了 Electron 的 File→路径桥，未做 Windows 实机验收。
 - `pnpm test:backend`：132 passed，原视频/摄像头回归也通过。
@@ -57,7 +65,7 @@
 - 不同 shell 工具调用的 localhost 不互通；联调需在同一 Node 进程启动 Python 和静态服务器。
 
 ## Next
-0. 更新当前分支，在原设置导入新的中央隆起 CSV，然后检测参数 → 使用模拟测试默认值 → 保存；该预设不用于旧内置演示形态或摄像头视频。后续优先评估现场正常数据的 WARMUP、轻微幅度下降漏报、强不对称 UNKNOWN 和短尖峰盲区。
+0. 更新当前分支，在原设置导入中央隆起CSV，然后检测参数 → 使用模拟测试默认值 → 保存。该预设不用于旧内置演示形态或任意摄像头视频。现场重点核对扩展保护带间隙、弱侧边形变、极局部变化及短尖峰盲区；不再把1/2简单当作左右对称检测。
 1. 用户在 Windows 切换此分支，`pnpm install`、`pnpm dev`；按设置来源 → 区域标定 → 正常参考 → 检测进行体验。
 2. 获取实测正常/异常数据及通道物理含义、单位、采样率、极性、连续性和延迟信息后，核对量程和阈值。
 3. 如需安装包，在 Windows 执行 `pnpm build` 和打包版 smoke；如需 1 MSa/s 长记录，再扩展分块处理。

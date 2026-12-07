@@ -32,6 +32,7 @@ def test_defaults_original_csv_workflow_and_archive(monkeypatch, tmp_path):
         token = post(client, '/api/users/setup', {'password': 'DefaultCheck123'})['admin_token']
         before = client.get('/api/waveform/profile').json()
         preset = client.get('/api/waveform/profile/defaults').json()
+        assert preset['profile']['settings']['role_detection']
         assert client.get('/api/waveform/profile').json() == before  # 读取不覆盖用户设置。
         assert client.post('/api/waveform/profile/save', json={
             'admin_token': 'wrong', 'profile': preset['profile']}).status_code == 403
@@ -59,8 +60,10 @@ def test_defaults_original_csv_workflow_and_archive(monkeypatch, tmp_path):
         post(client, '/api/video/source/save', {'admin_token': token,
              'source': {**saved['source'], 'raw_window_s': .08}})
         assert client.get('/api/waveform/profile').json()['settings']['entropy_ranges'] == []
+        assert client.get('/api/waveform/profile').json()['settings']['role_reference'] == []
     with TestClient(create_app()) as client:
         assert client.get('/api/waveform/profile').json()['settings']['entropy_ranges'] == []
+        assert client.get('/api/waveform/profile').json()['settings']['role_reference'] == []
 
 
 def test_preset_does_not_misreport_signal_loss_as_normal():
@@ -74,3 +77,16 @@ def test_preset_does_not_misreport_signal_loss_as_normal():
     assert results[15]['status'] == 'OK'
     assert all(r['status'] == 'UNKNOWN' and r['reason'] == 'INVALID_TRACE' for r in results[26:49])
     assert results[65]['status'] == 'OK'
+
+
+def test_side_only_simulation_does_not_move_baseline():
+    from sample_backend.services.waveform_detection import WaveformDetector
+    cv2.setNumThreads(1)
+    preset = simulation_defaults()['profile']
+    cap = capture(generate(Case('side-only', 'regression', 2028, duration=3.,
+                               fault='side_dent', severity=.16, start=1., end=2.)))
+    detector = WaveformDetector(preset.layout, preset.settings)
+    results = [detector.process(cap.read()[1], i/25) for i in range(cap.frame_count)]
+    assert all(not r['baseline_bad'] for r in results)
+    # 不能靠第7框替代侧边检测。最终默认值应由第4框识别这个右侧凹陷。
+    assert any(r['status'] == 'NG' and 4 in r['bad_regions'] for r in results[30:49])

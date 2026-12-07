@@ -14,9 +14,9 @@ from .waveform_detection import WaveLayout, WaveSettings
 
 class WaveProfile(BaseModel):
     model_config = ConfigDict(extra='forbid', frozen=True)
-    version: Literal[2] = 2
+    version: Literal[3] = 3
     layout: WaveLayout | None = None
-    settings: WaveSettings = Field(default_factory=WaveSettings)
+    settings: WaveSettings = Field(default_factory=lambda: WaveSettings(role_detection=True))
 
     @model_validator(mode='before')
     @classmethod
@@ -26,6 +26,8 @@ class WaveProfile(BaseModel):
         if not isinstance(raw, dict):
             return raw
         migrated = dict(raw)
+        if raw.get('version') in (1, 2):
+            migrated['version'] = 3
         layout = raw.get('layout')
         if isinstance(layout, dict) and isinstance(layout.get('baseline'), dict) and 'reference_y' in layout['baseline']:
             # The old R7 intentionally covered the baseline; it is unsafe as a forbidden ROI.
@@ -37,7 +39,7 @@ class WaveProfile(BaseModel):
             migrated['settings'] = settings
         if raw.get('version') != 1:
             return migrated
-        migrated['version'] = 2
+        migrated['version'] = 3
         settings = migrated.get('settings')
         if isinstance(settings, dict):
             settings = dict(settings)
@@ -76,7 +78,8 @@ class WaveProfileStore:
             return self.current()
 
 
-ARCHIVE_NAME = 'waveform-profile-v2.json'
+ARCHIVE_NAME = 'waveform-profile-v3.json'
+V2_ARCHIVE_NAME = 'waveform-profile-v2.json'
 LEGACY_ARCHIVE_NAME = 'waveform-profile-v1.json'
 MAX_PROFILE_BYTES = 64 * 1024
 
@@ -102,7 +105,7 @@ def read_wave_profile(source):
         raise ValueError('配置文件过大')
     with zipfile.ZipFile(source) as z:
         infos = z.infolist()
-        if (len(infos) != 1 or infos[0].filename not in (ARCHIVE_NAME, LEGACY_ARCHIVE_NAME)
+        if (len(infos) != 1 or infos[0].filename not in (ARCHIVE_NAME, V2_ARCHIVE_NAME, LEGACY_ARCHIVE_NAME)
                 or infos[0].file_size > MAX_PROFILE_BYTES):
             raise ValueError('不是受支持的波形配置 ZIP')
         return WaveProfile.model_validate_json(z.read(infos[0]))

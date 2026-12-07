@@ -22,6 +22,7 @@ LAYOUT = WaveLayout(640, 480, 320, 72, 192, 408, 256, 140, 140,
                     BaselineROI(64, 389, 512, 32))
 SOURCE = VideoSourceSettings(kind='csv', raw_window_s=.04)
 FEATURE_SETTINGS = WaveSettings(entropy_ranges=((0., 1.),)*6, tolerance_ratio=.03)
+_ROLE_CACHE = {}  # 只复用同一批帧、同一包络参考下的误差；不缓存阈值判定。
 
 
 def capture(data):
@@ -36,11 +37,11 @@ def capture(data):
     return cap
 
 
-def features(case, out, verify_settings=None):
+def features(case, out, verify_settings=None, layout=LAYOUT):
     path = out/(case.name+'.json')
     # 每次重新计算，避免修改生成器或算法后误用旧指标缓存。
     cap = capture(generate(case))
-    detector = WaveformDetector(LAYOUT, verify_settings or FEATURE_SETTINGS)
+    detector = WaveformDetector(layout, verify_settings or FEATURE_SETTINGS)
     rows = []
     for i in range(cap.frame_count):
         ok, frame = cap.read()
@@ -55,12 +56,34 @@ def features(case, out, verify_settings=None):
 def classify(record, settings):
     """仅重算阈值及持续时间；选中配置还需逐帧调用原 detector 交叉核对。"""
     states, status, bad_since, good_since = [], 'WARMUP', None, None
+    if settings.role_detection:
+        from sample_backend.services.waveform_roles import judge_roles
+        cached = _ROLE_CACHE.get(id(record))
+        if cached is None or cached[1] != settings.role_reference:
+            verdicts = [judge_roles(r['role_features'], settings) for r in record['frames']]
+            scores = np.array([[np.nan if x is None else x for x in v[0]] for v in verdicts])
+            invalid = np.array([bool(v[3]) for v in verdicts])
+            missing = np.array([bool(v[2]) for v in verdicts])
+            pixels = np.array([r['baseline_pixels'] for r in record['frames']])
+            cached = (record, settings.role_reference, scores, invalid, missing, pixels)
+            _ROLE_CACHE[id(record)] = cached
+        _, _, scores, invalid, missing, pixels = cached
+        baseline = pixels >= settings.baseline_min_pixels
+        bad = ((scores[:, :2] >= settings.expansion_min_pixels).any(axis=1)
+               | (scores[:, 2:4] > settings.side_error_px).any(axis=1)
+               | (scores[:, 4:6] > settings.top_error_px).any(axis=1) | missing | baseline)
+        return confirm(record, settings, baseline, invalid, bad)
     lows, highs = np.array(settings.entropy_ranges).T
     es = np.array([[np.nan if v is None else v for v in r['entropy']] for r in record['frames']])
     ss = np.array([[np.nan if v is None else v for v in r['symmetry']] for r in record['frames']])
     baseline = np.array([r['baseline_pixels'] for r in record['frames']]) >= settings.baseline_min_pixels
     invalid = np.array([bool(r['invalid_regions']) for r in record['frames']])
     bad = ((es < lows) | (es > highs)).any(axis=1) | (ss < settings.symmetry_min).any(axis=1) | baseline
+    return confirm(record, settings, baseline, invalid, bad)
+
+
+def confirm(record, settings, baseline, invalid, bad):
+    states, status, bad_since, good_since = [], 'WARMUP', None, None
     for r, base, inv, abnormal in zip(record['frames'], baseline, invalid, bad):
         t = r['time_s']
         if not base and inv:

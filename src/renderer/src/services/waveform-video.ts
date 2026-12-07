@@ -1,6 +1,11 @@
 /** Reuse the secure desktop HTTP bridge; no video pixels travel back into Python. */
 import type { WaveLayout } from '../utils/waveform-layout.mjs'
 export interface WaveSettings {
+  role_detection: boolean
+  role_reference: [number, number][][]
+  expansion_min_pixels: number
+  side_error_px: number
+  top_error_px: number
   entropy_ranges: [number, number][]
   symmetry_min: [number, number, number]
   tolerance_ratio: number
@@ -17,7 +22,7 @@ export interface WaveSettings {
   baseline_min_pixels: number
 }
 export interface WaveProfile {
-  version: 2
+  version: 3
   layout: WaveLayout | null
   settings: WaveSettings
 }
@@ -33,6 +38,9 @@ export interface WaveHistory {
   symmetry: (number|null)[]
 }
 export interface WaveResult extends WaveHistory {
+  role_detection: boolean
+  role_scores: (number|null)[]
+  role_features: { expansion_pixels: number[]; profiles: (number|null)[][]; coverage: number[] } | null
   session_id: string
   frame_index: number
   status: 'OK'|'NG'|'UNKNOWN'|'WARMUP'|'PAUSED'

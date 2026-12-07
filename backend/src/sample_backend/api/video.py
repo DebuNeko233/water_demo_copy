@@ -129,7 +129,7 @@ def save_video_source(req: SaveVideoSourceInput, request: Request) -> dict:
             from dataclasses import replace
             profile = request.app.state.waveform_profile.current()
             request.app.state.waveform_profile.save(profile.model_copy(update={
-                'settings': replace(profile.settings, entropy_ranges=())}))
+                'settings': replace(profile.settings, entropy_ranges=(), role_reference=())}))
         request.app.state.video_stream.close()
         return {'source': result.model_dump(), 'reference_invalidated': invalidated}
     except AccessDenied as exc:

@@ -1,0 +1,75 @@
+"""七区分工：外侧扩展保护区、两侧包络、顶部包络；不移动或自动归一化框。"""
+import numpy as np
+
+PROFILE_BINS = 16
+
+
+def _bins(values):
+    # 中位数保留包络位置，降低单个离散像素/采样缺口的影响。
+    return [float(np.median(part[np.isfinite(part)])) if np.isfinite(part).any() else None
+            for part in np.array_split(values, PROFILE_BINS)]
+
+
+def role_features(masks, max_fill=.90):
+    profiles, coverage, expansion = [], [], []
+    for n in (1, 2):
+        mask = masks[n]
+        # 固定去掉下方 15%，避免正常公共水平基线被误判为向两侧扩展。
+        active = mask[:max(1, int(mask.shape[0]*.85))]
+        expansion.append(int(active.sum()))
+    for n in (3, 4, 5, 6):
+        mask = masks[n]
+        if n in (3, 4):
+            mask = mask[:max(1, int(mask.shape[0]*.85))]
+            if n == 3:
+                mask = np.fliplr(mask)
+            # 以中心为零，逐行取离中心最远的绿色边缘；忽略内部正常生长曲线。
+            seen = mask.any(axis=1)
+            values = mask.shape[1]-1-np.argmax(mask[:, ::-1], axis=1).astype(float)
+        else:
+            # 逐列最上边缘；可以发现顶端整体升降、倾斜、凹陷及纹波。
+            seen = mask.any(axis=0)
+            values = np.argmax(mask, axis=0).astype(float)
+        values[~seen] = np.nan
+        valid = float(seen.mean()) if mask.mean() <= max_fill else 0.
+        binned = _bins(values)
+        profiles.append(binned)
+        coverage.append(min(valid, sum(v is not None for v in binned)/PROFILE_BINS))
+    return {'expansion_pixels': expansion, 'profiles': profiles, 'coverage': coverage}
+
+
+def judge_roles(features, settings):
+    scores = [float(x) for x in features['expansion_pixels']]+[None]*4
+    bad = [n+1 for n, x in enumerate(scores[:2]) if x >= settings.expansion_min_pixels]
+    invalid = [n+3 for n, c in enumerate(features['coverage']) if c < .6]
+    if not settings.role_reference:
+        return scores, bad, invalid, 'REFERENCE_REQUIRED'
+    # 全部侧边和顶端都消失时无法辨识波形，不把只有基线的输入当作正常。
+    if len(invalid) == 4:
+        return scores, bad, invalid, 'INVALID_TRACE'
+    for j, (values, reference) in enumerate(zip(features['profiles'], settings.role_reference)):
+        if j+3 in invalid:
+            # 有其它部位提供有效证据时，局部轮廓消失本身就是局部异常。
+            bad.append(j+3)
+            continue
+        values = np.array([np.nan if v is None else v for v in values])
+        low, high = np.array(reference).T
+        excess = np.maximum(np.maximum(low-values, values-high), 0)
+        error = float(np.nanquantile(excess, .9))
+        scores[j+2] = error
+        threshold = settings.side_error_px if j < 2 else settings.top_error_px
+        if error > threshold:
+            bad.append(j+3)
+    return scores, sorted(set(bad)), invalid, ''
+
+
+def learn_role_reference(features):
+    """仅供已确认正常的帧调用；包络16格，各格保留正常观测的上下界。"""
+    if not features or any(min(f['coverage']) < .6 for f in features):
+        raise ValueError('需要有效的两侧和顶端正常样本')
+    values = np.array([[[np.nan if v is None else v for v in p] for p in f['profiles']]
+                       for f in features], dtype=float)
+    if not np.isfinite(values).any(axis=0).all():
+        raise ValueError('正常参考的某些位置没有有效波形')
+    return tuple(tuple(zip(np.nanmin(values[:, j], axis=0), np.nanmax(values[:, j], axis=0)))
+                 for j in range(4))

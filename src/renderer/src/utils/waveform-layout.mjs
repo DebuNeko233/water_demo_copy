@@ -31,7 +31,8 @@ export function defaultLayout(width, height) {
   const l = { width, height, center_x:Math.floor(width/2),
     top_y:Math.floor(height*.15), split_y:Math.floor(height*.4),
     bottom_y:Math.floor(height*.85), outer_half_width:o,
-    inner_half_width:Math.floor(o*.55), top_half_width:Math.floor(o*.55) }
+    // 扩大 3/4 的侧边覆盖范围，1/2 留作轮廓外的扩展保护带；仍需按正常画面核对。
+    inner_half_width:Math.floor(o*49/64), top_half_width:Math.floor(o*.55) }
   if (!validateLayout(l)) throw new Error('Unsupported calibration dimensions')
   return l
 }
