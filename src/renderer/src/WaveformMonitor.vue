@@ -66,10 +66,14 @@ const fmt=(v:number|null|undefined,digits=3)=>v==null?'--':v.toFixed(digits)
 const percent=(v:number|null|undefined)=>v==null?'--':(100*v).toFixed(1)+'%'
 const copy=<T,>(v:T):T=>JSON.parse(JSON.stringify(v)) as T
 const progress=computed(()=>100*(seekDraft.value??currentTime.value)/Math.max(.01,duration.value))
+// 图例与曲线共用同一组标签/颜色，切换指标时同步更新。
+const chartSeries=computed(()=>chartMode.value==='entropy'
+  ? colors.map((color,i)=>({label:`R${i+1}`,color}))
+  : pairs.map((pair,i)=>({label:`R${pair.replace('–','–R')}`,color:colors[i]})))
 const chartPaths=computed(()=>{
   const h=result.value?.history??[]
   const end=result.value?.time_s??0
-  return Array.from({length:chartMode.value==='entropy'?6:3},(_,i)=>{
+  return chartSeries.value.map((_,i)=>{
     let path='',last=false
     for(const p of h){
       const v=p[chartMode.value][i]
@@ -413,12 +417,18 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
             <button class="btn" :class="{'btn-primary':chartMode==='entropy'}" @click="chartMode='entropy'">熵值</button>
             <button class="btn" :class="{'btn-primary':chartMode==='symmetry'}" @click="chartMode='symmetry'">对称性</button>
           </div></div>
+          <ul class="wave-chart-legend" :aria-label="chartMode==='entropy'?'熵值曲线图例':'对称性曲线图例'">
+            <li v-for="series in chartSeries" :key="series.label">
+              <span class="wave-chart-swatch" :style="{backgroundColor:series.color}" aria-hidden="true"></span>
+              <span>{{series.label}}</span>
+            </li>
+          </ul>
           <div class="chart-body">
             <svg viewBox="0 0 520 110" preserveAspectRatio="none" role="img" aria-label="最近五秒的指标趋势">
               <path d="M32 12H502 M32 51H502 M32 90H502" class="chart-grid"/>
               <text x="6" y="15">1.0</text><text x="6" y="54">0.5</text><text x="6" y="93">0.0</text>
               <text x="32" y="105">-5 s</text><text x="475" y="105">当前</text>
-              <path v-for="(p,i) in chartPaths" :key="i" :d="p" fill="none" :stroke="colors[i]" stroke-width="1.6" vector-effect="non-scaling-stroke"/>
+              <path v-for="(p,i) in chartPaths" :key="i" :d="p" fill="none" :stroke="chartSeries[i].color" stroke-width="1.6" vector-effect="non-scaling-stroke"/>
             </svg>
           </div>
         </section>
@@ -538,6 +548,9 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
 .wave-metric.invalid{border-color:#b78b4a;color:#f2c271}
 .wave-chart{min-height:160px;flex:1}
 .wave-chart .btn{padding:5px 8px}
+.wave-chart-legend{display:flex;flex-wrap:wrap;gap:6px 12px;list-style:none;margin:0;padding:4px 12px 0;flex-shrink:0;color:#b7ccdc;font-size:11px;line-height:16px}
+.wave-chart-legend li{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.wave-chart-swatch{width:16px;height:2px;border-radius:1px;flex-shrink:0}
 .wave-message{white-space:normal;color:#b7d6e9;overflow-wrap:anywhere}
 .wave-calibration{width:min(1050px,95vw)}
 .wave-calibration-body{display:flex;align-items:center;justify-content:center;min-height:120px;padding:10px 16px;background:#040c13;overflow:auto}
