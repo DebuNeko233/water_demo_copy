@@ -67,3 +67,11 @@ test('suggested R7 starts below the six-region bottom when space permits',()=>{
   assert.ok(l.baseline.y>l.bottom_y)
   assert.equal('reference_y' in l.baseline,false)
 })
+
+test('default layout follows the screenshot and matches the calibrated preset',()=>{
+  const preset=JSON.parse(readFileSync(new URL('../backend/src/sample_backend/resources/rising_merge_defaults.json',import.meta.url),'utf8'))
+  const l=defaultLayout(640,480)
+  assert.deepEqual(l,preset.layout)
+  assert.equal(l.split_y-l.top_y,21)
+  assert.ok(l.baseline.y-l.bottom_y>=8)
+})

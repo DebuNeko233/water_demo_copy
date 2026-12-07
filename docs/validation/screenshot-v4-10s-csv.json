@@ -1,0 +1,235 @@
+[
+  {
+    "file": "asymmetry_10s.csv",
+    "frames": 250,
+    "status_counts": {
+      "WARMUP": 13,
+      "OK": 159,
+      "NG": 78
+    },
+    "event_ng": true,
+    "event_unknown": false,
+    "regions": [
+      4,
+      6
+    ],
+    "clean_ng_frames": 0
+  },
+  {
+    "file": "baseline_down_10s.csv",
+    "frames": 250,
+    "status_counts": {
+      "WARMUP": 13,
+      "OK": 159,
+      "NG": 78
+    },
+    "event_ng": true,
+    "event_unknown": false,
+    "regions": [
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "clean_ng_frames": 0
+  },
+  {
+    "file": "beam_drop_10s.csv",
+    "frames": 250,
+    "status_counts": {
+      "WARMUP": 13,
+      "OK": 159,
+      "NG": 78
+    },
+    "event_ng": true,
+    "event_unknown": false,
+    "regions": [
+      3,
+      4,
+      5,
+      6
+    ],
+    "clean_ng_frames": 0
+  },
+  {
+    "file": "delay_10s.csv",
+    "frames": 250,
+    "status_counts": {
+      "WARMUP": 31,
+      "OK": 141,
+      "NG": 78
+    },
+    "event_ng": true,
+    "event_unknown": false,
+    "regions": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "clean_ng_frames": 0
+  },
+  {
+    "file": "noise_10s.csv",
+    "frames": 250,
+    "status_counts": {
+      "WARMUP": 13,
+      "OK": 159,
+      "NG": 78
+    },
+    "event_ng": true,
+    "event_unknown": false,
+    "regions": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "clean_ng_frames": 0
+  },
+  {
+    "file": "normal_10s.csv",
+    "frames": 250,
+    "status_counts": {
+      "WARMUP": 8,
+      "OK": 242
+    },
+    "event_ng": false,
+    "event_unknown": false,
+    "regions": [],
+    "clean_ng_frames": 0
+  },
+  {
+    "file": "one_side_expand_10s.csv",
+    "frames": 250,
+    "status_counts": {
+      "WARMUP": 13,
+      "OK": 159,
+      "NG": 78
+    },
+    "event_ng": true,
+    "event_unknown": false,
+    "regions": [
+      2,
+      4
+    ],
+    "clean_ng_frames": 0
+  },
+  {
+    "file": "scan_gain_10s.csv",
+    "frames": 250,
+    "status_counts": {
+      "WARMUP": 13,
+      "OK": 159,
+      "NG": 78
+    },
+    "event_ng": true,
+    "event_unknown": false,
+    "regions": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "clean_ng_frames": 0
+  },
+  {
+    "file": "side_dent_10s.csv",
+    "frames": 250,
+    "status_counts": {
+      "WARMUP": 13,
+      "OK": 159,
+      "NG": 78
+    },
+    "event_ng": true,
+    "event_unknown": false,
+    "regions": [
+      4
+    ],
+    "clean_ng_frames": 0
+  },
+  {
+    "file": "signal_loss_10s.csv",
+    "frames": 250,
+    "status_counts": {
+      "WARMUP": 16,
+      "OK": 159,
+      "UNKNOWN": 75
+    },
+    "event_ng": false,
+    "event_unknown": true,
+    "regions": [],
+    "clean_ng_frames": 0
+  },
+  {
+    "file": "spike_10s.csv",
+    "frames": 250,
+    "status_counts": {
+      "WARMUP": 17,
+      "OK": 233
+    },
+    "event_ng": false,
+    "event_unknown": false,
+    "regions": [
+      2,
+      4
+    ],
+    "clean_ng_frames": 0
+  },
+  {
+    "file": "symmetric_side_ripple_10s.csv",
+    "frames": 250,
+    "status_counts": {
+      "WARMUP": 13,
+      "OK": 159,
+      "NG": 78
+    },
+    "event_ng": true,
+    "event_unknown": false,
+    "regions": [
+      3,
+      4
+    ],
+    "clean_ng_frames": 0
+  },
+  {
+    "file": "top_shift_10s.csv",
+    "frames": 250,
+    "status_counts": {
+      "WARMUP": 13,
+      "OK": 159,
+      "NG": 78
+    },
+    "event_ng": true,
+    "event_unknown": false,
+    "regions": [
+      3,
+      4,
+      5,
+      6
+    ],
+    "clean_ng_frames": 0
+  },
+  {
+    "file": "top_tilt_10s.csv",
+    "frames": 250,
+    "status_counts": {
+      "WARMUP": 13,
+      "OK": 159,
+      "NG": 78
+    },
+    "event_ng": true,
+    "event_unknown": false,
+    "regions": [
+      3,
+      4,
+      5,
+      6
+    ],
+    "clean_ng_frames": 0
+  }
+]

@@ -10,17 +10,17 @@ def _bins(values):
             for part in np.array_split(values, PROFILE_BINS)]
 
 
-def role_features(masks, max_fill=.90):
+def role_features(masks, max_fill=.90, exclude_bottom=True):
     profiles, coverage, expansion = [], [], []
     for n in (1, 2):
         mask = masks[n]
-        # 固定去掉下方 15%，避免正常公共水平基线被误判为向两侧扩展。
-        active = mask[:max(1, int(mask.shape[0]*.85))]
+        # 旧框覆盖基线时保留排除带；框本身已在基线上方时，使用整个可见区域。
+        active = mask[:max(1, int(mask.shape[0]*(.85 if exclude_bottom else 1.)))]
         expansion.append(int(active.sum()))
     for n in (3, 4, 5, 6):
         mask = masks[n]
         if n in (3, 4):
-            mask = mask[:max(1, int(mask.shape[0]*.85))]
+            mask = mask[:max(1, int(mask.shape[0]*(.85 if exclude_bottom else 1.)))]
             if n == 3:
                 mask = np.fliplr(mask)
             # 以中心为零，逐行取离中心最远的绿色边缘；忽略内部正常生长曲线。
@@ -53,7 +53,13 @@ def judge_roles(features, settings):
             bad.append(j+3)
             continue
         values = np.array([np.nan if v is None else v for v in values])
-        low, high = np.array(reference).T
+        # 窄顶框两端可一直为空。固定空格无位置参考，不伪造高度，也不逐帧缩放。
+        known = np.array([r is not None for r in reference])
+        low, high = np.array([r if r is not None else (np.nan, np.nan) for r in reference]).T
+        if np.isfinite(values[known]).sum() < .6*known.sum():
+            bad.append(j+3)
+            invalid.append(j+3)
+            continue
         excess = np.maximum(np.maximum(low-values, values-high), 0)
         error = float(np.nanquantile(excess, .9))
         scores[j+2] = error
@@ -69,7 +75,14 @@ def learn_role_reference(features):
         raise ValueError('需要有效的两侧和顶端正常样本')
     values = np.array([[[np.nan if v is None else v for v in p] for p in f['profiles']]
                        for f in features], dtype=float)
-    if not np.isfinite(values).any(axis=0).all():
-        raise ValueError('正常参考的某些位置没有有效波形')
-    return tuple(tuple(zip(np.nanmin(values[:, j], axis=0), np.nanmax(values[:, j], axis=0)))
-                 for j in range(4))
+    reference = []
+    for j in range(4):
+        bins = []
+        for k in range(PROFILE_BINS):
+            observed = values[:, j, k]
+            observed = observed[np.isfinite(observed)]
+            bins.append((float(observed.min()), float(observed.max())) if observed.size else None)
+        if sum(r is not None for r in bins) < .6*PROFILE_BINS:
+            raise ValueError('正常轮廓覆盖不足，请调整区域')
+        reference.append(tuple(bins))
+    return tuple(reference)

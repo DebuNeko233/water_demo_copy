@@ -73,7 +73,7 @@ class WaveLayout:
 class WaveSettings:
     # 旧配置兼容由 profile 迁移处理；新建配置/重新学习及出厂预设采用区域分工。
     role_detection: bool = False
-    role_reference: tuple[tuple[tuple[float, float], ...], ...] = ()
+    role_reference: tuple[tuple[tuple[float, float] | None, ...], ...] = ()
     expansion_min_pixels: int = 24
     side_error_px: float = 4.
     top_error_px: float = 4.
@@ -95,7 +95,8 @@ class WaveSettings:
 
     def __post_init__(self):
         if (type(self.role_detection) is not bool or len(self.role_reference) not in (0, 4)
-                or any(len(p) != PROFILE_BINS or any(not (0 <= a <= b <= 4096) for a, b in p)
+                or any(len(p) != PROFILE_BINS or sum(r is not None for r in p) < .6*PROFILE_BINS
+                       or any(r is not None and not (0 <= r[0] <= r[1] <= 4096) for r in p)
                        for p in self.role_reference)
                 or type(self.expansion_min_pixels) is not int or not 1 <= self.expansion_min_pixels <= 4_194_304
                 or not 0 <= self.side_error_px <= 4096 or not 0 <= self.top_error_px <= 4096):
@@ -206,7 +207,9 @@ class WaveformDetector:
         bad_pairs = [f"{a}-{b}" for (a, b), value, threshold in zip(PAIRS, symmetry, cfg.symmetry_min)
                      if value is not None and value < threshold]
         invalid_regions = [n for n, ok in enumerate(valid, 1) if not ok]
-        features = role_features(masks, cfg.max_fill)
+        # 侧框距 R7 上沿至少 8 px 时，框底本身已避开基线，不再暗中截掉 15%。
+        exclude_bottom = self.layout.baseline is None or self.layout.bottom_y > self.layout.baseline.y-8
+        features = role_features(masks, cfg.max_fill, exclude_bottom)
         scores, role_bad, role_invalid, role_reason = judge_roles(features, cfg)
         if cfg.role_detection:
             # 熵与整幅镜像对称性保留作辅助显示，不再代替各区的具体分工。

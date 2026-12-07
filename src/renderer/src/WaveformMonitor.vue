@@ -263,13 +263,13 @@ function useNormalSamples(){
     message.value='正常轨迹进入了 1/2 扩展区，请把两区内边界放到正常侧边之外，再重新采样';return
   }
   if(!window.confirm('确认最近这段数据为正常工况？将学习两侧和顶端轮廓，仍需现场验证。'))return
-  const reference:[number,number][][]=[]
+  const reference:([number,number]|null)[][]=[]
   for(let j=0;j<4;j++){
-    const bins:[number,number][]=[]
+    const bins:([number,number]|null)[]=[]
     for(let k=0;k<16;k++){
       const values=recent.map(r=>r.role_features!.profiles[j][k]).filter((v):v is number=>v!==null&&Number.isFinite(v))
-      if(!values.length){message.value='轮廓存在未覆盖位置，请重新采集正常样本';return}
-      bins.push([Math.min(...values),Math.max(...values)])
+      // 窄顶框两端可正常为空，保留固定空格，不伪造高度参考。
+      bins.push(values.length?[Math.min(...values),Math.max(...values)]:null)
     }
     reference.push(bins)
   }
@@ -449,7 +449,7 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
           <button class="btn btn-muted" :disabled="busy" @click="getSnapshot">刷新画面</button>
         </div>
         <div v-if="message" class="wave-modal-message">{{message}}</div>
-        <div class="modal-footer"><span>1–2 外侧 · 3–4 中间 · 5–6 顶部 · 7 基线</span><div><button class="btn btn-muted" :disabled="busy||!layout" @click="resetLayout">重置</button><button class="btn btn-primary" :disabled="busy||!layout||!snapshot" @click="applyCalibration">保存标定</button></div></div>
+        <div class="modal-footer"><span>1–2 扩展 · 3–4 两侧 · 5–6 顶端 · 7 基线</span><div><button class="btn btn-muted" :disabled="busy||!layout" @click="resetLayout">重置</button><button class="btn btn-primary" :disabled="busy||!layout||!snapshot" @click="applyCalibration">保存标定</button></div></div>
       </section>
     </div>
     <div v-if="modal==='settings'&&isAdmin" class="modal-mask">

@@ -18,7 +18,7 @@ def legacy_profile():
 
 
 def assert_migrated(profile, old):
-    assert profile.version == 3
+    assert profile.version == 4
     assert {k:v for k,v in profile.model_dump()['layout'].items() if k != 'baseline'} == old['layout']
     assert profile.layout.baseline is None
     assert list(profile.settings.entropy_ranges) == [
@@ -35,7 +35,7 @@ def test_old_profile_preserves_physical_thresholds_and_does_not_swap_twice(tmp_p
     assert_migrated(store.current(), old)
     saved = store.save(store.current())
     assert_migrated(saved, old)
-    assert json.loads(path.read_text(encoding='utf-8'))['version'] == 3
+    assert json.loads(path.read_text(encoding='utf-8'))['version'] == 4
     assert_migrated(WaveProfileStore(path).current(), old)
 
 
@@ -49,11 +49,28 @@ def test_legacy_archive_migrates_and_new_archive_keeps_numbering(tmp_path):
     target = tmp_path / 'new.zip'
     export_wave_profile(profile, target)
     with zipfile.ZipFile(target) as archive:
-        assert archive.namelist() == ['waveform-profile-v3.json']
+        assert archive.namelist() == ['waveform-profile-v4.json']
     assert_migrated(read_wave_profile(target), old)
 
 
 def test_empty_reference_stays_empty():
     p = WaveProfile.model_validate({'version': 1, 'settings': {'entropy_ranges': []}})
-    assert p.version == 3
+    assert p.version == 4
     assert p.settings.entropy_ranges == ()
+
+
+def test_v3_reference_migrates_without_changing_its_physical_bounds(tmp_path):
+    raw = {'version': 3, 'settings': {'role_detection': True,
+           'role_reference': [[(1., 8.)]*16 for _ in range(4)]}}
+    source = tmp_path/'v3.zip'
+    with zipfile.ZipFile(source, 'w') as archive:
+        archive.writestr('waveform-profile-v3.json', json.dumps(raw))
+    profile = read_wave_profile(source)
+    assert profile.version == 4
+    assert profile.settings.role_reference == tuple(tuple((1.,8.) for _ in range(16)) for _ in range(4))
+    # v4 允许顶框长期空白的位置没有参考；往返存储不能把 null 变成 0 高度。
+    raw['version'] = 4
+    raw['settings']['role_reference'][2][:3] = [None]*3
+    current = WaveProfile.model_validate(raw)
+    export_wave_profile(current, tmp_path/'v4.zip')
+    assert read_wave_profile(tmp_path/'v4.zip') == current

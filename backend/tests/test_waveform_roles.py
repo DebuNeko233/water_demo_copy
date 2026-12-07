@@ -100,3 +100,43 @@ def test_reference_validation_and_new_factory_profile():
         WaveSettings(role_reference=(((0., 1.),),)*4)
     with pytest.raises(ValueError):
         WaveSettings(top_error_px=float('nan'))
+
+
+def test_thin_top_strip_accepts_permanent_blank_margins_and_detects_local_loss():
+    layout = WaveLayout(640, 480, 320, 86, 107, 362, 262, 186, 168,
+                        BaselineROI(62, 388, 512, 21))
+    # 窄条布局的正常轮廓应位于扩展保护带内侧。
+    f = cv2.warpAffine(frame(), np.array([[.9, 0, 32], [0, 1, 0]], dtype=float), (640, 480))
+    first = WaveformDetector(layout, WaveSettings(role_detection=True)).process(f, 0)
+    reference = learn_role_reference([first['role_features']])
+    assert any(v is None for v in reference[2])
+    assert any(v is None for v in reference[3])
+    cfg = WaveSettings(role_detection=True, role_reference=reference, ng_hold_s=0)
+    detector = WaveformDetector(layout, cfg)
+    assert not detector.process(f, 0)['bad_regions']
+    assert detector.process(f, 1)['status'] == 'WARMUP'  # 长间隔重置。
+    assert detector.process(f, 1.5)['status'] == 'OK'
+    f[86:107, 320:488] = 0
+    result = detector.process(f, 1.54)
+    assert result['status'] == 'NG' and result['bad_regions'] == [6]
+
+
+def test_side_boxes_above_baseline_do_not_discard_their_visible_bottom():
+    from sample_backend.services.waveform_roles import role_features
+    layout = WaveLayout(640, 480, 320, 86, 107, 362, 262, 186, 168,
+                        BaselineROI(62, 388, 512, 21))
+    f = frame()
+    # 异常仅在侧框最底部，旧的固定 15% 排除会将它隐藏。
+    cv2.line(f, (85, 345), (85, 359), (0, 255, 0), 2)
+    r = WaveformDetector(layout, WaveSettings(role_detection=True)).process(f, 0)
+    assert r['role_features']['expansion_pixels'][0] > 24
+    # 旧版直接特征接口保持原排除规则，用于已有配置及复现。
+    masks = {n: f[y0:y1, x0:x1, 1] > 0 for n, (x0,y0,x1,y1) in layout.rectangles().items()}
+    assert role_features(masks)['expansion_pixels'][0] == 0
+
+
+def test_reference_rejects_almost_empty_or_nonfinite_bounds():
+    with pytest.raises(ValueError):
+        WaveSettings(role_reference=((None,)*16,)*4)
+    with pytest.raises(ValueError):
+        WaveSettings(role_reference=(((0., float('nan')),)*16,)*4)

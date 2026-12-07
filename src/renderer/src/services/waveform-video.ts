@@ -2,7 +2,7 @@
 import type { WaveLayout } from '../utils/waveform-layout.mjs'
 export interface WaveSettings {
   role_detection: boolean
-  role_reference: [number, number][][]
+  role_reference: ([number, number] | null)[][]
   expansion_min_pixels: number
   side_error_px: number
   top_error_px: number
@@ -22,7 +22,7 @@ export interface WaveSettings {
   baseline_min_pixels: number
 }
 export interface WaveProfile {
-  version: 3
+  version: 4
   layout: WaveLayout | null
   settings: WaveSettings
 }

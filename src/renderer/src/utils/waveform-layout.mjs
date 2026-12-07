@@ -27,12 +27,14 @@ export function withBaseline(l) {
 }
 
 export function defaultLayout(width, height) {
-  const o = Math.floor(width*.4)
+  const o = Math.floor(width*262/640)
   const l = { width, height, center_x:Math.floor(width/2),
-    top_y:Math.floor(height*.15), split_y:Math.floor(height*.4),
-    bottom_y:Math.floor(height*.85), outer_half_width:o,
-    // 扩大 3/4 的侧边覆盖范围，1/2 留作轮廓外的扩展保护带；仍需按正常画面核对。
-    inner_half_width:Math.floor(o*49/64), top_half_width:Math.floor(o*.55) }
+    top_y:Math.floor(height*86/480), split_y:Math.floor(height*107/480),
+    bottom_y:Math.floor(height*362/480), outer_half_width:o,
+    // 用户截图：顶部窄条、侧框下沿避开基线，R7 单独贴在基线下方。
+    inner_half_width:Math.floor(width*186/640), top_half_width:Math.floor(width*168/640),
+    baseline:{x:Math.floor(width*62/640),y:Math.floor(height*388/480),
+      width:Math.floor(width*512/640),height:Math.max(8,Math.floor(height*21/480))} }
   if (!validateLayout(l)) throw new Error('Unsupported calibration dimensions')
   return l
 }
