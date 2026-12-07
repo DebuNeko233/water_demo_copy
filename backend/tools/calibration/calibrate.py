@@ -21,7 +21,7 @@ from sample_backend.services.waveform_detection import BaselineROI, WaveLayout, 
 LAYOUT = WaveLayout(640, 480, 320, 72, 192, 408, 256, 140, 140,
                     BaselineROI(64, 389, 512, 32))
 SOURCE = VideoSourceSettings(kind='csv', raw_window_s=.04)
-FEATURE_SETTINGS = WaveSettings(entropy_ranges=((0., 1.),)*6, tolerance_ratio=.03)
+FEATURE_SETTINGS = WaveSettings(role_detection=False, ng_hold_s=.5, recover_hold_s=.5, entropy_ranges=((0., 1.),)*6, tolerance_ratio=.03)
 _ROLE_CACHE = {}  # 只复用同一批帧、同一包络参考下的误差；不缓存阈值判定。
 
 

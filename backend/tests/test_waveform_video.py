@@ -4,6 +4,7 @@ import numpy as np
 from fastapi.testclient import TestClient
 from sample_backend.main import create_app
 from sample_backend.services.waveform_detection import WaveLayout
+from sample_backend.services.waveform_roles import learn_role_reference
 from dataclasses import asdict
 
 
@@ -15,7 +16,7 @@ def test_waveform_video_and_persistence(monkeypatch, tmp_path):
     writer = cv2.VideoWriter(str(path),cv2.VideoWriter_fourcc(*'mp4v'),20,(240,180))
     assert writer.isOpened()
     frame=np.zeros((180,240,3),np.uint8)
-    for n in (1,3,5):
+    for n in (3,5):
         x,y,x1,y1=layout.rectangles()[n]
         cv2.line(frame,(x+4,y+4),(x1-5,y1-5),(0,255,0),3)
     frame[:,120:]=np.fliplr(frame[:,:120])
@@ -32,6 +33,16 @@ def test_waveform_video_and_persistence(monkeypatch, tmp_path):
         assert opened.status_code==200,opened.text
         data=opened.json()
         sid=data['session_id']
+        assert data['frame']['result']['status']=='UNKNOWN'
+        assert data['frame']['result']['reason']=='REFERENCE_REQUIRED'
+        assert data['frame']['result']['role_detection']
+        samples=[data['frame']['result']]
+        for _ in range(20):
+            samples.append(client.post('/api/video/next',json={'session_id':sid}).json()['result'])
+        profile['settings']['role_reference']=learn_role_reference([r['role_features'] for r in samples])
+        assert client.post('/api/waveform/profile/save',json={'admin_token':token,'profile':profile}).status_code==200
+        data=client.post('/api/waveform/open',json={'detecting':True}).json()
+        sid=data['session_id']
         assert data['frame']['result']['status']=='WARMUP'
         assert len(data['frame']['result']['entropy'])==6
         assert len(data['frame']['result']['symmetry'])==3
@@ -47,4 +58,7 @@ def test_waveform_video_and_persistence(monkeypatch, tmp_path):
         assert client.post('/api/waveform/archive/import',json={'admin_token':token,'file_path':str(backup)}).status_code==200
         assert client.post('/api/video/next',json={'session_id':sid}).status_code==409
     with TestClient(create_app()) as client:
-        assert client.get('/api/waveform/profile').json()['layout']==asdict(layout)
+        saved=client.get('/api/waveform/profile').json()
+        assert saved['layout']==asdict(layout)
+        assert saved['settings']['role_detection']
+        assert saved['settings']['role_reference']==[[list(b) if b is not None else None for b in r] for r in profile['settings']['role_reference']]

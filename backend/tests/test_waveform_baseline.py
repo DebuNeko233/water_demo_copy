@@ -27,7 +27,7 @@ def test_R7_preserves_six_metrics_and_empty_frame_is_not_global_OK():
         x,y,x1,y1=layout.rectangles()[n]
         cv2.line(frame,(x+3,y+3),(x1-4,y1-4),(0,255,0),2)
     frame[:,120:]=np.fliplr(frame[:,:120])
-    cfg=WaveSettings(entropy_ranges=((0,1),)*6,ng_hold_s=.5,recover_hold_s=0)
+    cfg=WaveSettings(role_detection=False,entropy_ranges=((0,1),)*6,ng_hold_s=.5,recover_hold_s=0)
     detector=WaveformDetector(replace(layout,baseline=roi),cfg)
     old=WaveformDetector(layout,cfg).process(frame,0)
     result=detector.process(frame,0)

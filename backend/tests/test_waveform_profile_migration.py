@@ -1,5 +1,9 @@
 import json
 import zipfile
+import pytest
+from dataclasses import asdict, replace
+
+from sample_backend.services.waveform_detection import WaveSettings
 
 from sample_backend.services.waveform_profile import (
     WaveProfile, WaveProfileStore, export_wave_profile, read_wave_profile,
@@ -25,6 +29,7 @@ def assert_migrated(profile, old):
         tuple(old['settings']['entropy_ranges'][i]) for i in (0, 1, 4, 5, 2, 3)
     ]
     assert profile.settings.symmetry_min == (.71, .93, .82)
+    assert profile.settings.role_detection
 
 
 def test_old_profile_preserves_physical_thresholds_and_does_not_swap_twice(tmp_path):
@@ -74,3 +79,43 @@ def test_v3_reference_migrates_without_changing_its_physical_bounds(tmp_path):
     current = WaveProfile.model_validate(raw)
     export_wave_profile(current, tmp_path/'v4.zip')
     assert read_wave_profile(tmp_path/'v4.zip') == current
+
+
+@pytest.mark.parametrize('version', [1, 2, 3, 4])
+def test_legacy_algorithm_migrates_once_at_startup_without_changing_layout(tmp_path, version):
+    raw = legacy_profile()
+    raw['version'] = version
+    raw['settings'].update(role_detection=False, expansion_min_pixels=24,
+                           side_error_px=4., top_error_px=8., hue_min=40,
+                           ng_hold_s=.7, recover_hold_s=.8)
+    path = tmp_path/'profile.json'
+    path.write_text(json.dumps(raw))
+    store = WaveProfileStore(path)
+    p = store.current()
+    assert p.settings.role_detection and not p.settings.role_reference
+    assert (p.settings.expansion_min_pixels,p.settings.side_error_px,p.settings.top_error_px) == (96,1.5,4.)
+    assert (p.settings.hue_min,p.settings.ng_hold_s,p.settings.recover_hold_s) == (40,.7,.8)
+    assert {k:v for k,v in asdict(p.layout).items() if k!='baseline'} == raw['layout']
+    assert json.loads(path.read_text())['settings']['role_detection'] is True
+    stamp = path.stat().st_mtime_ns
+    assert WaveProfileStore(path).current() == p
+    assert path.stat().st_mtime_ns == stamp
+
+
+def test_current_reference_and_custom_role_thresholds_survive_restart(tmp_path):
+    p = WaveProfile(settings=WaveSettings(role_reference=tuple(((2.,5.),)*16 for _ in range(4)),
+                    expansion_min_pixels=150, side_error_px=2.5, top_error_px=6.))
+    path = tmp_path/'profile.json'
+    WaveProfileStore(path).save(p)
+    assert WaveProfileStore(path).current() == p
+    # 应用保存入口不能通过传入旧 dataclass 重新启用熵判定。
+    migrated = WaveProfile(settings=replace(p.settings, role_detection=False))
+    assert migrated.settings.role_detection and not migrated.settings.role_reference
+
+
+def test_new_settings_use_calibrated_role_defaults_without_a_preset_click():
+    for cfg in (WaveSettings(), WaveProfile().settings, WaveProfile(settings={}).settings):
+        assert cfg.role_detection
+        assert (cfg.expansion_min_pixels,cfg.side_error_px,cfg.top_error_px) == (96,1.5,4.)
+        assert (cfg.ng_hold_s,cfg.recover_hold_s) == (.2,.32)
+        assert not cfg.role_reference  # 未确认过的数据不能自动当正常参考。

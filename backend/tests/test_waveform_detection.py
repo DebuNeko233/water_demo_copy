@@ -66,7 +66,7 @@ def test_state_and_missing_reference():
     f = frame()
     d = WaveformDetector(layout())
     assert d.process(f,0)["reason"] == "REFERENCE_REQUIRED"
-    cfg = WaveSettings(entropy_ranges=((0,1),)*6)
+    cfg = WaveSettings(role_detection=False, entropy_ranges=((0,1),)*6, ng_hold_s=.5, recover_hold_s=.5)
     d = WaveformDetector(layout(),cfg)
     assert d.process(f,0)["status"] == "WARMUP"
     assert d.process(f,.25)["status"] == "WARMUP"

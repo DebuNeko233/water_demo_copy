@@ -10,8 +10,9 @@ from sample_backend.services.raw_signal_detection import write_csv
 from sample_backend.services.video_source import VideoSourceSettings
 from sample_backend.services.raw_wave_capture import RawWaveCapture
 from sample_backend.services.waveform_detection import WaveLayout, BaselineROI
+from sample_backend.services.waveform_roles import learn_role_reference
 
-LAYOUT = WaveLayout(640, 480, 320, 72, 192, 408, 256, 140, 140,
+LAYOUT = WaveLayout(640, 480, 320, 72, 192, 360, 256, 220, 140,
                     BaselineROI(64, 409, 512, 32))
 
 
@@ -39,13 +40,14 @@ def test_same_workflow_normal_reference_alarm_recovery_and_source_change(monkeyp
         sid = opened['session_id']
         assert opened['frame']['result']['status'] == 'PAUSED'
         post(c, '/api/video/detection/start', {'session_id': sid})
-        samples = [post(c, '/api/video/next', {'session_id': sid})['result'] for _ in range(40)]
+        # 覆盖5秒正常动态；旧演示轮廓在1.6秒片段中尚未覆盖完整正常范围。
+        samples = [post(c, '/api/video/next', {'session_id': sid})['result'] for _ in range(125)]
         assert all(r['reason'] == 'REFERENCE_REQUIRED' for r in samples)
         assert all(len(r['entropy']) == 6 and len(r['symmetry']) == 3 for r in samples)
         assert all(r['baseline_pixels'] == 0 for r in samples)
-        profile['settings']['entropy_ranges'] = [
-            [max(0, min(r['entropy'][i] for r in samples)-.04),
-             min(1, max(r['entropy'][i] for r in samples)+.04)] for i in range(6)]
+        profile['settings']['role_reference'] = learn_role_reference([r['role_features'] for r in samples])
+        assert all(r['role_detection'] for r in samples)
+        assert all(r['role_scores'][:2] == [0, 0] for r in samples)
         post(c, '/api/waveform/profile/save', {'admin_token': token, 'profile': profile})
         assert c.post('/api/video/next', json={'session_id': sid}).status_code == 409
         # Scenario changes keep reference coordinates and thresholds; no separate detector.
@@ -67,6 +69,7 @@ def test_same_workflow_normal_reference_alarm_recovery_and_source_change(monkeyp
         assert post(c, '/api/video/next', {'session_id': sid})['result']['status'] == 'PAUSED'
         assert save({'kind': 'demo', 'scan_max': 4})['reference_invalidated']
         assert c.get('/api/waveform/profile').json()['settings']['entropy_ranges'] == []
+        assert c.get('/api/waveform/profile').json()['settings']['role_reference'] == []
         assert c.get('/api/waveform/profile').json()['layout'] == asdict(LAYOUT)
 
 
@@ -111,7 +114,7 @@ def test_collector_units_and_unknown_continuity_use_same_regions(monkeypatch, tm
         result = session['frame']['result']
         assert not session['is_live'] and abs(session['duration_s']-.1) < 1e-9
         assert result['status'] == 'UNKNOWN' and result['reason'] == 'ACQUISITION_CONTINUITY_UNVERIFIED'
-        assert len(result['entropy']) == 6 and all(v is not None for v in result['entropy'])
+        assert len(result['entropy']) == 6  # 空扩展框允许无熵值，不影响连续性判定。
         assert len(result['symmetry']) == 3 and result['baseline_pixels'] == 0
         assert '连续性' in c.get('/api/video/source').json()['notice']
 

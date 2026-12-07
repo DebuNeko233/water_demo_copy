@@ -71,11 +71,11 @@ class WaveLayout:
 
 @dataclass(frozen=True)
 class WaveSettings:
-    # 旧配置兼容由 profile 迁移处理；新建配置/重新学习及出厂预设采用区域分工。
-    role_detection: bool = False
+    # 新建配置直接采用区域分工；旧应用配置由 profile 入口统一迁移。
+    role_detection: bool = True
     role_reference: tuple[tuple[tuple[float, float] | None, ...], ...] = ()
-    expansion_min_pixels: int = 24
-    side_error_px: float = 4.
+    expansion_min_pixels: int = 96
+    side_error_px: float = 1.5
     top_error_px: float = 4.
     # Empty ranges mean no approved reference; do not report OK.
     entropy_ranges: tuple[tuple[float, float], ...] = ()
@@ -89,8 +89,8 @@ class WaveSettings:
     saturation_min: int = 65
     value_min: int = 90
     green_margin: int = 28
-    ng_hold_s: float = .5
-    recover_hold_s: float = .5
+    ng_hold_s: float = .2
+    recover_hold_s: float = .32
     baseline_min_pixels: int = 12
 
     def __post_init__(self):

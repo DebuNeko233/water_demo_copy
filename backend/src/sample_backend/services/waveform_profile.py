@@ -2,6 +2,8 @@
 import os
 import threading
 import zipfile
+import json
+from dataclasses import asdict
 from pathlib import Path
 from uuid import uuid4
 from typing import Literal
@@ -33,9 +35,19 @@ class WaveProfile(BaseModel):
             # The old R7 intentionally covered the baseline; it is unsafe as a forbidden ROI.
             migrated['layout'] = {**layout, 'baseline': None}
         settings = raw.get('settings')
+        if isinstance(settings, WaveSettings):
+            settings = asdict(settings)
         if isinstance(settings, dict):
             settings = dict(settings)
             settings.pop('baseline_down_px', None)
+            if settings.get('role_detection') is False:
+                # 旧熵判定不能继续将空的扩展框视为无效。保留用户框、提取参数和
+                # 持续时间，只迁移区域分工所需阈值；休眠参考不视为已确认正常参考。
+                defaults = WaveSettings()
+                for key in ('expansion_min_pixels', 'side_error_px', 'top_error_px'):
+                    settings[key] = getattr(defaults, key)
+                settings['role_reference'] = []
+            settings['role_detection'] = True
             migrated['settings'] = settings
         if raw.get('version') != 1:
             return migrated
@@ -57,8 +69,14 @@ class WaveProfileStore:
     def __init__(self, path: Path | None = None):
         self.path = path or data_directory() / 'waveform' / 'profile.json'
         self._lock = threading.RLock()
-        self._profile = (WaveProfile.model_validate_json(self.path.read_text(encoding='utf-8'))
-                         if self.path.is_file() else WaveProfile())
+        if self.path.is_file():
+            raw = json.loads(self.path.read_text(encoding='utf-8'))
+            self._profile = WaveProfile.model_validate(raw)
+            if self._profile.model_dump(mode='json') != raw:
+                # 一次性原子保存迁移结果，后续启动沿用，不依赖用户点模拟预设。
+                self.save(self._profile)
+        else:
+            self._profile = WaveProfile()
 
     def current(self):
         with self._lock:
