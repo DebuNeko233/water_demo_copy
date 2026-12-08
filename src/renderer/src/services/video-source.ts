@@ -44,6 +44,7 @@ export function adminVideoSource(adminToken: string): Promise<VideoSourceSetting
   })
 }
 
+// csvPath兼容原字段名，可传CSV或Wave Collector原生.zwraw文件路径。
 export function saveVideoSource(source: VideoSourceSettings, adminToken: string, csvText?: string, csvPath?: string): Promise<{ source: VideoSourceSettings; reference_invalidated: boolean }> {
   return window.desktop.backend.request('POST', '/api/video/source/save', {
     source, admin_token: adminToken, csv_text: csvText, csv_path: csvPath,

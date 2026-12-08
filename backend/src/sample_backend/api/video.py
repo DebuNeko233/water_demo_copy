@@ -96,6 +96,7 @@ class VideoSnapshotInput(VideoSourceAdminInput):
 class SaveVideoSourceInput(VideoSourceAdminInput):
     source: VideoSourceSettings
     csv_text: str | None = Field(default=None, max_length=12_000_000)
+    # 兼容字段名：管理员选中的 CSV 或原生 .zwraw 绝对路径。
     csv_path: str | None = Field(default=None, min_length=1, max_length=4096)
 
 
@@ -131,6 +132,7 @@ def save_video_source(req: SaveVideoSourceInput, request: Request) -> dict:
             request.app.state.waveform_profile.save(profile.model_copy(update={
                 'settings': replace(profile.settings, entropy_ranges=(), role_reference=())}))
         request.app.state.video_stream.close()
+        store.cleanup_previous(before.raw_id)
         return {'source': result.model_dump(), 'reference_invalidated': invalidated}
     except AccessDenied as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc

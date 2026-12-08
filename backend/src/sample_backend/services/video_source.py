@@ -95,34 +95,43 @@ class VideoSourceStore:
             if csv_text is not None and csv_path is not None:
                 raise ValueError('CSV 内容和文件路径不能同时提供')
             if csv_path is not None and settings.kind != 'csv':
-                raise ValueError('请先选择 CSV 数据来源')
+                raise ValueError('请先选择导入数据来源')
             previous_raw_id = self._source.raw_id
             created = None
+            recording_copy = None
             if settings.kind == 'csv':
                 if csv_text is not None or csv_path is not None:
                     import numpy as np
-                    if csv_path is not None:
-                        from .raw_signal_file import read_signal_file
-                        data, acquisition = read_signal_file(csv_path, settings.scan_channel, settings.beam_channel)
-                    else:
-                        from .collector_csv import read_signal_csv
-                        data, acquisition = read_signal_csv(csv_text, settings.scan_channel, settings.beam_channel)
                     raw_id = uuid4().hex
                     directory = data_directory() / 'video' / 'raw'
                     directory.mkdir(parents=True, exist_ok=True)
-                    # 唯一文件先完整写入，再原子替换源配置；旧配置仍指向旧数据。
                     created = directory / (raw_id + '.npz')
                     try:
-                        np.savez_compressed(created, data=data, collector=acquisition is not None)
-                    except OSError:
+                        if csv_path is not None and Path(csv_path).suffix.lower() == '.zwraw':
+                            from .collector_recording import copy_recording
+                            recording_copy = directory / (raw_id + '.zwraw')
+                            copy_recording(csv_path, recording_copy, settings.scan_channel, settings.beam_channel)
+                            acquisition = {'format': 'zwraw-v1'}
+                            np.savez_compressed(created, collector=True, zwraw=True)
+                        else:
+                            if csv_path is not None:
+                                from .raw_signal_file import read_signal_file
+                                data, acquisition = read_signal_file(csv_path, settings.scan_channel, settings.beam_channel)
+                            else:
+                                from .collector_csv import read_signal_csv
+                                data, acquisition = read_signal_csv(csv_text, settings.scan_channel, settings.beam_channel)
+                            np.savez_compressed(created, data=data, collector=acquisition is not None)
+                    except (OSError, ValueError):
                         created.unlink(missing_ok=True)
+                        if recording_copy is not None:
+                            recording_copy.unlink(missing_ok=True)
                         raise
                     settings = settings.model_copy(update={'raw_id': raw_id, 'raw_collector': acquisition is not None})
                 else:
                     if not settings.raw_id or settings.raw_id != self._source.raw_id:
-                        raise ValueError('请先导入 CSV 文件')
+                        raise ValueError('请先导入 CSV 或 ZWRAW 文件')
                     if (settings.scan_channel, settings.beam_channel) != (self._source.scan_channel, self._source.beam_channel):
-                        raise ValueError('更改通道后请重新选择 CSV 文件')
+                        raise ValueError('更改通道后请重新选择数据文件')
                     settings = settings.model_copy(update={'raw_collector': self._source.raw_collector})
             if settings.kind == 'file' and settings.file_path:
                 if not Path(settings.file_path).is_file():
@@ -137,16 +146,26 @@ class VideoSourceStore:
             except OSError:
                 if created is not None:
                     created.unlink(missing_ok=True)
+                if recording_copy is not None:
+                    recording_copy.unlink(missing_ok=True)
                 raise
             finally:
                 tmp.unlink(missing_ok=True)
             self._source = settings.model_copy()
-            if created is not None and previous_raw_id and previous_raw_id != settings.raw_id:
-                try:
-                    (data_directory() / 'video' / 'raw' / (previous_raw_id + '.npz')).unlink(missing_ok=True)
-                except OSError:
-                    pass  # 新数据已保存；旧副本清理失败不应把成功导入显示为失败。
+            if created is not None and previous_raw_id != settings.raw_id:
+                self.cleanup_previous(previous_raw_id)
             return self.current()
+
+    def cleanup_previous(self, raw_id):
+        # Windows 正在回放的映射文件可能暂时不能删除；API 关闭旧会话后再清理一次。
+        with self._lock:
+            if not raw_id or raw_id == self._source.raw_id:
+                return
+            for suffix in ('.npz', '.zwraw'):
+                try:
+                    (data_directory() / 'video' / 'raw' / (raw_id + suffix)).unlink(missing_ok=True)
+                except OSError:
+                    pass  # 已保存新来源，不把旧缓存清理失败报告为导入失败。
 
 
 def open_capture(source: VideoSourceSettings, file_path: str = '') -> cv2.VideoCapture:

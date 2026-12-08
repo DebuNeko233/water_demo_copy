@@ -232,7 +232,7 @@ export class BackendManager {
     if (json && json.length > maxSize) throw new Error('Request too large')
     await this.waitUntilReady()
     // RTSP cameras can need several seconds for network/codec negotiation.
-    // 大型 CSV 由 Python 读取并压缩保存，也给导入单独的有界等待时间。
+    // CSV由Python解析压缩，ZWRAW由Python复制校验，导入单独保留有界等待时间。
     const timeoutMs = apiPath === '/api/video/source/save' ? 120_000 : ['/api/video/open', '/api/video/snapshot',
       '/api/stations/reference/live'].includes(apiPath) ? 45_000 : 15_000
     const response = await fetch(this.baseUrl + apiPath, {

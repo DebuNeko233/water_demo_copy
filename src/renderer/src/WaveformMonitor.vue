@@ -78,7 +78,7 @@ let resumeModal=false
 let snapshotVersion=0
 let off: (()=>void)|undefined
 const isAdmin=computed(()=>!!token.value)
-const sourceLabel=computed(()=>({file:'本地视频',rtsp:'RTSP 摄像头',usb:'USB 摄像头',demo:'模拟数据',csv:'SCAN/BEAM CSV'}[source.value.kind]))
+const sourceLabel=computed(()=>({file:'本地视频',rtsp:'RTSP 摄像头',usb:'USB 摄像头',demo:'模拟数据',csv:'SCAN/BEAM 数据'}[source.value.kind]))
 const sourceIsLive=computed(()=>source.value.kind==='rtsp'||source.value.kind==='usb')
 const openSourceLabel=computed(()=>sourceIsLive.value?'连接摄像头':source.value.kind==='file'?'打开视频':'打开数据')
 const rawSourceDraft=computed(()=>sourceDraft.value.kind==='demo'||sourceDraft.value.kind==='csv')
@@ -265,13 +265,15 @@ async function applySource(){
   busy.value=true
   try{
     const file=sourceDraft.value.kind==='csv'?csvFile.value:null
-    if(file&&file.size>256_000_000)throw new Error('CSV 文件不能超过 256 MB')
+    const isRecording=!!file?.name.toLowerCase().endsWith('.zwraw')
+    if(file&&file.size>(isRecording?8_000_000_000:256_000_000))throw new Error(isRecording?'ZWRAW 文件不能超过 8 GB':'CSV 文件不能超过 256 MB')
     let csv:string|undefined, csvPath:string|undefined
     if(file){
-      message.value='正在导入 CSV，请稍候…'
-      // 使用现有受限 File→本机路径桥；避免整份复制，也支持文本较短但行数多的 CSV。
+      message.value='正在导入数据，请稍候…'
+      // 原生录制只传本机路径；CSV仍保留有界文本兼容，不经IPC复制大文件。
       csvPath=window.desktop.system.getPathForFile?.(file)||undefined
       if(!csvPath){
+        if(isRecording)throw new Error('请在桌面软件中选择 ZWRAW 录制文件')
         if(file.size>12_000_000)throw new Error('无法获取本机文件，请在桌面软件中重新选择 CSV')
         csv=await file.text()
       }
@@ -522,7 +524,7 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
         <div class="modal-header"><h2>系统设置</h2><button class="modal-close" :disabled="busy" @click="closeModal()">×</button></div>
         <div class="wave-settings-tabs"><button class="btn" :class="{'btn-primary':tab==='source'}" @click="tab='source'">数据来源</button><button class="btn" :class="{'btn-primary':tab==='detector'}" @click="tab='detector'">检测参数</button><span class="wave-spacer"/><button class="btn btn-muted" :disabled="busy" @click="archive('import')">导入配置</button><button class="btn btn-muted" :disabled="busy" @click="archive('export')">导出配置</button></div>
         <div v-if="tab==='source'" class="wave-settings-body">
-          <label>数据来源<select v-model="sourceDraft.kind"><option value="demo">模拟 SCAN/BEAM</option><option value="csv">导入 CSV</option><option value="file">本地视频</option><option value="rtsp">RTSP</option><option value="usb">USB 摄像头</option></select></label>
+          <label>数据来源<select v-model="sourceDraft.kind"><option value="demo">模拟 SCAN/BEAM</option><option value="csv">导入数据（CSV / ZWRAW）</option><option value="file">本地视频</option><option value="rtsp">RTSP</option><option value="usb">USB 摄像头</option></select></label>
           <label v-if="sourceDraft.kind==='file'">视频文件<div class="wave-inline"><input v-model="sourceDraft.file_path" readonly/><button class="btn" @click="browse">浏览…</button></div></label>
           <label v-if="sourceDraft.kind==='rtsp'">RTSP 地址<input v-model="sourceDraft.rtsp_url" type="password" autocomplete="off"/></label>
           <label v-if="sourceDraft.kind==='usb'">设备编号<input v-model.number="sourceDraft.usb_index" type="number" min="0" max="15"/></label>
@@ -536,8 +538,8 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
             <p class="data-label">用于测试流程的模拟数值，幅度单位为 a.u.，不是设备实测数据；最多 240000 点。</p>
           </template>
           <template v-if="sourceDraft.kind==='csv'">
-            <label>CSV 文件<input type="file" accept=".csv,text/csv" @change="csvFile=($event.target as HTMLInputElement).files?.[0]??null"/></label>
-            <p class="data-label">{{sourceDraft.raw_id?'已保存导入数据；不选文件则继续使用。':'请选择文件。'}} 支持 time_s,scan,beam 三列（最多 600 万点 / 256 MB）或 Wave Collector 导出（24 万点 / 12 MB）。</p>
+            <label>数据文件<input type="file" accept=".csv,.zwraw,text/csv" @change="csvFile=($event.target as HTMLInputElement).files?.[0]??null"/></label>
+            <p class="data-label">{{sourceDraft.raw_id?'已保存导入数据；不选文件则继续使用。':'请选择文件。'}} 支持 Wave Collector 原生 .zwraw（单个分段，最多 8 GB），直接读取采样率及通道；也支持三列 CSV（600 万点 / 256 MB）及采集端导出 CSV（24 万点 / 12 MB）。</p>
             <div class="wave-setting-grid">
               <label>SCAN 通道<select v-model="sourceDraft.scan_channel"><option v-for="(ch,i) in ['X1','Y1','X2','Y2']" :key="ch" :value="ch">CH{{i+1}} ({{ch}})</option></select></label>
               <label>BEAM 通道<select v-model="sourceDraft.beam_channel"><option v-for="(ch,i) in ['X1','Y1','X2','Y2']" :key="ch" :value="ch">CH{{i+1}} ({{ch}})</option></select></label>
