@@ -61,7 +61,6 @@ const reason=computed(()=>{
 })
 const pairs=['1–2','3–4','5–6']
 const pairLabel=(pair:string)=>'区域'+pair.replace(/[–-]/g,'–区域')
-const roles=['左侧扩展','右侧扩展','左侧轮廓','右侧轮廓','左侧顶端','右侧顶端']
 const timeLabel=(v:number)=>v.toFixed(1)+' s'
 const fmt=(v:number|null|undefined,digits=3)=>v==null?'--':v.toFixed(digits)
 const percent=(v:number|null|undefined)=>v==null?'--':(100*v).toFixed(1)+'%'
@@ -396,16 +395,16 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
           <div class="panel-heading"><span class="panel-title">{{profile?.settings.role_detection?'分区检测指标':'分区熵值'}}</span></div>
           <div class="wave-metric-grid">
             <div v-for="n in 6" :key="n" class="wave-metric" :class="{bad:result?.bad_regions.includes(n),invalid:result?.invalid_regions.includes(n)}">
-              <span :style="{color:colors[n-1]}">区域{{n}} {{profile?.settings.role_detection?roles[n-1]:''}}</span><b>{{profile?.settings.role_detection?fmt(result?.role_scores?.[n-1],n<=2?0:2):fmt(result?.entropy[n-1])}}<small v-if="profile?.settings.role_detection"> px</small></b>
+              <span :style="{color:colors[n-1]}">区域{{n}}</span><b>{{profile?.settings.role_detection?fmt(result?.role_scores?.[n-1],n<=2?0:2):fmt(result?.entropy[n-1])}}<small v-if="profile?.settings.role_detection"> px</small></b>
             </div>
           </div>
-          <div class="panel-heading"><span class="panel-title">镜像对称性{{profile?.settings.role_detection?'（辅助）':''}}</span></div>
+          <div class="panel-heading"><span class="panel-title">镜像对称性</span></div>
           <div class="wave-metric-grid symmetry">
             <div v-for="(p,i) in pairs" :key="p" class="wave-metric" :class="{bad:result?.bad_pairs.includes(p.replace('–','-'))}">
               <span>{{pairLabel(p)}}</span><b>{{percent(result?.symmetry[i])}}</b>
             </div>
           </div>
-          <div class="panel-heading"><span class="panel-title">区域7 基线越界</span></div>
+          <div class="panel-heading"><span class="panel-title">区域7</span></div>
           <div class="wave-metric-grid">
             <div class="wave-metric" style="grid-column:span 2" :class="{bad:result?.baseline_bad,invalid:result?.invalid_regions.includes(7)}">
               <span>{{!profile?.layout?.baseline?'未标定':result?.baseline_pixels==null?'未检测':result.baseline_bad?'波形进入框内':'未越界'}}</span>
