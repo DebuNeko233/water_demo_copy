@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { REGION_COLORS as colors } from './utils/waveform-colors.mjs'
 import AdminAccessDialog from './components/AdminAccessDialog.vue'
+import ConfirmLogoutDialog from './components/ConfirmLogoutDialog.vue'
 import WaveformCalibrationOverlay from './components/WaveformCalibrationOverlay.vue'
 import { rawScenarios, type RawScenario } from './services/raw-signal'
 import { useWaveformVideoStream } from './composables/useWaveformVideoStream'
@@ -24,6 +25,7 @@ const sourceDraft=ref<VideoSourceSettings>({...DEFAULT_VIDEO_SOURCE})
 const token=ref('')
 const configured=ref(false)
 const loginOpen=ref(false), loginBusy=ref(false), loginError=ref('')
+const logoutConfirmOpen=ref(false)
 const busy=ref(false), message=ref('')
 const modal=ref<'calibration'|'settings'|null>(null)
 const tab=ref<'source'|'detector'>('source')
@@ -136,14 +138,20 @@ async function reconnect(){
   try{await window.desktop.backend.retry();await refresh()}catch{message.value='重连失败，请查看启动日志'}
 }
 async function switchRole(){
+  if(busy.value||loginBusy.value)return
   if(token.value){
-    const old=token.value;token.value='';loginOpen.value=false;closeModal()
-    sourceDraft.value={...DEFAULT_VIDEO_SOURCE};csvFile.value=null
-    await logoutAdministrator(old).catch(()=>undefined)
+    logoutConfirmOpen.value=true
   }else{
     loginError.value='';loginOpen.value=true
     try{configured.value=(await loadUserStatus()).admin_configured}catch{}
   }
+}
+async function confirmLogout(){
+  if(!logoutConfirmOpen.value||!token.value)return
+  logoutConfirmOpen.value=false
+  const old=token.value;token.value='';loginOpen.value=false;closeModal()
+  sourceDraft.value={...DEFAULT_VIDEO_SOURCE};csvFile.value=null
+  await logoutAdministrator(old).catch(()=>undefined)
 }
 async function authorize(password:string){
   loginBusy.value=true;loginError.value=''
@@ -367,7 +375,7 @@ async function archive(action:'import'|'export'){
   finally{busy.value=false}
 }
 function windowAction(a:'minimize'|'toggleMaximize'|'closeWindow'){void window.desktop.system[a]()}
-function esc(e:KeyboardEvent){if(e.key==='Escape'&&!busy.value){if(loginOpen.value)loginOpen.value=false;else if(modal.value)closeModal()}}
+function esc(e:KeyboardEvent){if(e.key==='Escape'&&!busy.value){if(logoutConfirmOpen.value)logoutConfirmOpen.value=false;else if(loginOpen.value)loginOpen.value=false;else if(modal.value)closeModal()}}
 const advanced: {key:keyof Pick<WaveSettings,'min_pixels'|'max_fill'|'grid_size'|'hue_min'|'hue_max'|'saturation_min'|'value_min'|'green_margin'>;label:string;min:number;max:number;step:number}[]=[
   {key:'min_pixels',label:'最少波形像素',min:1,max:100000,step:1},
   {key:'max_fill',label:'最大前景占比',min:.01,max:.99,step:.01},
@@ -383,8 +391,8 @@ onMounted(()=>{
   if(workspace.value)workspaceObserver.observe(workspace.value)
   void refresh()
   off=window.desktop.backend.onStatus(s=>{
-    if(s==='ready'){token.value='';closeModal(false);d.invalidate();void refresh()}
-    if(s==='offline'||s==='failed'){token.value='';closeModal(false);d.invalidate();message.value='Python 后端已断开'}
+    if(s==='ready'){token.value='';logoutConfirmOpen.value=false;closeModal(false);d.invalidate();void refresh()}
+    if(s==='offline'||s==='failed'){token.value='';logoutConfirmOpen.value=false;closeModal(false);d.invalidate();message.value='Python 后端已断开'}
   })
   window.addEventListener('keydown',esc)
 })
@@ -397,7 +405,7 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
       <div class="brand"><div class="brand-icon"><img :src="brandIconUrl" alt=""/></div><div class="brand-name">ZeboVision</div></div>
       <div class="app-title">注入机波形检测系统</div>
       <div class="header-actions">
-        <button class="role-switch" @click="switchRole" :aria-label="isAdmin?'退出管理员':'切换管理员'"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>{{isAdmin?'管理员':'操作员'}}</span></button>
+        <button class="role-switch" :disabled="busy||loginBusy" @click="switchRole" :aria-label="isAdmin?'退出管理员':'切换管理员'"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>{{isAdmin?'管理员':'操作员'}}</span></button>
         <button v-if="isAdmin" class="algorithm-gear" title="系统设置" aria-label="系统设置" :disabled="busy" @click="openSettings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4.2 4.2l2.1 2.1m11.4 11.4 2.1 2.1M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></button>
         <div class="window-controls">
           <button title="最小化" @click="windowAction('minimize')">—</button>
@@ -488,6 +496,7 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
         <button class="btn btn-muted" :disabled="!records.length" @click="d.exportCSV">导出结果</button>
       </div>
     </footer>
+    <ConfirmLogoutDialog v-if="logoutConfirmOpen&&isAdmin" @cancel="logoutConfirmOpen=false" @confirm="confirmLogout"/>
     <AdminAccessDialog v-if="loginOpen" :configured="configured" :busy="loginBusy" :error="loginError" @cancel="loginOpen=false" @submit="authorize"/>
     <div v-if="modal==='calibration'&&isAdmin" class="modal-mask">
       <section class="calibration-modal wave-calibration" role="dialog" aria-modal="true" aria-label="七区域标定">
@@ -579,6 +588,7 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
 .wave-app .app-header{height:60px;padding:0 14px}
 .wave-app .app-title{font-size:20px}
 .wave-app .header-actions{gap:8px;-webkit-app-region:no-drag}
+.wave-app .header-actions .algorithm-gear{margin-left:0}
 .wave-app .workspace{column-gap:0}
 .wave-panel-splitter{display:flex;align-items:center;justify-content:center;cursor:col-resize;touch-action:none;user-select:none;min-height:0;outline:none}
 .wave-panel-splitter span{width:3px;height:42px;border-radius:3px;background:#36546b;transition:background .15s,box-shadow .15s}
@@ -600,7 +610,7 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
 .wave-chart{min-height:180px;flex:1}
 .wave-chart .btn{padding:5px 8px}
 .wave-chart .chart-body{position:relative}
-.wave-chart-legend{position:absolute;right:14px;top:50%;transform:translateY(-50%);z-index:1;display:flex;flex-direction:column;gap:3px;list-style:none;margin:0;padding:6px 8px;max-height:calc(100% - 12px);overflow-y:auto;box-sizing:border-box;background:rgba(9,24,38,.86);border:1px solid #294357;border-radius:5px;color:#b7ccdc;font-size:11px;line-height:14px}
+.wave-chart-legend{position:absolute;right:14px;top:8px;z-index:1;display:flex;flex-direction:column;gap:3px;list-style:none;margin:0;padding:6px 8px;max-height:calc(100% - 12px);overflow-y:auto;box-sizing:border-box;background:rgba(9,24,38,.86);border:1px solid #294357;border-radius:5px;color:#b7ccdc;font-size:11px;line-height:14px}
 .wave-chart-legend li{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .wave-chart-swatch{width:16px;height:2px;border-radius:1px;flex-shrink:0}
 .wave-message{white-space:normal;color:#b7d6e9;overflow-wrap:anywhere}
