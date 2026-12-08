@@ -31,6 +31,45 @@ const snapshot=ref('')
 const snapshotTime=ref(0), snapshotDuration=ref(0)
 const layout=ref<WaveLayout|null>(null)
 const chartMode=ref<'entropy'|'symmetry'>('entropy')
+const workspace=ref<HTMLElement|null>(null)
+const defaultVideoRatio=1.8/2.8
+const videoRatio=ref(defaultVideoRatio)
+const workspaceWidth=ref(0)
+const resizingPanels=ref(false)
+const splitterWidth=14
+let workspaceObserver:ResizeObserver|undefined
+let panelDrag:{pointer:number;startX:number;ratio:number}|null=null
+// 比例限制外，再按实际窗口宽度保证两侧面板的最小可读宽度。
+const panelBounds=computed(()=>{
+  const width=Math.max(1,workspaceWidth.value-splitterWidth)
+  return {min:Math.max(.35,Math.min(.5,360/width)),max:Math.min(.75,Math.max(.5,1-300/width))}
+})
+const clampVideoRatio=(value:number)=>Math.max(panelBounds.value.min,Math.min(panelBounds.value.max,value))
+const actualVideoRatio=computed(()=>clampVideoRatio(videoRatio.value))
+const panelColumns=computed(()=>`${actualVideoRatio.value}fr ${splitterWidth}px ${1-actualVideoRatio.value}fr`)
+function beginPanelResize(e:PointerEvent){
+  if(e.button!==0)return
+  const handle=e.currentTarget as HTMLElement
+  handle.focus()
+  handle.setPointerCapture(e.pointerId)
+  panelDrag={pointer:e.pointerId,startX:e.clientX,ratio:actualVideoRatio.value}
+  resizingPanels.value=true
+}
+function movePanelResize(e:PointerEvent){
+  if(!panelDrag||panelDrag.pointer!==e.pointerId)return
+  videoRatio.value=clampVideoRatio(panelDrag.ratio+(e.clientX-panelDrag.startX)/Math.max(1,workspaceWidth.value-splitterWidth))
+}
+function endPanelResize(e:PointerEvent){
+  if(panelDrag?.pointer!==e.pointerId)return
+  panelDrag=null
+  resizingPanels.value=false
+}
+function keyPanelResize(e:KeyboardEvent){
+  const values:Record<string,number>={ArrowLeft:actualVideoRatio.value-.02,ArrowRight:actualVideoRatio.value+.02,Home:panelBounds.value.min,End:panelBounds.value.max}
+  if(!(e.key in values))return
+  e.preventDefault()
+  videoRatio.value=clampVideoRatio(values[e.key])
+}
 const seekDraft=ref<number|null>(null)
 const resumeSeek=ref(false)
 let resumeModal=false
@@ -340,6 +379,8 @@ const advanced: {key:keyof Pick<WaveSettings,'min_pixels'|'max_fill'|'grid_size'
   {key:'green_margin',label:'绿色优势',min:0,max:255,step:1}
 ]
 onMounted(()=>{
+  workspaceObserver=new ResizeObserver(entries=>{workspaceWidth.value=entries[0].contentRect.width})
+  if(workspace.value)workspaceObserver.observe(workspace.value)
   void refresh()
   off=window.desktop.backend.onStatus(s=>{
     if(s==='ready'){token.value='';closeModal(false);d.invalidate();void refresh()}
@@ -347,7 +388,7 @@ onMounted(()=>{
   })
   window.addEventListener('keydown',esc)
 })
-onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
+onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventListener('keydown',esc)})
 </script>
 
 <template>
@@ -365,7 +406,7 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
         </div>
       </div>
     </header>
-    <main class="workspace">
+    <main ref="workspace" class="workspace" :class="{'wave-resizing':resizingPanels}" :style="{gridTemplateColumns:panelColumns}">
       <section class="panel video-panel">
         <div class="panel-heading"><span class="panel-title">检测画面</span><div class="heading-actions">
           <button v-if="isAdmin" class="btn btn-muted" :disabled="busy" @click="openCalibration">区域标定</button>
@@ -386,6 +427,11 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
           </div></div>
         </div>
       </section>
+      <div class="wave-panel-splitter" role="separator" tabindex="0" aria-label="调整检测画面宽度" aria-orientation="vertical"
+           :aria-valuemin="Math.round(panelBounds.min*100)" :aria-valuemax="Math.round(panelBounds.max*100)" :aria-valuenow="Math.round(actualVideoRatio*100)"
+           :aria-valuetext="`检测画面占比 ${Math.round(actualVideoRatio*100)}%`" title="拖动调整左右占比，双击恢复默认"
+           @pointerdown.prevent="beginPanelResize" @pointermove="movePanelResize" @pointerup="endPanelResize" @pointercancel="endPanelResize" @lostpointercapture="endPanelResize"
+           @keydown="keyPanelResize" @dblclick="videoRatio=defaultVideoRatio"><span aria-hidden="true"></span></div>
       <div class="right-column wave-right">
         <section class="panel wave-verdict">
           <div><div class="data-label">检测结果</div><div class="status-unavailable" :class="{'status-good':state==='OK','status-bad':state==='NG','status-error':state==='ERROR'}">{{state}}</div></div>
@@ -533,7 +579,12 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
 .wave-app .app-header{height:60px;padding:0 14px}
 .wave-app .app-title{font-size:20px}
 .wave-app .header-actions{gap:8px;-webkit-app-region:no-drag}
-.wave-app .workspace{grid-template-columns:minmax(0,1.8fr) minmax(300px,1fr)}
+.wave-app .workspace{column-gap:0}
+.wave-panel-splitter{display:flex;align-items:center;justify-content:center;cursor:col-resize;touch-action:none;user-select:none;min-height:0;outline:none}
+.wave-panel-splitter span{width:3px;height:42px;border-radius:3px;background:#36546b;transition:background .15s,box-shadow .15s}
+.wave-panel-splitter:hover span,.wave-panel-splitter:focus-visible span,.wave-resizing .wave-panel-splitter span{background:#28b5fa;box-shadow:0 0 8px #28b5fa66}
+.wave-panel-splitter:focus-visible{outline:1px solid #56caff;outline-offset:-2px;border-radius:4px}
+.wave-resizing,.wave-resizing *{cursor:col-resize!important;user-select:none!important}
 .wave-right{overflow:auto}
 .wave-verdict{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:14px 16px;align-items:center;min-height:110px;flex-shrink:0}
 .wave-verdict strong{display:block;font-size:20px;margin-top:6px}
