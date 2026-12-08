@@ -417,12 +417,6 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
             <button class="btn" :class="{'btn-primary':chartMode==='entropy'}" @click="chartMode='entropy'">熵值</button>
             <button class="btn" :class="{'btn-primary':chartMode==='symmetry'}" @click="chartMode='symmetry'">对称性</button>
           </div></div>
-          <ul class="wave-chart-legend" :aria-label="chartMode==='entropy'?'熵值曲线图例':'对称性曲线图例'">
-            <li v-for="series in chartSeries" :key="series.label">
-              <span class="wave-chart-swatch" :style="{backgroundColor:series.color}" aria-hidden="true"></span>
-              <span>{{series.label}}</span>
-            </li>
-          </ul>
           <div class="chart-body">
             <svg viewBox="0 0 520 110" preserveAspectRatio="none" role="img" aria-label="最近五秒的指标趋势">
               <path d="M32 12H502 M32 51H502 M32 90H502" class="chart-grid"/>
@@ -430,6 +424,12 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
               <text x="32" y="105">-5 s</text><text x="475" y="105">当前</text>
               <path v-for="(p,i) in chartPaths" :key="i" :d="p" fill="none" :stroke="chartSeries[i].color" stroke-width="1.6" vector-effect="non-scaling-stroke"/>
             </svg>
+            <ul class="wave-chart-legend" :aria-label="chartMode==='entropy'?'熵值曲线图例':'对称性曲线图例'">
+              <li v-for="series in chartSeries" :key="series.label">
+                <span class="wave-chart-swatch" :style="{backgroundColor:series.color}" aria-hidden="true"></span>
+                <span>{{series.label}}</span>
+              </li>
+            </ul>
           </div>
         </section>
       </div>
@@ -546,9 +546,10 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
 .wave-metric b{font-size:18px}
 .wave-metric.bad{border-color:#c24b58;color:#ff9198;background:#442631}
 .wave-metric.invalid{border-color:#b78b4a;color:#f2c271}
-.wave-chart{min-height:160px;flex:1}
+.wave-chart{min-height:180px;flex:1}
 .wave-chart .btn{padding:5px 8px}
-.wave-chart-legend{display:flex;flex-wrap:wrap;gap:6px 12px;list-style:none;margin:0;padding:4px 12px 0;flex-shrink:0;color:#b7ccdc;font-size:11px;line-height:16px}
+.wave-chart .chart-body{position:relative}
+.wave-chart-legend{position:absolute;right:14px;top:50%;transform:translateY(-50%);z-index:1;display:flex;flex-direction:column;gap:3px;list-style:none;margin:0;padding:6px 8px;max-height:calc(100% - 12px);overflow-y:auto;box-sizing:border-box;background:rgba(9,24,38,.86);border:1px solid #294357;border-radius:5px;color:#b7ccdc;font-size:11px;line-height:14px}
 .wave-chart-legend li{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .wave-chart-swatch{width:16px;height:2px;border-radius:1px;flex-shrink:0}
 .wave-message{white-space:normal;color:#b7d6e9;overflow-wrap:anywhere}
