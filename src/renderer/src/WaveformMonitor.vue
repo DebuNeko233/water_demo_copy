@@ -47,19 +47,20 @@ const reason=computed(()=>{
   if(!r) return profile.value?.layout?'等待检测':'请管理员完成七区域标定'
   const parts=[]
   if(r.reason==='ACQUISITION_CONTINUITY_UNVERIFIED') parts.push('采集窗口连续性未验证，仅显示分区指标')
-  if(r.baseline_bad) parts.push('基线侵入 R7')
+  if(r.baseline_bad) parts.push('基线侵入 区域7')
   if(r.reason==='REFERENCE_REQUIRED') parts.push(r.role_detection?'未建立正常轮廓参考':'未标定正常熵值范围')
-  if(r.invalid_regions.length) parts.push('无有效波形：'+r.invalid_regions.join('、'))
+  if(r.invalid_regions.length) parts.push('无有效波形：'+r.invalid_regions.map(n=>`区域${n}`).join('、'))
   const entropyBad=r.bad_regions.filter(n=>n!==7)
   if(r.role_detection){
-    if(entropyBad.some(n=>n===1||n===2))parts.push('向两侧扩展：'+entropyBad.filter(n=>n<=2).join('、'))
-    if(entropyBad.some(n=>n===3||n===4))parts.push('侧边轮廓异常：'+entropyBad.filter(n=>n===3||n===4).join('、'))
-    if(entropyBad.some(n=>n===5||n===6))parts.push('顶端异常：'+entropyBad.filter(n=>n===5||n===6).join('、'))
-  }else if(entropyBad.length) parts.push('熵异常：'+entropyBad.join('、'))
-  if(r.bad_pairs.length) parts.push('对称异常：'+r.bad_pairs.join('、'))
+    if(entropyBad.some(n=>n===1||n===2))parts.push('向两侧扩展：'+entropyBad.filter(n=>n<=2).map(n=>`区域${n}`).join('、'))
+    if(entropyBad.some(n=>n===3||n===4))parts.push('侧边轮廓异常：'+entropyBad.filter(n=>n===3||n===4).map(n=>`区域${n}`).join('、'))
+    if(entropyBad.some(n=>n===5||n===6))parts.push('顶端异常：'+entropyBad.filter(n=>n===5||n===6).map(n=>`区域${n}`).join('、'))
+  }else if(entropyBad.length) parts.push('熵异常：'+entropyBad.map(n=>`区域${n}`).join('、'))
+  if(r.bad_pairs.length) parts.push('对称异常：'+r.bad_pairs.map(pairLabel).join('、'))
   return parts.join('；') || (r.status==='WARMUP'?'正在确认连续状态':r.status==='OK'?'波形正常':r.status==='NG'?'等待恢复':'')
 })
 const pairs=['1–2','3–4','5–6']
+const pairLabel=(pair:string)=>'区域'+pair.replace(/[–-]/g,'–区域')
 const roles=['左侧扩展','右侧扩展','左侧轮廓','右侧轮廓','左侧顶端','右侧顶端']
 const timeLabel=(v:number)=>v.toFixed(1)+' s'
 const fmt=(v:number|null|undefined,digits=3)=>v==null?'--':v.toFixed(digits)
@@ -68,8 +69,8 @@ const copy=<T,>(v:T):T=>JSON.parse(JSON.stringify(v)) as T
 const progress=computed(()=>100*(seekDraft.value??currentTime.value)/Math.max(.01,duration.value))
 // 图例与曲线共用同一组标签/颜色，切换指标时同步更新。
 const chartSeries=computed(()=>chartMode.value==='entropy'
-  ? colors.map((color,i)=>({label:`R${i+1}`,color}))
-  : pairs.map((pair,i)=>({label:`R${pair.replace('–','–R')}`,color:colors[i]})))
+  ? colors.map((color,i)=>({label:`区域${i+1}`,color}))
+  : pairs.map((pair,i)=>({label:pairLabel(pair),color:colors[i]})))
 const chartPaths=computed(()=>{
   const h=result.value?.history??[]
   const end=result.value?.time_s??0
@@ -395,16 +396,16 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
           <div class="panel-heading"><span class="panel-title">{{profile?.settings.role_detection?'分区检测指标':'分区熵值'}}</span></div>
           <div class="wave-metric-grid">
             <div v-for="n in 6" :key="n" class="wave-metric" :class="{bad:result?.bad_regions.includes(n),invalid:result?.invalid_regions.includes(n)}">
-              <span :style="{color:colors[n-1]}">R{{n}} {{profile?.settings.role_detection?roles[n-1]:''}}</span><b>{{profile?.settings.role_detection?fmt(result?.role_scores?.[n-1],n<=2?0:2):fmt(result?.entropy[n-1])}}<small v-if="profile?.settings.role_detection"> px</small></b>
+              <span :style="{color:colors[n-1]}">区域{{n}} {{profile?.settings.role_detection?roles[n-1]:''}}</span><b>{{profile?.settings.role_detection?fmt(result?.role_scores?.[n-1],n<=2?0:2):fmt(result?.entropy[n-1])}}<small v-if="profile?.settings.role_detection"> px</small></b>
             </div>
           </div>
           <div class="panel-heading"><span class="panel-title">镜像对称性{{profile?.settings.role_detection?'（辅助）':''}}</span></div>
           <div class="wave-metric-grid symmetry">
             <div v-for="(p,i) in pairs" :key="p" class="wave-metric" :class="{bad:result?.bad_pairs.includes(p.replace('–','-'))}">
-              <span>{{p}}</span><b>{{percent(result?.symmetry[i])}}</b>
+              <span>{{pairLabel(p)}}</span><b>{{percent(result?.symmetry[i])}}</b>
             </div>
           </div>
-          <div class="panel-heading"><span class="panel-title">R7 基线越界</span></div>
+          <div class="panel-heading"><span class="panel-title">区域7 基线越界</span></div>
           <div class="wave-metric-grid">
             <div class="wave-metric" style="grid-column:span 2" :class="{bad:result?.baseline_bad,invalid:result?.invalid_regions.includes(7)}">
               <span>{{!profile?.layout?.baseline?'未标定':result?.baseline_pixels==null?'未检测':result.baseline_bad?'波形进入框内':'未越界'}}</span>
@@ -505,19 +506,19 @@ onBeforeUnmount(()=>{off?.();window.removeEventListener('keydown',esc)})
           <div class="wave-inline"><span v-if="draft.settings.role_detection" class="data-label">{{draft.settings.role_reference.length?'已建立两侧及顶端正常参考':'尚未建立正常轮廓参考'}}</span><label v-else class="wave-check"><input type="checkbox" :checked="draft.settings.entropy_ranges.length===6" @change="enableRanges"/>已设定正常熵值范围</label><button class="btn btn-muted" @click="useNormalSamples">使用最近正常样本</button></div>
           <div v-if="!draft.settings.role_detection&&draft.settings.entropy_ranges.length===6" class="wave-thresholds">
             <span>区域</span><span>熵值下限</span><span>熵值上限</span>
-            <template v-for="(r,i) in draft.settings.entropy_ranges" :key="i"><b>R{{i+1}}</b><input v-model.number="r[0]" type="number" min="0" max="1" step=".01"/><input v-model.number="r[1]" type="number" min="0" max="1" step=".01"/></template>
+            <template v-for="(r,i) in draft.settings.entropy_ranges" :key="i"><b>区域{{i+1}}</b><input v-model.number="r[0]" type="number" min="0" max="1" step=".01"/><input v-model.number="r[1]" type="number" min="0" max="1" step=".01"/></template>
           </div>
           <p v-if="draft.settings.role_detection" class="data-label">1/2 判断向两边扩展；3/4 比较两侧包络；5/6 比较顶端包络；7 检测基线下移。熵和镜像对称性作为辅助指标。</p>
           <p v-else-if="!draft.settings.entropy_ranges.length" class="data-label">未设置正常范围时只输出指标，不判定 OK。</p>
           <div class="wave-setting-grid">
             <template v-if="draft.settings.role_detection">
-              <label>R1/2 最少扩展像素<input v-model.number="draft.settings.expansion_min_pixels" type="number" min="1" max="4194304" step="1"/></label>
-              <label>R3/4 侧边容差 (px)<input v-model.number="draft.settings.side_error_px" type="number" min="0" max="4096" step=".5"/></label>
-              <label>R5/6 顶端容差 (px)<input v-model.number="draft.settings.top_error_px" type="number" min="0" max="4096" step=".5"/></label>
+              <label>区域1/区域2 最少扩展像素<input v-model.number="draft.settings.expansion_min_pixels" type="number" min="1" max="4194304" step="1"/></label>
+              <label>区域3/区域4 侧边容差 (px)<input v-model.number="draft.settings.side_error_px" type="number" min="0" max="4096" step=".5"/></label>
+              <label>区域5/区域6 顶端容差 (px)<input v-model.number="draft.settings.top_error_px" type="number" min="0" max="4096" step=".5"/></label>
             </template>
-            <template v-else><label v-for="(p,i) in pairs" :key="p">{{p}} 最低对称性<input v-model.number="draft.settings.symmetry_min[i]" type="number" min="0" max="1" step=".01"/></label></template>
+            <template v-else><label v-for="(p,i) in pairs" :key="p">{{pairLabel(p)}} 最低对称性<input v-model.number="draft.settings.symmetry_min[i]" type="number" min="0" max="1" step=".01"/></label></template>
             <label>镜像位置容差比例<input v-model.number="draft.settings.tolerance_ratio" type="number" min="0" max=".15" step=".01"/></label>
-            <label>R7 最少入侵像素<input v-model.number="draft.settings.baseline_min_pixels" type="number" min="1" max="4194304" step="1"/></label>
+            <label>区域7 最少入侵像素<input v-model.number="draft.settings.baseline_min_pixels" type="number" min="1" max="4194304" step="1"/></label>
             <label>异常确认时间 (s)<input v-model.number="draft.settings.ng_hold_s" type="number" min="0" max="30" step=".1"/></label>
             <label>正常恢复时间 (s)<input v-model.number="draft.settings.recover_hold_s" type="number" min="0" max="30" step=".01"/></label>
           </div>
