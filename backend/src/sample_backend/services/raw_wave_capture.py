@@ -38,7 +38,13 @@ class RawWaveCapture:
                     self.recording.close()
                 raise InvalidFrame('请在设置中重新导入数据文件') from exc
         if self.recording is not None:
-            self.duration_s = self.recording.frames / self.recording.rate
+            try:
+                self.recording_lo, self.recording_hi = self.recording.frame_range(
+                    source.recording_start_s, source.recording_duration_s)
+            except ValueError as exc:
+                self.recording.close()
+                raise InvalidFrame(str(exc)) from exc
+            self.duration_s = (self.recording_hi - self.recording_lo) / self.recording.rate
         else:
             validate(self.data, allow_short=True, max_samples=MAX_FILE_SAMPLES)
             self.data[:, 0] -= self.data[0, 0]
@@ -74,8 +80,8 @@ class RawWaveCapture:
         if self.recording is not None:
             # 不展开整条录制的时间列，也不把长录制全量转成float64。
             rec = self.recording
-            lo = max(0, math.ceil(start * rec.rate - 1e-7))
-            hi = min(rec.frames, math.ceil((start + self.source.raw_window_s) * rec.rate - 1e-7))
+            lo = self.recording_lo + max(0, math.ceil(start * rec.rate - 1e-7))
+            hi = min(self.recording_hi, self.recording_lo + math.ceil((start + self.source.raw_window_s) * rec.rate - 1e-7))
         else:
             lo, hi = np.searchsorted(self.data[:, 0], [start, start + self.source.raw_window_s])
         s = self.source

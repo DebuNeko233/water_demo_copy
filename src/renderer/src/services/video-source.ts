@@ -8,6 +8,8 @@ export interface VideoSourceSettings {
   demo_duration: number
   demo_sample_rate: number
   raw_window_s: number
+  recording_start_s: number
+  recording_duration_s: number
   scan_min: number
   scan_max: number
   beam_min: number
@@ -29,6 +31,7 @@ export interface VideoSourceStatus {
 
 export const DEFAULT_VIDEO_SOURCE: VideoSourceSettings = {
   demo_case: 'normal', demo_seed: 42, demo_duration: 6, demo_sample_rate: 20000,
+  recording_start_s: 0, recording_duration_s: 0,
   raw_window_s: .5, scan_min: -3, scan_max: 3, beam_min: -.2, beam_max: 2.2,
   scan_channel: 'X1', beam_channel: 'Y1', raw_id: '', raw_collector: false,
   kind: 'file', file_path: '', rtsp_url: '', usb_index: 0,

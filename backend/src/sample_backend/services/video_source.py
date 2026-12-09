@@ -26,6 +26,8 @@ class VideoSourceSettings(BaseModel):
     demo_duration: float = Field(default=6, ge=1, le=12, allow_inf_nan=False)
     demo_sample_rate: int = Field(default=20000, ge=10000, le=40000)
     raw_window_s: float = Field(default=.5, ge=.02, le=2, allow_inf_nan=False)
+    recording_start_s: float = Field(default=0, ge=0, le=86400, allow_inf_nan=False)
+    recording_duration_s: float = Field(default=0, ge=0, le=86400, allow_inf_nan=False)
     scan_min: float = Field(default=-3, ge=-1e6, le=1e6, allow_inf_nan=False)
     scan_max: float = Field(default=3, ge=-1e6, le=1e6, allow_inf_nan=False)
     beam_min: float = Field(default=-.2, ge=-1e6, le=1e6, allow_inf_nan=False)
@@ -110,7 +112,8 @@ class VideoSourceStore:
                         if csv_path is not None and Path(csv_path).suffix.lower() == '.zwraw':
                             from .collector_recording import copy_recording
                             recording_copy = directory / (raw_id + '.zwraw')
-                            copy_recording(csv_path, recording_copy, settings.scan_channel, settings.beam_channel)
+                            copy_recording(csv_path, recording_copy, settings.scan_channel, settings.beam_channel,
+                                           settings.recording_start_s, settings.recording_duration_s)
                             acquisition = {'format': 'zwraw-v1'}
                             np.savez_compressed(created, collector=True, zwraw=True)
                         else:
@@ -133,6 +136,14 @@ class VideoSourceStore:
                     if (settings.scan_channel, settings.beam_channel) != (self._source.scan_channel, self._source.beam_channel):
                         raise ValueError('更改通道后请重新选择数据文件')
                     settings = settings.model_copy(update={'raw_collector': self._source.raw_collector})
+                    recording_path = data_directory() / 'video' / 'raw' / (settings.raw_id + '.zwraw')
+                    if recording_path.is_file():
+                        from .collector_recording import CollectorRecording
+                        rec = CollectorRecording(recording_path, settings.scan_channel, settings.beam_channel)
+                        try:
+                            rec.frame_range(settings.recording_start_s, settings.recording_duration_s)
+                        finally:
+                            rec.close()
             if settings.kind == 'file' and settings.file_path:
                 if not Path(settings.file_path).is_file():
                     raise InvalidFrame('所选本地视频不存在')

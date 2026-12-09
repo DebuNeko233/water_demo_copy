@@ -544,8 +544,15 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
               <label>SCAN 通道<select v-model="sourceDraft.scan_channel"><option v-for="(ch,i) in ['X1','Y1','X2','Y2']" :key="ch" :value="ch">CH{{i+1}} ({{ch}})</option></select></label>
               <label>BEAM 通道<select v-model="sourceDraft.beam_channel"><option v-for="(ch,i) in ['X1','Y1','X2','Y2']" :key="ch" :value="ch">CH{{i+1}} ({{ch}})</option></select></label>
             </div>
-            <p class="data-label">通道映射用于采集 CSV，更改后需重选文件；采集数据统一换算为 V，三列 CSV 保留输入单位。</p>
+            <p class="data-label">通道映射用于 ZWRAW 及采集 CSV，更改后需重选文件；采集数据使用 V，三列 CSV 保留输入单位。</p>
           </template>
+          <details v-if="sourceDraft.kind==='csv'"><summary>ZWRAW 查看分段</summary>
+            <div class="wave-setting-grid wave-recording-range">
+              <label>起始时间 (s)<input v-model.number="sourceDraft.recording_start_s" type="number" min="0" max="86400" step=".1"/></label>
+              <label>查看时长 (s，0 为剩余全部)<input v-model.number="sourceDraft.recording_duration_s" type="number" min="0" max="86400" step=".1"/></label>
+            </div>
+            <p class="data-label">时间相对于当前 ZWRAW 文件；例如起始 60 秒、时长 10 秒，查看第 60–70 秒。保存后只回放选中片段，进度从 0 开始；时长超出文件末尾时取剩余部分。已导入的文件可直接修改范围，无需重新选择或复制。CSV 不受此设置影响。</p>
+          </details>
           <details v-if="rawSourceDraft"><summary>波形显示设置</summary>
             <div class="wave-setting-grid">
               <label>显示窗口 (s)<input v-model.number="sourceDraft.raw_window_s" type="number" min=".02" max="2" step=".02"/></label>
@@ -631,6 +638,7 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
 .wave-settings-body .wave-check{flex-direction:row;align-items:center}
 .wave-thresholds{display:grid;grid-template-columns:60px 1fr 1fr;align-items:center;gap:8px;font-size:12px}
 .wave-setting-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.wave-recording-range{grid-template-columns:repeat(2,minmax(0,1fr))}
 .wave-spacer{flex:1}
 .wave-modal-message{padding:8px 20px;color:#ffc67c;font-size:12px}
 .wave-settings-body summary{cursor:pointer;font-size:13px;margin-bottom:10px}

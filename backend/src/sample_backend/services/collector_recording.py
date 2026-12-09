@@ -43,6 +43,20 @@ class CollectorRecording:
             self.close()
             raise ValueError('无法读取完整的 Wave Collector 录制文件') from exc
 
+    def frame_range(self, start_s=0., duration_s=0.):
+        if (not math.isfinite(start_s) or not math.isfinite(duration_s)
+                or start_s < 0 or duration_s < 0):
+            raise ValueError('分段起始时间和时长须为非负数')
+        total_s = self.frames / self.rate
+        if start_s >= total_s:
+            raise ValueError('起始时间超出录制时长')
+        lo = math.ceil(start_s * self.rate - 1e-7)
+        hi = self.frames if duration_s == 0 or duration_s >= total_s - start_s else min(
+            self.frames, math.ceil((start_s + duration_s) * self.rate - 1e-7))
+        if hi - lo < 100:
+            raise ValueError('查看范围超出录制时长或不足 100 帧，请调整起始时间和时长')
+        return lo, hi
+
     def validate_values(self):
         # 分块检查所有通道，临时内存与录制长度无关。
         for lo in range(0, self.frames, BLOCK_FRAMES):
@@ -55,13 +69,16 @@ class CollectorRecording:
             self.values = None
 
 
-def copy_recording(source, target, scan_channel, beam_channel):
+def copy_recording(source, target, scan_channel, beam_channel, start_s=0., duration_s=0.):
     """先保存完整本地副本再验证；失败不替换原来的数据来源。"""
     source = Path(source)
     if not source.is_absolute() or source.suffix.lower() != '.zwraw' or not source.is_file():
         raise ValueError('请选择本机的 .zwraw 录制文件')
     recording = CollectorRecording(source, scan_channel, beam_channel)
-    recording.close()
+    try:
+        recording.frame_range(start_s, duration_s)
+    finally:
+        recording.close()
     try:
         with source.open('rb') as src, Path(target).open('xb') as dst:
             total = 0
@@ -72,6 +89,7 @@ def copy_recording(source, target, scan_channel, beam_channel):
                 dst.write(block)
         recording = CollectorRecording(target, scan_channel, beam_channel)
         try:
+            recording.frame_range(start_s, duration_s)
             recording.validate_values()
         finally:
             recording.close()

@@ -113,12 +113,13 @@ def test_long_recording_is_mapped_not_expanded(tmp_path, monkeypatch):
         f.write(HEADER.pack(b'ZWRAW01\0', 1, 3, 2, 1, 1_000_000., 0, frames, 0, bytes(8)))
         f.truncate(HEADER.size + frames * 8)
     from sample_backend.services.video_source import VideoSourceStore
-    source = VideoSourceStore().save(VideoSourceSettings(kind='csv'), csv_path=str(path))
+    source = VideoSourceStore().save(VideoSourceSettings(
+        kind='csv', recording_start_s=9, recording_duration_s=.5), csv_path=str(path))
     cap = RawWaveCapture(source)
     try:
-        assert cap.duration_s == 10
+        assert cap.duration_s == .5 and cap.recording_lo == 9_000_000
         assert cap.recording.values.shape == (frames, 2)
-        cap.set(cv2.CAP_PROP_POS_FRAMES, 240)
+        cap.set(cv2.CAP_PROP_POS_FRAMES, 12)
         assert cap.read()[0]
     finally: cap.release()
 
@@ -151,3 +152,83 @@ def test_size_bound_and_short_header(tmp_path, monkeypatch):
     recording(path)
     monkeypatch.setattr('sample_backend.services.collector_recording.MAX_RECORDING_BYTES', 100)
     with pytest.raises(ValueError): CollectorRecording(path)
+
+
+def test_selected_range_frame_rounding_and_clamping(tmp_path):
+    path = tmp_path / 'range.zwraw'
+    recording(path)
+    rec = CollectorRecording(path)
+    try:
+        assert rec.frame_range() == (0, 40000)
+        assert rec.frame_range(1, .25) == (20000, 25000)
+        assert rec.frame_range(1.5, 0) == (30000, 40000)
+        assert rec.frame_range(1.5, 10) == (30000, 40000)
+        assert rec.frame_range(.000025, .005) == (1, 101)
+        for start, duration in [(2, 0), (3, 1), (0, .00001), (-1, 1), (0, -1),
+                                (float('nan'), 1), (0, float('inf'))]:
+            with pytest.raises(ValueError): rec.frame_range(start, duration)
+    finally: rec.close()
+
+
+def test_selected_range_replay_does_not_include_surrounding_samples(tmp_path, monkeypatch):
+    from sample_backend.services.video_source import VideoSourceStore
+    monkeypatch.setenv('APP_DATA_DIR', str(tmp_path / 'app'))
+    path = tmp_path / 'range.zwraw'
+    recording(path, mask=3)
+    values = np.memmap(path, dtype='<f4', mode='r+', offset=HEADER.size, shape=(40000, 2))
+    values[:20000] = [-.5, .5]
+    values[20000:25000] = [1., 2.]
+    values[25000:] = [-1., 1.]
+    values.flush()
+    values._mmap.close()
+    store = VideoSourceStore()
+    source = store.save(VideoSourceSettings(kind='csv', recording_start_s=1,
+                                           recording_duration_s=.25), csv_path=str(path))
+    cap = RawWaveCapture(source)
+    try:
+        assert (cap.recording_lo, cap.recording_hi) == (20000, 25000)
+        assert cap.duration_s == .25 and cap.frame_count == 7
+        first = cap.read()[1]
+        # 范围外两段是不同坐标；所选短片段只能包含一个3×3绿色点。
+        assert np.count_nonzero(first[:, :, 1]) == 9
+        cap.set(cv2.CAP_PROP_POS_FRAMES, 6)
+        np.testing.assert_array_equal(first, cap.read()[1])
+        assert cap.read() == (False, None)
+    finally: cap.release()
+
+
+def test_change_range_without_reimport_and_invalid_save_rollback(tmp_path, monkeypatch):
+    monkeypatch.setenv('APP_DATA_DIR', str(tmp_path / 'app'))
+    path = tmp_path / 'range.zwraw'
+    recording(path)
+    with TestClient(create_app()) as client:
+        token = client.post('/api/users/setup', json={'password': 'CollectorRaw123'}).json()['admin_token']
+        req = {'admin_token': token, 'source': {'kind': 'csv'}, 'csv_path': str(path)}
+        saved = client.post('/api/video/source/save', json=req).json()['source']
+        cache = tmp_path / 'app/video/raw' / (saved['raw_id'] + '.zwraw')
+        before = cache.stat()
+        req = {'admin_token': token, 'source': {**saved, 'recording_start_s': 1,
+                                               'recording_duration_s': .5}}
+        response = client.post('/api/video/source/save', json=req)
+        assert response.status_code == 200, response.text
+        selected = response.json()['source']
+        assert not response.json()['reference_invalidated']
+        assert selected['raw_id'] == saved['raw_id']
+        assert cache.stat().st_mtime_ns == before.st_mtime_ns
+        snap = client.post('/api/video/snapshot', json={'admin_token': token}).json()
+        assert snap['duration_s'] == .5 and snap['time_s'] == 0 and snap['jpeg_base64']
+        req['source']['recording_start_s'] = 2
+        assert client.post('/api/video/source/save', json=req).status_code == 422
+        assert client.post('/api/video/source/config', json={'admin_token': token}).json() == selected
+        # 新文件的错误范围也不遗留导入副本。
+        req['csv_path'] = str(path)
+        assert client.post('/api/video/source/save', json=req).status_code == 422
+        assert len(list(cache.parent.glob('*.zwraw'))) == 1
+    with TestClient(create_app()) as client:
+        profile = {'layout': asdict(WaveLayout(640, 480, 320, 72, 192, 360, 256, 220, 140))}
+        token = client.post('/api/users/login', json={'password': 'CollectorRaw123'}).json()['admin_token']
+        client.post('/api/waveform/profile/save', json={'admin_token': token, 'profile': profile})
+        opened = client.post('/api/waveform/open', json={}).json()
+        assert opened['duration_s'] == .5
+        packet = client.post('/api/video/seek', json={'session_id': opened['session_id'], 'time_s': .2}).json()
+        assert packet['time_s'] == .2 and packet['jpeg_base64']
