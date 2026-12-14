@@ -62,6 +62,12 @@ export interface SignalSummary {
   trace_gap: number | null
   trace_fraction: number | null
   trace_switches: number | null
+  trace_groups: number
+  trace_centers: number[]
+  trace_shares: number[]
+  trace_gaps: number[]
+  trace_repeats: number | null
+  trace_confidence: 'low' | 'medium' | 'high' | null
 }
 export interface WaveResult extends WaveHistory {
   signal?: SignalSummary

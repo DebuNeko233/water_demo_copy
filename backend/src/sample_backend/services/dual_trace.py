@@ -1,4 +1,4 @@
-"""横向双轨迹辅助诊断。保留轮廓出现顺序，不改变七区报警和时间连续性。"""
+"""横向多轨迹辅助诊断。保留轮廓出现顺序，不改变七区报警和时间连续性。"""
 import numpy as np
 
 
@@ -47,10 +47,92 @@ def contours(x, y, valid, start, triggers):
     return list(zip(((cross[::2]+cross[1::2])*.5)[ok], widths[ok]))
 
 
+def _initial_centers(center, groups, minimum):
+    if groups == 2:
+        yield np.percentile(center, [15, 85])
+        return
+    # 等频起点适合各组均衡的情况。较小的组可能被跳过，再试按大间隙切分。
+    yield np.quantile(center, (np.arange(groups)+.5)/groups)
+    ordered = np.sort(center)
+    cuts = [0, len(center)]
+    for i in np.argsort(-np.diff(ordered)) + 1:
+        if all(abs(i-j) >= minimum for j in cuts):
+            cuts.append(i)
+            if len(cuts) == groups+1:
+                parts = np.split(ordered, sorted(cuts[2:]))
+                yield np.array([np.median(part) for part in parts])
+                return
+
+
+def _fit(center, centers, minimum):
+    for _ in range(12):
+        mid = (centers[:-1]+centers[1:])*.5
+        label = np.searchsorted(mid, center)
+        sizes = np.bincount(label, minlength=len(centers))
+        if sizes.min() < minimum:
+            return
+        updated = np.array([np.median(center[label == i]) for i in range(len(centers))])
+        if np.array_equal(updated, centers):
+            return centers, label, sizes
+        centers = updated
+
+
+def _evidence(center, width, typical, centers, label, sizes):
+    groups = len(centers)
+    gaps = np.diff(centers)
+    if gaps.min() < .025*typical or np.ptp(centers) > .35*typical:
+        return
+    # 各组以距离最近的邻居为准，避免远端组掩盖中间两组的混叠。
+    local = np.minimum(np.r_[gaps[0], gaps], np.r_[gaps, gaps[-1]])
+    residual = np.abs(center-centers[label])/local[label]
+    spread = max(np.percentile(residual[label == i], 80) for i in range(groups))
+    # 小样本中随机散点也容易留下空隙，需同时要求更紧的组内分布和空谷。
+    if len(center) < 100:
+        limit, max_valley = .14, 0.
+    elif groups == 2:
+        limit, max_valley = .30, .12
+    else:
+        limit, max_valley = .35, .15
+    if spread > limit:
+        return
+    widths = [np.median(width[label == i]) for i in range(groups)]
+    if np.ptp(widths) > .12*typical:
+        return
+    valley = max(np.count_nonzero(np.abs(center-(centers[i]+gap/2)) < .15*gap)
+                 / (sizes[i]+sizes[i+1]) for i, gap in enumerate(gaps))
+    if valley > max_valley:
+        return
+
+    # 排除模糊点后按采集顺序计数，每组至少回访一次，避免一段孤立平台。
+    core = np.where(residual <= limit, label, -1)
+    ordered = core[core >= 0]
+    runs = ordered[np.r_[True, ordered[1:] != ordered[:-1]]]
+    if len(runs) < 5 or np.bincount(runs, minlength=groups).min() < 2:
+        return
+    # 平滑摆动也可能在转折处聚集，不能靠跳过所有过渡点造出反复切换。
+    direct = (core[1:] >= 0) & (core[:-1] >= 0) & (core[1:] != core[:-1])
+    if np.count_nonzero(direct) < .25*(len(runs)-1):
+        return
+    # 按可比轮廓序号三等分，检查各段是否都能独立观察到全部组。
+    repeats = sum(len(np.unique(part[part >= 0])) == groups for part in np.array_split(core, 3))
+    if repeats == 3 and sizes.min() >= 12 and spread <= .20 and valley <= .05:
+        grade = 'high'
+    elif repeats >= 2 and sizes.min() >= 5 and spread <= .30 and valley <= .12:
+        grade = 'medium'
+    else:
+        grade = 'low'
+    return dict(trace_state='candidate', trace_groups=groups, trace_centers=centers.tolist(),
+                trace_shares=(sizes/len(center)).tolist(), trace_gaps=gaps.tolist(),
+                trace_gap=float(gaps.min()), trace_fraction=float(sizes.min()/len(center)),
+                trace_switches=len(runs)-1, trace_repeats=repeats, trace_confidence=grade)
+
+
 def classify(pairs):
-    """两组中心需同时满足分离、紧凑、宽度重叠和重复切换条件。"""
+    """返回可分辨的重复中心组，仅作为复核证据。"""
     report = dict(trace_state='insufficient', trace_count=0, trace_gap=None,
-                  trace_fraction=None, trace_switches=None)
+                  trace_fraction=None, trace_switches=None, trace_groups=0,
+                  trace_centers=[], trace_shares=[], trace_gaps=[],
+                  trace_repeats=None, trace_confidence=None)
     if not len(pairs):
         return report
     center, width = np.asarray(pairs, dtype=float).T
@@ -62,36 +144,16 @@ def classify(pairs):
     if n < 16:
         return report
     report['trace_state'] = 'no_evidence'
-    # 先估计两个中心，再逐项检查。均匀或单峰分布即使能分组也不应提示。
-    minimum = int(np.ceil(.20*n))
-    left, right = np.percentile(center, [15, 85])
-    for _ in range(8):
-        upper = center > (left+right)/2
-        if not upper.any() or upper.all():
-            return report
-        updated = np.median(center[~upper]), np.median(center[upper])
-        if updated == (left, right):
-            break
-        left, right = updated
-    gap = float(right-left)
-    if gap < .025*typical or gap > .35*typical:
-        return report
-    upper = center > (left+right)/2
-    fraction = float(min(upper.sum(), (~upper).sum()) / n)
-    if min(upper.sum(), (~upper).sum()) < minimum:
-        return report
-    delta = np.abs(center-np.where(upper, right, left))
-    if max(np.percentile(delta[side], 80) for side in (upper, ~upper)) > .30*gap:
-        return report
-    if np.mean(np.abs(center-(left+right)/2) < .15*gap) > .12:
-        return report
-    if abs(np.median(width[upper])-np.median(width[~upper])) > .12*typical:
-        return report
-    labels = upper[delta <= .30*gap]
-    switches = int(np.count_nonzero(labels[1:] != labels[:-1]))
-    if switches >= 4:
-        report.update(trace_state='candidate', trace_gap=gap, trace_fraction=fraction,
-                      trace_switches=switches)
+    for groups in (4, 3, 2):
+        if np.ptp(center) < (groups-1)*.025*typical:
+            continue
+        minimum = max(3, int(np.ceil((.20 if groups == 2 else .10)*n)))
+        for initial in _initial_centers(center, groups, minimum):
+            fit = _fit(center, initial, minimum)
+            if fit is not None:
+                evidence = _evidence(center, width, typical, *fit)
+                if evidence:
+                    return {**report, **evidence}
     return report
 
 

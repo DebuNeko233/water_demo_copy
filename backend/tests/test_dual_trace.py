@@ -1,4 +1,4 @@
-"""双轨迹提示的合成对照与录制回放，不把现场未知数据标成真值。"""
+"""多轨迹提示的合成对照与录制回放，不把现场未知数据标成真值。"""
 from dataclasses import asdict
 import json
 
@@ -25,9 +25,16 @@ def test_all_scenarios(seed, rate):
         try:
             for tick in range(12):
                 r = diagnose(cap.pipeline, tick)
-                if scenario.key == 'dual_trace':
+                groups = {'dual_trace': 2, 'triple_trace': 3, 'quad_trace': 4}.get(scenario.key)
+                if groups:
                     assert r['trace_state'] == 'candidate'
-                    assert r['trace_gap'] == pytest.approx(.15, abs=.015)
+                    assert r['trace_groups'] == groups
+                    gap = .15 if groups == 2 else .13
+                    assert r['trace_gaps'] == pytest.approx([gap]*(groups-1), abs=.015)
+                    assert r['trace_gap'] == min(r['trace_gaps'])
+                    assert r['trace_fraction'] == min(r['trace_shares'])
+                    assert sum(r['trace_shares']) == pytest.approx(1)
+                    assert r['trace_confidence'] in ('low', 'medium', 'high')
                 elif scenario.key == 'signal_loss':
                     assert r['trace_state'] == 'insufficient'
                 else:
@@ -70,10 +77,11 @@ def test_direction_trigger_and_gate_boundaries():
     assert not contours(x, y, gate, 0, None)
 
 
-def test_frame_seek_and_window_invariance():
+@pytest.mark.parametrize('scenario', ['dual_trace', 'triple_trace', 'quad_trace'])
+def test_frame_seek_and_window_invariance(scenario):
     observed = []
     for width in [.02, .04, .5, 2.]:
-        source = VideoSourceSettings(kind='demo', demo_case='dual_trace', raw_window_s=width)
+        source = VideoSourceSettings(kind='demo', demo_case=scenario, raw_window_s=width)
         cap = RawWaveCapture(source)
         for _ in range(2):
             assert cap.set(cv2.CAP_PROP_POS_FRAMES, round(.8*cap.fps))
@@ -124,6 +132,58 @@ def test_api_session_split_preserves_unknown(tmp_path, monkeypatch, indexed):
                 assert signal['trace_state'] == 'candidate'
                 assert signal['trace_count'] == 48 and signal['trace_switches'] == 47
                 assert signal['trace_fraction'] == .5
+                assert signal['trace_confidence'] == 'high' and signal['trace_repeats'] == 3
+                assert signal['trace_centers'] == pytest.approx([0, .12], abs=.01)
                 assert signal['trace_gap'] == pytest.approx(.12, abs=.01)
             else:
                 assert signal['trace_state'] == 'insufficient' and signal['trace_gap'] is None
+                assert signal['trace_groups'] == 0 and signal['trace_centers'] == []
+                assert signal['trace_confidence'] is None and signal['trace_repeats'] is None
+
+
+def infer(positions):
+    return classify(np.column_stack((positions, np.full(len(positions), 1.8))))
+
+
+@pytest.mark.parametrize('cycles, grade', [(4, 'low'), (7, 'medium'), (16, 'high')])
+def test_grade_tracks_support(cycles, grade):
+    r = infer(np.tile([-.15, -.025, .05, .17], cycles))
+    assert r['trace_groups'] == 4 and r['trace_confidence'] == grade
+    assert r['trace_gaps'] == pytest.approx([.125, .075, .12])
+    assert r['trace_switches'] == 4*cycles-1 and r['trace_repeats'] == 3
+
+
+def test_uneven_support_noise_and_repeatability():
+    rng = np.random.default_rng(2026)
+    positions = np.tile([.02, .02, .02, .02, .02, -.10, .15, .15, .28, .28], 24)
+    positions += rng.normal(0, .008, len(positions))
+    r = infer(positions)
+    assert r['trace_centers'] == pytest.approx([-.10, .02, .15, .28], abs=.006)
+    assert r['trace_shares'] == pytest.approx([.1, .5, .2, .2])
+    assert r['trace_confidence'] == 'high'
+    # 相同分布按中心排序后变成一次性迁移，切换证据消失。
+    assert infer(np.sort(positions))['trace_state'] == 'no_evidence'
+    r = infer(np.r_[np.tile([-.12, 0, .12], 40), np.tile([0., .12], 120)])
+    assert r['trace_groups'] == 3 and r['trace_repeats'] == 1
+    assert r['trace_confidence'] == 'low'
+
+
+def test_unresolved_neighbor_and_short_lived_group():
+    close = infer(np.tile([-.12, .0, .012, .12], 48))
+    assert close['trace_groups'] == 3
+    assert close['trace_centers'] == pytest.approx([-.12, .006, .12])
+    transient = infer(np.r_[np.tile([-.12, .12], 40), np.zeros(40), np.tile([-.12, .12], 40)])
+    assert transient['trace_groups'] < 3
+    widths = np.tile([1.6, 1.85, 1.95], 50)
+    assert classify(np.c_[np.tile([-.1, 0, .1], 50), widths])['trace_state'] == 'no_evidence'
+
+
+@pytest.mark.parametrize('n', [18, 48, 600])
+def test_distributed_noise_and_smooth_motion(n):
+    rng = np.random.default_rng(391)
+    for _ in range(15):
+        for positions in (rng.uniform(-.2, .2, n), rng.normal(0, .09, n),
+                          .12*np.sin(np.arange(n)*rng.uniform(.1, .45)+rng.random())):
+            r = infer(positions)
+            assert r['trace_state'] == 'no_evidence'
+            assert r['trace_groups'] == 0 and r['trace_confidence'] is None

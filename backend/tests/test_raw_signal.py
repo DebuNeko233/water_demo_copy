@@ -83,7 +83,8 @@ def test_api_demo_import_export_and_stale_sessions(tmp_path, monkeypatch):
     monkeypatch.setenv('APP_DATA_DIR', str(tmp_path))
     with TestClient(create_app()) as client:
         catalog = client.get('/api/raw-signal/scenarios').json()
-        assert len(catalog) == 14 and any(s['key'] == 'dual_trace' for s in catalog)
+        assert len(catalog) == 16
+        assert {'dual_trace', 'triple_trace', 'quad_trace'} <= {s['key'] for s in catalog}
         res = client.post('/api/raw-signal/demo', json={'case': 'baseline_down'})
         assert res.status_code == 200, res.text
         first = res.json()

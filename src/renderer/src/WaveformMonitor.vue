@@ -119,6 +119,7 @@ const pairs=['1–2','3–4','5–6']
 const pairLabel=(pair:string)=>'区域'+pair.replace(/[–-]/g,'–区域')
 const timeLabel=(v:number)=>v.toFixed(1)+' s'
 const fmt=(v:number|null|undefined,digits=3)=>v==null?'--':v.toFixed(digits)
+const traceGrades = { high: '高', medium: '中', low: '低' }
 const percent=(v:number|null|undefined)=>v==null?'--':(100*v).toFixed(1)+'%'
 const copy=<T,>(v:T):T=>JSON.parse(JSON.stringify(v)) as T
 const progress=computed(()=>100*(seekDraft.value??currentTime.value)/Math.max(.01,duration.value))
@@ -572,15 +573,25 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
           </div>
           <div v-if="result?.signal" class="trace-diagnostic" :class="{candidate: result.signal.trace_state==='candidate'}">
             <div class="trace-label">
-              <span>双轨迹辅助诊断</span>
-              <strong>{{result.signal.trace_state==='candidate'?'疑似双轨迹':result.signal.trace_state==='insufficient'?'证据不足':'未见双轨迹特征'}}</strong>
+              <span>多轨迹辅助诊断</span>
+              <strong v-if="result.signal.trace_state==='candidate'">
+                {{result.signal.trace_groups}} 组中心 · 分组置信度{{result.signal.trace_confidence && traceGrades[result.signal.trace_confidence]}}
+              </strong>
+              <strong v-else>{{result.signal.trace_state==='insufficient'?'证据不足':'未见多轨迹特征'}}</strong>
             </div>
             <div>{{fmt(result.signal.trace_begin_s,2)}}–{{fmt(result.signal.trace_end_s,2)}} s · {{result.signal.trace_count}} 条可比轮廓</div>
-            <div v-if="result.signal.trace_state==='candidate'">
-              中心间距 {{fmt(result.signal.trace_gap)}} {{result.reason==='ACQUISITION_CONTINUITY_UNVERIFIED'?'V':source.kind==='demo'?'a.u.':'（原单位）'}}
-              · 较少组 {{percent(result.signal.trace_fraction)}} · 切换 {{result.signal.trace_switches}} 次
-            </div>
-            <div v-if="result.signal.trace_state==='candidate'">待复核 · 不触发报警</div>
+            <template v-if="result.signal.trace_state==='candidate'">
+              <div>切换 {{result.signal.trace_switches}} 次 · 全部分组在 {{result.signal.trace_repeats}}/3 段中复现</div>
+              <div class="trace-row">
+                <span>中心 {{result.reason==='ACQUISITION_CONTINUITY_UNVERIFIED'?'V':source.kind==='demo'?'a.u.':'（原单位）'}}</span>
+                <span>占比</span><span>与前组间距</span>
+              </div>
+              <div v-for="(center,i) in result.signal.trace_centers" :key="i" class="trace-row">
+                <span>{{fmt(center)}}</span><span>{{percent(result.signal.trace_shares[i])}}</span>
+                <span>{{i ? fmt(result.signal.trace_gaps[i-1]) : '—'}}</span>
+              </div>
+              <div>仅反映分组稳定性，待复核，不触发报警</div>
+            </template>
           </div>
           <details v-if="result?.signal" class="signal-summary">
             <summary>原始采样 · 有效 {{result.signal.valid.toLocaleString()}} / {{result.signal.samples.toLocaleString()}}</summary>
@@ -754,6 +765,8 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
 .wave-resizing,.wave-resizing *{cursor:col-resize!important;user-select:none!important}
 .wave-right{overflow:auto}
 .trace-diagnostic{margin:8px 12px 0;padding:8px 10px;border:1px solid #8294af44;border-radius:6px;font-size:12px;line-height:1.65;font-variant-numeric:tabular-nums}
+.trace-row{display:grid;grid-template-columns:1.2fr .8fr 1fr;text-align:right;border-bottom:1px solid #8294af33}
+.trace-row span:first-child{text-align:left}
 .trace-label{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap}
 .trace-diagnostic.candidate{border-color:#d69a34;background:#d69a3414}
 .trace-diagnostic.candidate strong{color:#cf851c}

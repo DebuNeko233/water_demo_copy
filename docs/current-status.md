@@ -4,9 +4,14 @@
 `refactor/waveform-data-pipeline`，从 `feature/auto-waveform-calibration` 的 9741c94 创建。
 
 ## Active task
-2026-12-14 [双轨迹辅助诊断](dual-trace.md)。新增逐轮廓半高中心统计、离线半秒区间缓存、模拟场景、检测面板和 CSV 字段。原始采集连续性仍为 UNKNOWN，候选不触发报警。234 项后端通过，114 项 Node 通过、3 项 Windows 专用测试跳过，类型和源码构建通过。6 组未标注录制共 92 个诊断窗，25 个候选，1 个证据不足。实际操作见[使用说明](raw-scan-beam.md)和[字段定义](communication.md)。
 
-下一步核对现场标签，评估多组中心混叠时的漏报，并在 Windows 验证整次导入、跳转和导出。尚未验证在线实时吞吐。
+2026-12-14 [多轨迹识别与分组置信度](multi-trace.md)。支持 2–4 组可分辨中心，新增三组、四组模拟，检测面板显示分组证据，CSV 追加 6 列。未接入报警，采集连续性未验证时保持 UNKNOWN。后端 244 项、Node 116 项通过，3 项 Windows 专用测试跳过，类型检查与源码构建通过。6 份原始录制共 92 窗，保留原有 25 个候选，另有 1 个四组候选。详见[使用说明](raw-scan-beam.md)和[字段定义](communication.md)。
+
+下一步优先核对四组候选的现场图像与采集状态，标注独立数据并检查小样本漏报。在 Windows 验证导入、跳转、导出及在线吞吐。
+
+## Dual-trace baseline
+
+2026-12-14 [双轨迹辅助诊断](dual-trace.md)。新增逐轮廓半高中心统计、离线半秒区间缓存、模拟场景、检测面板和 CSV 字段。原始采集连续性仍为 UNKNOWN，候选不触发报警。234 项后端通过，114 项 Node 通过、3 项 Windows 专用测试跳过，类型和源码构建通过。6 组未标注录制共 92 个诊断窗，25 个候选，1 个证据不足。实际操作见[使用说明](raw-scan-beam.md)和[字段定义](communication.md)。
 
 ## Data pipeline
 2026-12-14 原始波形数据层改造。先提交[方案](waveform-data-pipeline.md)，再实现整次录制、全局采样与触发索引、独立统计和形态窗口、直接掩码检测、分析摘要与 CSV 导出。保留手动映射和单段入口。参见[使用说明](raw-scan-beam.md)、[接口](communication.md)及[测试记录](waveform-pipeline-validation.md)。

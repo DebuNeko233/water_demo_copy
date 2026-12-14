@@ -35,16 +35,20 @@ def check(path, shifts):
             raise ValueError('偏移对照需要采集索引')
         for shift in shifts:
             counts = Counter()
+            groups, grades = Counter(), Counter()
             gaps = []
             times = []
             for tick in range(ceil(cap.duration_s*2)):
                 result = shifted(cap.pipeline, tick, shift) if shift else diagnose(cap.pipeline, tick)
                 counts[result['trace_state']] += 1
                 if result['trace_state'] == 'candidate':
+                    groups[result['trace_groups']] += 1
+                    grades[result['trace_confidence']] += 1
                     gaps.append(result['trace_gap'])
                     times.append(tick*.5)
             print(path.parent.name, shift, dict(counts),
-                  round(float(np.median(gaps)), 5) if gaps else '-', times, flush=True)
+                  round(float(np.median(gaps)), 5) if gaps else '-', times,
+                  dict(groups), dict(grades), flush=True)
     finally:
         cap.release()
 
