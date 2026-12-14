@@ -1,0 +1,233 @@
+"""独立只读回放。按半开样点区间读取，不修改设备来源、检测器或生产标定。"""
+
+import math
+import os
+import re
+from collections import OrderedDict
+from contextlib import closing
+from pathlib import Path
+from threading import BoundedSemaphore, Lock
+from uuid import uuid4
+
+import numpy as np
+
+from .collector_csv import CHANNELS
+from .recording_metadata import _json, inspect_recording
+from .recording_session import RecordingSession
+from .recording_writer import check_space
+from .video_source import VideoSourceSettings
+
+
+class PlaybackLibrary:
+    def __init__(self, root):
+        self.root = root
+        self.lock = Lock()
+        self.slots = BoundedSemaphore(2)
+        self.opened = OrderedDict()
+
+    def folder(self):
+        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if self.root.is_symlink():
+            raise ValueError('录制目录无效')
+        return self.root
+
+    def catalog(self, current):
+        entries = []
+        for folder in self.folder().iterdir():
+            if (
+                not re.fullmatch('[0-9a-f]{32}', folder.name)
+                or folder.is_symlink()
+                or not folder.is_dir()
+                or folder.name == current
+            ):
+                continue
+            path = folder / 'metadata.json'
+            try:
+                meta = _json(path)
+                if not math.isfinite(float(meta['actual_rate_hz'])):
+                    raise ValueError('Invalid rate')
+                entries.append(
+                    {
+                        'id': folder.name,
+                        'created': int(meta['start_unix_ms']),
+                        'frames': int(meta['total_frames']),
+                        'rate': float(meta['actual_rate_hz']),
+                        'source': meta.get('source'),
+                        'complete': bool(meta.get('complete')),
+                        'readable': True,
+                    }
+                )
+            except (OSError, ValueError, KeyError, TypeError, OverflowError):
+                entries.append(
+                    {
+                        'id': folder.name,
+                        'created': int(folder.stat().st_mtime * 1000),
+                        'complete': False,
+                        'readable': False,
+                    }
+                )
+        return sorted(entries, key=lambda r: r['created'], reverse=True)
+
+    def open(self, key, selected):
+        if bool(key) == bool(selected):
+            raise ValueError('请选择一个录制')
+        if key:
+            if not re.fullmatch('[0-9a-f]{32}', key):
+                raise ValueError('录制编号无效')
+            path = self.folder() / key / 'metadata.json'
+        else:
+            path = Path(selected)
+        if not path.is_absolute() or path.is_symlink() or path.parent.is_symlink():
+            raise ValueError('录制路径无效')
+        # 本机分段不能绕过发布清单，避免未收尾的录制被当作完整外部文件。
+        if path.suffix.lower() == '.zwraw' and (
+            path.parent.parent.resolve() == self.root.resolve()
+            or (path.parent / 'source_index.bin').exists()
+        ):
+            path = path.with_name('metadata.json')
+        whole = path.name.lower() == 'metadata.json'
+        file, info = inspect_recording(str(path), '*' if whole else None)
+        channels = info['channels']
+        if len(channels) < 2:
+            raise ValueError('回放需要至少两个通道')
+        mapping = info['mapping'] or {
+            'scan_channel': channels[0],
+            'beam_channel': channels[1],
+            'ttlb_channel': '',
+        }
+        source = VideoSourceSettings(kind='csv', **mapping)
+        manifest = path if whole else None
+        with closing(RecordingSession(file, source, manifest=manifest)) as rec:
+            demo = rec.metadata.get('source') == 'live_demo'
+            if whole and (
+                'pre_blocks' in rec.metadata or (rec.root / 'source_index.bin').exists()
+            ):
+                origin = rec.root / 'source_index.bin'
+                if (
+                    rec.index is None
+                    or rec.metadata.get('blocks') != len(rec.index)
+                    or origin.is_symlink()
+                    or origin.stat().st_size != 8 + 24 * len(rec.index)
+                ):
+                    raise ValueError('录制索引不完整')
+                with origin.open('rb') as f:
+                    if f.read(8) != b'ZVORG01\0':
+                        raise ValueError('来源索引无效')
+            result = {
+                'handle': uuid4().hex,
+                'frames': rec.frames,
+                'rate': rec.rate,
+                'channels': channels,
+                'segments': len(rec.parts),
+                'unit': 'a.u.' if demo else 'V',
+                'x': source.scan_channel,
+                'y': source.beam_channel,
+                'ttl': source.ttlb_channel,
+                'complete': rec.metadata.get('complete'),
+                'indexed': rec.index is not None,
+                'independent': not demo,
+                'gaps': len(rec.metadata.get('break_offsets', [])),
+            }
+        with self.lock:
+            self.opened[result['handle']] = (
+                file,
+                source,
+                manifest,
+                path.stat().st_mtime_ns,
+                result['indexed'],
+            )
+            while len(self.opened) > 16:
+                self.opened.popitem(last=False)
+        return result
+
+    def read(self, handle, start, count):
+        with self.lock:
+            if handle not in self.opened:
+                raise ValueError('请重新打开录制')
+            file, source, manifest, stamp, indexed = self.opened[handle]
+        path = manifest or file
+        if (
+            path.is_symlink()
+            or path.parent.is_symlink()
+            or file.is_symlink()
+            or path.stat().st_mtime_ns != stamp
+        ):
+            raise ValueError('录制已改变，请重新打开')
+        with closing(RecordingSession(file, source, manifest=manifest)) as rec:
+            if indexed and rec.index is None:
+                raise ValueError('触发索引已丢失')
+            if not 0 <= start < rec.frames or not 1 <= count <= 1_000_000:
+                raise ValueError('回放区间无效')
+            end = min(start + count, rec.frames)
+            samples = np.empty((end - start, len(rec.channels)), dtype='<f4')
+            for block in rec.blocks(start, end):
+                pos = block.start - rec.start_index - start
+                samples[pos : pos + len(block.samples)] = block.samples
+            if not np.isfinite(samples).all():
+                raise ValueError('采样数据含无效值')
+            first = start + rec.start_index
+            triggers = rec.triggers(first, end + rec.start_index)
+            gaps = rec.metadata.get('break_offsets', [])
+            if not isinstance(gaps, list) or not all(type(n) is int for n in gaps):
+                raise ValueError('录制断点无效')
+            demo = rec.metadata.get('source') == 'live_demo'
+            cuts = [n - first for n in gaps if first < n < first + len(samples)]
+            if not demo and triggers is not None:
+                cuts.extend((triggers[1:, 0] - first).tolist())
+            return (
+                samples,
+                rec.channels,
+                rec.rate,
+                triggers,
+                first,
+                sorted(set(cuts)),
+                demo,
+            )
+
+    def export(self, handle, start, count):
+        data, channels, rate, triggers, first, _, demo = self.read(handle, start, count)
+        if len(data) != count:
+            raise ValueError('导出终点超过录制范围')
+        folder = self.folder() / 'exports'
+        folder.mkdir(exist_ok=True)
+        if folder.is_symlink():
+            raise ValueError('导出目录无效')
+        check_space(folder)
+        out = folder / f'wave_{start}_{start + count}_{uuid4().hex[:10]}.csv'
+        temp = out.with_suffix('.tmp')
+        unit = 'au' if demo else 'V'
+        try:
+            with temp.open('x', encoding='ascii', newline='') as f:
+                names = [f'CH{CHANNELS.index(ch) + 1}_{unit}' for ch in channels]
+                f.write(
+                    'sample_index,time_s,block_start,host_ms,' + ','.join(names) + '\n'
+                )
+                # 限制临时表大小。9 位有效数字可往返 float32。
+                for pos in range(0, len(data), 16384):
+                    part = data[pos : pos + 16384]
+                    ix = np.arange(first + pos, first + pos + len(part), dtype=np.int64)
+                    if triggers is not None:
+                        rows = triggers[
+                            np.searchsorted(
+                                triggers[:, 0], ix.astype('uint64'), side='right'
+                            )
+                            - 1
+                        ]
+                        block, host = rows[:, 0], rows[:, 2]
+                    else:
+                        block = host = np.full(len(ix), -1)
+                    table = np.column_stack(
+                        (ix, (ix - first + start) / rate, block, host, part)
+                    )
+                    np.savetxt(
+                        f,
+                        table,
+                        delimiter=',',
+                        fmt=['%d', '%.15g', '%d', '%d'] + ['%.9g'] * len(channels),
+                    )
+                f.flush()
+                os.fsync(f.fileno())
+            temp.replace(out)
+        finally:
+            temp.unlink(missing_ok=True)
+        return {'name': out.name, 'frames': len(data)}

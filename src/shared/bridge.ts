@@ -33,6 +33,7 @@ export interface DesktopBridge {
     saveProfileArchive(token?: string): Promise<string | null>
     /** Native path of the user-picked File; Electron 32+ removes File.path. */
     getPathForFile(file: File): string
+    openRecordings(token: string): Promise<void>
     openLogs(target?: LogTarget, token?: string): Promise<void>
     minimize(): Promise<void>
     toggleMaximize(): Promise<void>

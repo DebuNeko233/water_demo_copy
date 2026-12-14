@@ -21,3 +21,5 @@ samples/raw-scan-beam/
 backend/src/sample_backend/services/zv_project.dll
 backend/src/sample_backend/services/zv_project.so
 backend/src/sample_backend/services/hantek/
+backend/src/sample_backend/services/zv_writer
+backend/src/sample_backend/services/zv_writer.exe

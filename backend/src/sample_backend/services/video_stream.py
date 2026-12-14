@@ -89,7 +89,8 @@ class VideoStopInput(BaseModel):
 
 
 class PythonVideoStream:
-    def __init__(self, profile: StageProfileStore | None = None) -> None:
+    def __init__(self, profile: StageProfileStore | None = None, *, recorder=None) -> None:
+        self._recorder = recorder
         self._profile = profile
         self._lock = threading.RLock()
         self._cap: cv2.VideoCapture | None = None
@@ -209,8 +210,10 @@ class PythonVideoStream:
             # 先释放原设备再打开，避免两个采集进程争用 USB。
             with self._lock:
                 self._close()
-                return self._open_capture(req, settings, waveform_layout, waveform_settings,
-                                          LiveWaveCapture(settings))
+                cap = LiveWaveCapture(settings)
+                if self._recorder is not None:
+                    self._recorder.attach(cap.reader)
+                return self._open_capture(req, settings, waveform_layout, waveform_settings, cap)
         return self._open_capture(req, settings, waveform_layout, waveform_settings,
                                   open_capture(settings, file_path))
 
@@ -406,6 +409,13 @@ class PythonVideoStream:
             'preview_ms': round((time.perf_counter() - started) * 1000, 2),
         }
         return packet
+
+    def start_recording(self, sid, pre):
+        with self._lock:
+            self._verify(sid)
+            if self._recorder is None or not isinstance(self._cap, LiveWaveCapture):
+                raise InvalidFrame('仅实时波形会话可录制')
+            return self._recorder.start(self._cap.reader, pre)
 
     def acquisition_status(self, sid):
         with self._lock:

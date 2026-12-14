@@ -75,6 +75,7 @@ class Acquisition:
         self.pending = deque(maxlen=capacity)
         self.dropped = self.restarts = 0
         self.offline = False
+        self.recorder = None
         self.process = None
         self.worker = threading.Thread(target=self._run, name='ZeboVision-Acquisition', daemon=True)
 
@@ -131,6 +132,9 @@ class Acquisition:
             delay = min(4., delay*2)
 
     def publish(self, chunk):
+        # 录制在检测队列淘汰之前订阅，不在这里等待文件系统。
+        if self.recorder is not None:
+            self.recorder.offer(self, chunk)
         with self.cv:
             self.offline = False
             self.dropped += int(len(self.pending) == self.pending.maxlen)
@@ -155,6 +159,8 @@ class Acquisition:
 
     def close(self):
         self.stop.set()
+        if self.recorder is not None:
+            self.recorder.detach(self)
         with self.cv:
             self.pending.clear()
             self.cv.notify_all()

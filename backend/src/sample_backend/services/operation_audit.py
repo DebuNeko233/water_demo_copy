@@ -6,6 +6,10 @@ import sqlite3
 from sample_backend.core.config import data_directory
 
 ACTIONS = {
+    '/api/recordings/start': '开始原始录制',
+    '/api/recordings/stop': '停止原始录制',
+    '/api/recordings/open': '打开录制回放',
+    '/api/recordings/export': '导出波形区间',
     '/api/users/setup': '初始化开发者',
     '/api/users/login': '开发者登录',
     '/api/users/supervisor/login': '主管登录',

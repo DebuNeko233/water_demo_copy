@@ -20,15 +20,17 @@ class SampleBlock:
 
 
 class RecordingSession:
-    def __init__(self, cache, source):
-        self.root = cache.with_suffix('.session')
+    def __init__(self, cache, source, *, manifest=None):
+        # 回放可直接只读原始清单目录，生产配置继续使用独立缓存。
+        whole = manifest is not None
+        self.root = manifest.parent if whole else cache.with_suffix('.session')
         self.index = self.single = None
         self.metadata = {}
         self.roles = (source.scan_channel, source.beam_channel, source.ttlb_channel)
         manifest = self.root/'metadata.json'
         if manifest.exists():
             self.metadata = _json(manifest)
-        if cache.is_file():
+        if not whole and cache.is_file():
             self.parts = [(cache, read_header(cache))]
             self.frames = self.parts[0][1].frames
         else:

@@ -4,6 +4,8 @@ const reads = new Set([
   '/api/waveform/profile/defaults', '/api/waveform/algorithms', '/api/raw-signal/scenarios',
 ])
 const writes = new Set([
+  '/api/recordings/start', '/api/recordings/stop', '/api/recordings/status', '/api/recordings/list',
+  '/api/recordings/open', '/api/recordings/view', '/api/recordings/export',
   '/api/users/setup', '/api/users/login', '/api/users/logout', '/api/users/operations',
   '/api/users/supervisor/login', '/api/users/supervisor/password',
   '/api/video/source/config', '/api/video/source/save', '/api/video/source/recording-info',

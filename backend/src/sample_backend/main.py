@@ -15,12 +15,15 @@ from .api.control import router as control_router
 from .api.detection import router as detection_router
 from .api.video import router as video_router
 from .api.waveform import router as waveform_router
+from .api.recordings import router as recordings_router
+from .services.recording_hub import RecordingHub
+from .services.playback import PlaybackLibrary
 from .api.raw_signal import router as raw_signal_router
 from .api.users import router as users_router
 from .api.stations import router as stations_router
 from .api.routes import router as api_router
 from .api.websocket import router as websocket_router
-from .core.config import session_token
+from .core.config import data_directory, session_token
 from .core.logging import configure_logging
 from .services.demo_jobs import DemoJobs
 from .services.water_session import WaterDetectionSession
@@ -44,7 +47,10 @@ async def lifespan(app: FastAPI):
     app.state.video_source = VideoSourceStore()
     app.state.waveform_profile = WaveProfileStore()
     app.state.video_stream = PythonVideoStream(app.state.station_profile)
-    app.state.wave_stream = PythonVideoStream()
+    root = data_directory()/'recordings'
+    app.state.recorder = RecordingHub(root)
+    app.state.playback = PlaybackLibrary(root)
+    app.state.wave_stream = PythonVideoStream(recorder=app.state.recorder)
     app.state.audit = OperationAudit()
     app.state.user_access = LocalUserAccess()
     app.state.raw_signal = RawSignalSession()
@@ -53,6 +59,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         # 先停任务，再关闭事件中心，避免退出时任务仍在广播。
+        await run_in_threadpool(app.state.recorder.shutdown)
         app.state.wave_stream.close()
         app.state.video_stream.close()
         await app.state.jobs.close()
@@ -99,6 +106,7 @@ def create_app() -> FastAPI:
     app.include_router(detection_router)
     app.include_router(video_router)
     app.include_router(waveform_router)
+    app.include_router(recordings_router)
     app.include_router(raw_signal_router)
     app.include_router(users_router)
     app.include_router(stations_router)

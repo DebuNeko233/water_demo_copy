@@ -143,6 +143,17 @@ function registerIpc(): void {
     }
     console[level]('[renderer:' + source + ']', message)
   })
+  ipcMain.handle('system:open-recordings', async (event, token: unknown) => {
+    checkSender(event)
+    await requireDeveloper(token)
+    const root = app.isPackaged ? path.join(app.getPath('userData'), 'data')
+      : process.env.APP_DATA_DIR || path.join(os.homedir(), '.python-electron-vue-sample')
+    const directory = path.join(root, 'recordings')
+    fs.mkdirSync(directory, { recursive: true })
+    if (fs.lstatSync(directory).isSymbolicLink()) throw new Error('Invalid recording directory')
+    const error = await shell.openPath(directory)
+    if (error) throw new Error(error)
+  })
   ipcMain.handle('system:open-logs', async (event, target: unknown = 'python', token?: unknown) => {
     checkSender(event)
     await requireDeveloper(token)

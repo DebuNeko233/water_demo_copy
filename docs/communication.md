@@ -246,3 +246,19 @@ POST /api/waveform/acquisition/status 请求体为 {"session_id":"wave-…"}。�
 | quality | 正常可用时为空。等待为 ACQUISITION_WAITING，离线为 ACQUISITION_OFFLINE，缺口为 ACQUISITION_GAP，窗口未满为 ACQUISITION_FILLING，触发连续性未证实为 ACQUISITION_CONTINUITY_UNVERIFIED。停检显示 PAUSED |
 
 采集程序到后端的私有管道使用小端 48 字节头（Python struct 格式 <4sIIIQQQd）。依次为 ZVB1、版本 1、物理通道位掩码、行数、序号、起始样点、主机完成 Unix 毫秒、实际 Sa/s，随后按通道位从低到高交错排列 float32 伏特。详见[实施与验证](realtime-acquisition.md)。
+
+## 第三阶段录制与回放
+
+桌面只允许以下七个 POST，路径均以 `/api/recordings/` 开头。所有请求都要携带当前开发者的 `admin_token`。后端逐次检查，禁止额外参数。查看、打开、列目录和导出共用两个并发名额，满载返回 429。操作审计记录开始、停止、打开和导出请求的岗位、时间、动作和 HTTP 状态。写盘是否完成以录制状态及清单为准。
+
+| 操作 | 请求 | 返回与约束 |
+|---|---|---|
+| start | session_id、pre（默认 true） | 限当前实时会话，返回新录制 id 和状态 |
+| stop | id | 仅结束匹配的录制。返回 stopping 后继续查询 |
+| status | 无业务参数 | state、reason、frames、blocks、pre_blocks、gaps、queued、capacity、native、disconnected 和 id |
+| list | 无业务参数 | 本机清单摘要。录制中和收尾中的条目暂不显示，未发布清单的目录标为不可读 |
+| open | id 或 selected，二选一 | selected 为开发者选择的绝对路径。返回只读 handle、采样率、通道映射、行数、段数、单位和完整性标志。最多保留 16 个句柄，重启后需重开 |
+| view | handle、start、count、mode 和通道 | split / overlay 用 channels，xy / crt 用 x、y 和可选 ttl。每窗至多 250,000 行，尾窗可短。仅返回 PNG 和区间摘要 |
+| export | handle、start、count | 每次最多 1,000,000 行，越过文件尾则拒绝。返回文件名和行数，不能指定写入路径 |
+
+区间从所选录制的第 0 行起，包含 start，不含 start + count。CSV 的 sample_index 沿用原始文件头的全局序号，time_s 按当前选择的起点从零折算，block_start 和 host_ms 来自触发索引，缺失时为 -1。各通道按物理顺序输出，后缀为 V 或 au。桌面 `system:open-recordings` 复核发送者和开发者身份，只能打开应用数据目录下固定的 recordings 目录。详见[录制说明](recording-playback.md)。

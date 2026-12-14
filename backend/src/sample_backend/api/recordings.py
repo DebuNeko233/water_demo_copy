@@ -1,0 +1,113 @@
+"""开发者录制与复核接口。所有文件输出由后端生成，不接受客户端写入路径。"""
+
+from contextlib import contextmanager
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
+
+from sample_backend.services.scope_render import render
+from sample_backend.services.user_access import AccessDenied
+from sample_backend.services.water_session import SessionExpired
+
+router = APIRouter(prefix='/api/recordings')
+Channel = Literal['X1', 'Y1', 'X2', 'Y2']
+
+
+class Developer(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    admin_token: str = Field(min_length=1, max_length=128)
+
+
+class Start(Developer):
+    session_id: str = Field(min_length=1, max_length=64)
+    pre: bool = True
+
+
+class Stop(Developer):
+    id: str = Field(pattern='^[a-f0-9]{32}$')
+
+
+class Open(Developer):
+    id: str | None = Field(default=None, pattern='^[a-f0-9]{32}$')
+    selected: str | None = Field(default=None, min_length=1, max_length=4096)
+
+
+class Interval(Developer):
+    handle: str = Field(pattern='^[a-f0-9]{32}$')
+    start: int = Field(ge=0, lt=2**53)
+    count: int = Field(ge=1, le=1_000_000)
+
+
+class View(Interval):
+    count: int = Field(ge=1, le=250_000)
+    mode: Literal['split', 'overlay', 'xy', 'crt']
+    channels: list[Channel] = Field(default_factory=list, max_length=4)
+    x: Channel = 'X1'
+    y: Channel = 'Y1'
+    ttl: Literal['', 'X1', 'Y1', 'X2', 'Y2'] = ''
+
+
+@contextmanager
+def authorized(req, request, *, heavy=False):
+    app = request.app.state
+    try:
+        app.user_access.require_admin(req.admin_token)
+        if heavy and not app.playback.slots.acquire(blocking=False):
+            raise HTTPException(429, '回放任务繁忙')
+        try:
+            yield app
+        finally:
+            if heavy:
+                app.playback.slots.release()
+    except AccessDenied as exc:
+        raise HTTPException(exc.status_code, detail=exc.code) from exc
+    except SessionExpired as exc:
+        raise HTTPException(409, '实时会话已变化') from exc
+    except (ValueError, OSError, TypeError, OverflowError, KeyError) as exc:
+        # 不把绝对路径、输入值或原始异常带到 IPC 日志。
+        raise HTTPException(422, '请检查实时会话、录制完整性、通道和样点区间') from exc
+
+
+@router.post('/start')
+def start(req: Start, request: Request):
+    with authorized(req, request) as app:
+        return app.wave_stream.start_recording(req.session_id, req.pre)
+
+
+@router.post('/stop')
+def stop(req: Stop, request: Request):
+    with authorized(req, request) as app:
+        return app.recorder.stop(req.id)
+
+
+@router.post('/status')
+def status(req: Developer, request: Request):
+    with authorized(req, request) as app:
+        return app.recorder.status()
+
+
+@router.post('/list')
+def catalog(req: Developer, request: Request):
+    with authorized(req, request, heavy=True) as app:
+        state = app.recorder.status()
+        current = state['id'] if state['state'] in ('recording', 'stopping') else ''
+        return app.playback.catalog(current)
+
+
+@router.post('/open')
+def open_recording(req: Open, request: Request):
+    with authorized(req, request, heavy=True) as app:
+        return app.playback.open(req.id, req.selected)
+
+
+@router.post('/view')
+def view(req: View, request: Request):
+    with authorized(req, request, heavy=True) as app:
+        return render(app.playback.read(req.handle, req.start, req.count), req)
+
+
+@router.post('/export')
+def export(req: Interval, request: Request):
+    with authorized(req, request, heavy=True) as app:
+        return app.playback.export(req.handle, req.start, req.count)

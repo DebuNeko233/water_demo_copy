@@ -1,0 +1,411 @@
+"""独立录制、预缓存、权限、精确回放及写盘故障回归。"""
+
+import base64
+import errno
+import json
+import threading
+import time
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from sample_backend.main import create_app
+from sample_backend.services import recording_writer as writer
+from sample_backend.services.acquisition import Acquisition, Chunk
+from sample_backend.services.playback import PlaybackLibrary
+from sample_backend.services.recording_hub import RecordingHub
+from sample_backend.services.recording_metadata import inspect_recording
+from sample_backend.services.scope_render import render
+from sample_backend.services.video_source import VideoSourceSettings
+from test_live_acquisition import configure
+
+
+def chunk(i, n=300, rate=20000, cols=2):
+    a = np.random.default_rng(13 + i).normal(size=(n, cols)).astype('<f4')
+    a.flags.writeable = False
+    return Chunk(i, n * i, rate, a, 1760000000000 + i, time.monotonic())
+
+
+def fixture(root, *, hardware=False, parts=6):
+    key = 'f' * 32
+    s = VideoSourceSettings(
+        kind='hantek' if hardware else 'live_demo',
+        scan_channel='X2',
+        beam_channel='X1',
+        ttlb_channel='Y1',
+    )
+    blocks = [chunk(i, cols=3 if hardware else 2) for i in range(parts)]
+    with writer.ArchiveWriter(
+        root / key, s, 7 if hardware else 3, segment_bytes=4000
+    ) as out:
+        for b in blocks:
+            out.append(b, 0)
+        out.commit('', 0)
+    return key, blocks
+
+
+def finished(hub):
+    with hub.cv:
+        assert hub.cv.wait_for(
+            lambda: hub.status()['state'] not in ('recording', 'stopping'), 5
+        )
+    return hub.status()
+
+
+@pytest.mark.parametrize('hardware', [True, False])
+def test_every_byte_and_index_survives_segment_boundary(tmp_path, hardware):
+    key, blocks = fixture(tmp_path, hardware=hardware)
+    manifest = tmp_path / key / 'metadata.json'
+    _, meta = inspect_recording(str(manifest), '*')
+    assert len(meta['parts']) == len(blocks)
+    library = PlaybackLibrary(tmp_path)
+    rec = library.open(key, None)
+    assert rec['x'] == ('X2' if hardware else 'X1') and rec['ttl'] == (
+        'Y1' if hardware else ''
+    )
+    handle = rec['handle']
+    source = np.concatenate([b.samples for b in blocks])
+    result = library.read(handle, 0, len(source))
+    assert result[0].tobytes() == source.tobytes()
+    assert result[5] == (list(range(300, len(source), 300)) if hardware else [])
+    origin = np.fromfile(
+        manifest.parent / 'source_index.bin', dtype='<u8', offset=8
+    ).reshape(-1, 3)
+    for i, b in enumerate(blocks):
+        assert origin[i].tolist() == [i, b.start, 0]
+        assert result[3][i].tolist() == [b.start, len(b.samples), b.host_ms]
+    assert np.array_equal(library.read(handle, 297, 500)[0], source[297:797])
+    assert np.array_equal(library.read(handle, 1799, 200)[0], source[-1:])
+    with pytest.raises(ValueError):
+        library.read(handle, 1800, 1)
+    with pytest.raises(ValueError):
+        library.export(handle, 1799, 2)
+    csv = library.export(handle, 298, 405)
+    exported = np.loadtxt(tmp_path / 'exports' / csv['name'], delimiter=',', skiprows=1)
+    np.testing.assert_array_equal(exported[:, 4:].astype('f4'), source[298:703])
+    assert list(exported[[0, 2, 302], 2]) == [0, 300, 600]
+    assert list(exported[:, 0]) == list(range(298, 703))
+    assert library.open(None, str(manifest))['frames'] == 1800
+    with (manifest.parent / 'part_0002.zwraw').open('ab') as f:
+        f.write(b'x')
+    with pytest.raises(ValueError):
+        library.read(handle, 300, 20)
+
+
+@pytest.mark.parametrize('mode', ['split', 'overlay', 'xy', 'crt'])
+def test_scope_modes_and_deterministic_last_sample(tmp_path, mode):
+    key, _ = fixture(tmp_path, hardware=True)
+    lib = PlaybackLibrary(tmp_path)
+    rec = lib.open(key, None)
+    req = SimpleNamespace(
+        mode=mode, channels=['X1', 'X2', 'Y1'], x='X2', y='X1', ttl='Y1', start=0
+    )
+    for start in (0, 1799):
+        req.start = start
+        window = lib.read(rec['handle'], start, 1000)
+        view = render(window, req)
+        image = cv2.imdecode(
+            np.frombuffer(base64.b64decode(view['png']), np.uint8), cv2.IMREAD_COLOR
+        )
+        assert image.shape == (522, 1112, 3) and view['count'] == min(
+            1800 - start, 1000
+        )
+        assert view['png'] == render(window, req)['png']
+    if mode in ('xy', 'crt'):
+        req.ttl = req.x
+        with pytest.raises(ValueError):
+            render(window, req)
+
+
+def test_recording_input_independent_of_detector_buffer_and_precache(tmp_path):
+    reader = Acquisition(VideoSourceSettings(kind='live_demo'), capacity=1)
+    hub = RecordingHub(tmp_path)
+    hub.attach(reader)
+    for i in range(80):
+        reader.publish(chunk(i))
+    saved = hub.start(reader, True)
+    assert saved['pre_blocks'] == 64
+    with pytest.raises(ValueError):
+        hub.start(reader, False)
+    for i in range(80, 120):
+        reader.publish(chunk(i))
+    assert reader.dropped == 119
+    with pytest.raises(ValueError):
+        hub.stop('stale')
+    hub.stop(saved['id'])
+    state = finished(hub)
+    assert (
+        state['state'] == 'complete' and state['blocks'] == 104 and state['gaps'] == 0
+    )
+    lib = PlaybackLibrary(tmp_path)
+    rec = lib.open(state['id'], None)
+    rows = lib.read(rec['handle'], 0, state['frames'])[0]
+    assert rows.tobytes() == b''.join(
+        chunk(i).samples.tobytes() for i in range(16, 120)
+    )
+    hub.start(reader, False)
+    reader.publish(chunk(120))
+    reader.restarts += 1
+    reader.publish(chunk(0))
+    reader.close()
+    status = finished(hub)
+    assert (
+        status['state'] == 'partial'
+        and status['reason'] == 'source_closed'
+        and status['gaps'] == 1
+    )
+    manifest = json.loads((tmp_path / status['id'] / 'metadata.json').read_text())
+    assert manifest['break_offsets'] == [300] and manifest['total_frames'] == 600
+
+
+def test_slow_disk_cannot_block_detection_or_silently_overwrite(tmp_path, monkeypatch):
+    entered = threading.Event()
+    release = threading.Event()
+    original = writer.ArchiveWriter.append
+
+    def slow(self, *args):
+        entered.set()
+        assert release.wait(5)
+        original(self, *args)
+
+    monkeypatch.setattr(writer.ArchiveWriter, 'append', slow)
+    reader = Acquisition(VideoSourceSettings(kind='live_demo'))
+    hub = RecordingHub(tmp_path, capacity=2)
+    hub.attach(reader)
+    hub.start(reader, False)
+    reader.publish(chunk(0))
+    try:
+        assert entered.wait(3)
+        for i in range(1, 6):
+            reader.publish(chunk(i))
+        assert hub.status()['reason'] == 'queue_full'
+        assert [reader.take(0)[0].sequence for _ in range(6)] == list(range(6))
+    finally:
+        release.set()
+    s = finished(hub)
+    assert s['blocks'] == 3 and s['state'] == 'partial'
+    lib = PlaybackLibrary(tmp_path)
+    assert lib.open(s['id'], None)['complete'] is False
+
+
+@pytest.mark.parametrize(
+    'code,reason', [(errno.ENOSPC, 'disk_full'), (errno.EIO, 'write_failed')]
+)
+def test_disk_fault_keeps_detector_and_no_manifest(tmp_path, monkeypatch, code, reason):
+    def broken(*_):
+        raise OSError(code, 'injected')
+
+    monkeypatch.setattr(writer, 'check_space', broken)
+    hub = RecordingHub(tmp_path)
+    reader = Acquisition(VideoSourceSettings(kind='live_demo'))
+    hub.attach(reader)
+    hub.start(reader, False)
+    reader.publish(chunk(0))
+    state = finished(hub)
+    assert state['state'] == 'error' and state['reason'] == reason
+    assert not (tmp_path / state['id'] / 'metadata.json').exists()
+    assert reader.take(0)[0].sequence == 0
+    assert not PlaybackLibrary(tmp_path).catalog('')[0]['readable']
+
+
+def test_stop_without_data_or_rate_change(tmp_path):
+    hub = RecordingHub(tmp_path)
+    reader = Acquisition(VideoSourceSettings(kind='live_demo'))
+    hub.attach(reader)
+    hub.stop(hub.start(reader, False)['id'])
+    assert finished(hub)['reason'] == 'empty'
+    hub.start(reader, False)
+    reader.publish(chunk(0))
+    reader.publish(chunk(1, rate=10000))
+    state = finished(hub)
+    assert (
+        state['state'] == 'partial'
+        and state['reason'] == 'rate_changed'
+        and state['blocks'] == 1
+    )
+
+
+def test_no_path_escape_or_unpublished_playback(tmp_path):
+    root = tmp_path / 'recordings'
+    lib = PlaybackLibrary(root)
+    key, _ = fixture(root)
+    with pytest.raises(ValueError):
+        lib.open('../' + key, None)
+    with pytest.raises(ValueError):
+        lib.open(None, 'relative/metadata.json')
+    with pytest.raises(ValueError):
+        lib.read('unknown', 0, 10)
+    part = root / key / 'part_0001.zwraw'
+    original = part.with_suffix('.backup')
+    part.rename(original)
+    try:
+        part.symlink_to(original)
+    except OSError:
+        pytest.skip('Symlinks unavailable')
+    with pytest.raises(ValueError):
+        lib.open(key, None)
+
+
+def test_permissions_live_playback_and_logout(tmp_path, monkeypatch):
+    monkeypatch.setenv('APP_DATA_DIR', str(tmp_path))
+    with TestClient(create_app()) as c:
+        dev, post = configure(c)
+
+        def call(route, **kw):
+            return post('recordings/' + route, admin_token=dev, **kw)
+
+        post('users/supervisor/password', admin_token=dev, password='test-supervisor')
+        sid = post('waveform/open', admin_token=dev, detecting=False)['session_id']
+        started = call('start', session_id=sid)
+        post('video/detection/start', session_id=sid)
+        for _ in range(3):
+            post('video/next', session_id=sid)
+        post('video/detection/stop', session_id=sid)
+        assert call('status')['state'] == 'recording'
+        post('video/detection/start', session_id=sid)
+        call('stop', id=started['id'])
+        assert finished(c.app.state.recorder)['state'] == 'complete'
+        key = call('list')[0]['id']
+        rec = call('open', id=key)
+        params = {'handle': rec['handle'], 'start': 0, 'count': 100}
+        original = post('waveform/acquisition/status', session_id=sid)['frame_index']
+        for _ in range(4):
+            assert call('view', mode='xy', **params)['count'] == 100
+        call('export', **params)
+        time.sleep(0.15)
+        assert (
+            post('waveform/acquisition/status', session_id=sid)['frame_index']
+            > original
+        )
+        assert post('video/next', session_id=sid)['detecting']
+        post('users/logout', admin_token=dev)
+        sup = post('users/supervisor/login', password='test-supervisor')['access_token']
+        for route, body in [
+            ('status', {}),
+            ('list', {}),
+            ('start', {'session_id': sid}),
+            ('stop', {'id': key}),
+            ('open', {'id': key}),
+            ('view', dict(params, mode='crt')),
+            ('export', params),
+        ]:
+            for token in [sup, dev, 'invalid']:
+                assert (
+                    c.post(
+                        '/api/recordings/' + route, json=dict(body, admin_token=token)
+                    ).status_code
+                    == 403
+                )
+        logs = post('users/operations', admin_token=sup, limit=100)['rows']
+        assert any(r['action'] == '开始原始录制' and r['status'] == 200 for r in logs)
+        assert all(dev not in str(r) and key not in str(r) for r in logs)
+    with TestClient(create_app()) as c:
+        new = c.post('/api/users/login', json={'password': 'phase-two-test'}).json()[
+            'admin_token'
+        ]
+        entries = c.post('/api/recordings/list', json={'admin_token': new}).json()
+        assert entries[0]['id'] == key and entries[0]['complete']
+
+
+def test_offline_stop_and_index_removal(tmp_path):
+    hub = RecordingHub(tmp_path)
+    reader = Acquisition(VideoSourceSettings(kind='live_demo'))
+    hub.attach(reader)
+    key = hub.start(reader, False)['id']
+    reader.publish(chunk(0))
+    reader.offline = True
+    assert hub.status()['disconnected']
+    hub.stop(key)
+    state = finished(hub)
+    assert state['state'] == 'partial' and state['reason'] == 'acquisition_gap'
+    lib = PlaybackLibrary(tmp_path)
+    rec = lib.open(key, None)
+    (tmp_path / key / 'capture_index.bin').unlink()
+    with pytest.raises(ValueError):
+        lib.read(rec['handle'], 0, 100)
+    with pytest.raises(ValueError):
+        lib.open(key, None)
+
+
+def test_no_false_bridge_inside_decimated_time_pixel():
+    from sample_backend.services.scope_render import BOTTOM, LEFT, TOP
+
+    data = np.ones((12000, 2), dtype='f4')
+    data[:4, 0] = -1
+    params = SimpleNamespace(mode='split', channels=['X1'], start=0)
+    result = render(
+        (
+            data,
+            ('X1', 'Y1'),
+            20000,
+            np.array([[0, 4, 0], [4, len(data) - 4, 1]]),
+            0,
+            [4],
+            False,
+        ),
+        params,
+    )
+    image = cv2.imdecode(
+        np.frombuffer(base64.b64decode(result['png']), np.uint8), cv2.IMREAD_COLOR
+    )
+    assert image[(TOP + BOTTOM) // 2, LEFT, 2] < 100
+
+
+def test_shutdown_publishes_only_flushed_data(tmp_path):
+    hub = RecordingHub(tmp_path)
+    reader = Acquisition(VideoSourceSettings(kind='live_demo'))
+    hub.attach(reader)
+    key = hub.start(reader, False)['id']
+    for i in range(10):
+        reader.publish(chunk(i))
+    hub.shutdown()
+    assert not hub.worker.is_alive() and hub.status()['state'] == 'complete'
+    assert PlaybackLibrary(tmp_path).open(key, None)['frames'] == 3000
+
+
+def test_local_segment_needs_published_manifest(tmp_path):
+    key, _ = fixture(tmp_path)
+    lib = PlaybackLibrary(tmp_path)
+    part = tmp_path / key / 'part_0002.zwraw'
+    whole = lib.open(None, str(part))
+    assert whole['segments'] == 6 and whole['indexed'] and whole['unit'] == 'a.u.'
+    (part.parent / 'metadata.json').unlink()
+    with pytest.raises(ValueError):
+        lib.open(None, str(part))
+
+
+def test_limit_preserves_readable_prefix(tmp_path):
+    hub = RecordingHub(tmp_path)
+    reader = Acquisition(VideoSourceSettings(kind='live_demo'))
+    hub.attach(reader)
+    key = hub.start(reader, False)['id']
+    # 用极低的合成速率压缩 24 小时边界测试。
+    for i in range(2):
+        reader.publish(chunk(i, rate=0.005))
+    state = finished(hub)
+    assert state['state'] == 'partial' and state['reason'] == 'archive_limit'
+    assert PlaybackLibrary(tmp_path).open(key, None)['frames'] == 300
+
+
+def test_interrupted_segment_never_publishes(tmp_path, monkeypatch):
+    def fail_ack(self):
+        if self.proc:
+            self.proc.kill()
+            self.proc.wait()
+        else:
+            raise OSError('injected flush failure')
+        original(self)
+
+    original = writer.ArchiveWriter._finish
+    monkeypatch.setattr(writer.ArchiveWriter, '_finish', fail_ack)
+    hub = RecordingHub(tmp_path)
+    reader = Acquisition(VideoSourceSettings(kind='live_demo'))
+    hub.attach(reader)
+    key = hub.start(reader, False)['id']
+    reader.publish(chunk(0))
+    hub.stop(key)
+    assert finished(hub)['reason'] == 'write_failed'
+    assert not (tmp_path / key / 'metadata.json').exists()
+    assert reader.take(0)[0].sequence == 0

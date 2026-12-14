@@ -30,6 +30,7 @@ const desktop: DesktopBridge = {
     chooseProfileArchive: (token) => ipcRenderer.invoke('system:choose-profile-archive', token),
     saveProfileArchive: (token) => ipcRenderer.invoke('system:save-profile-archive', token),
     getPathForFile: (file) => webUtils.getPathForFile(file),
+    openRecordings: (token) => ipcRenderer.invoke('system:open-recordings', token),
     openLogs: (target, token) => ipcRenderer.invoke('system:open-logs', target, token),
     minimize: () => ipcRenderer.invoke('system:minimize'),
     toggleMaximize: () => ipcRenderer.invoke('system:toggle-maximize'),

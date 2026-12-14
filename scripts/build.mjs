@@ -135,6 +135,8 @@ try {
     run(python, [path.join(backend, 'native', 'build.py')])
     const services = path.join('sample_backend', 'services', 'zv_project.dll')
     fs.copyFileSync(path.join(backend, 'src', services), path.join(runtime, 'Lib', 'site-packages', services))
+    const writer = path.join('sample_backend', 'services', 'zv_writer.exe')
+    fs.copyFileSync(path.join(backend, 'src', writer), path.join(runtime, 'Lib', 'site-packages', writer))
     run(python, ['-I', '-c', 'from sample_backend.services.waveform_projection import native_kernel; assert native_kernel() is not None'])
   }
   // 隔离模式验证发行环境可以独立导入，避免开发机路径掩盖缺包问题。
