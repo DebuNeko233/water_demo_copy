@@ -50,10 +50,29 @@ export function adminVideoSource(adminToken: string): Promise<VideoSourceSetting
   })
 }
 
-// csvPath兼容原字段名，可传CSV或Wave Collector原生.zwraw文件路径。
-export function saveVideoSource(source: VideoSourceSettings, adminToken: string, csvText?: string, csvPath?: string): Promise<{ source: VideoSourceSettings; reference_invalidated: boolean }> {
+export type RecordingMapping = Pick<VideoSourceSettings, 'scan_channel'|'beam_channel'|'ttlb_channel'>
+export interface RecordingInfo {
+  parts: string[]
+  part: string
+  rate_hz: number
+  duration_s: number
+  channels: string[]
+  mapping: RecordingMapping | null
+  ranges: Partial<Pick<VideoSourceSettings, 'scan_min'|'scan_max'|'beam_min'|'beam_max'>>
+}
+
+export function inspectRecording(adminToken: string, path: string, part?: string, manual = false): Promise<RecordingInfo> {
+  return window.desktop.backend.request('POST', '/api/video/source/recording-info', {
+    admin_token: adminToken, path, part, manual_channels: manual,
+  })
+}
+
+// csvPath 兼容原字段名，接受 CSV、ZWRAW 和录制清单。
+export function saveVideoSource(source: VideoSourceSettings, adminToken: string, csvText?: string, csvPath?: string,
+  recordingPart?: string, manualChannels = false): Promise<{ source: VideoSourceSettings; reference_invalidated: boolean }> {
   return window.desktop.backend.request('POST', '/api/video/source/save', {
     source, admin_token: adminToken, csv_text: csvText, csv_path: csvPath,
+    recording_part: recordingPart, manual_channels: manualChannels,
   })
 }
 

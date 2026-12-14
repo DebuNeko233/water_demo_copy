@@ -1,4 +1,5 @@
 """Wave Collector zwraw-v1：按原生64字节头校验和映射，不推断跨触发窗连续性。"""
+from dataclasses import dataclass
 import math
 import struct
 from pathlib import Path
@@ -12,36 +13,60 @@ MAX_RECORDING_BYTES = 8_000_000_000
 BLOCK_FRAMES = 100_000
 
 
+@dataclass(frozen=True)
+class RecordingHeader:
+    mask: int
+    rate: float
+    start: int
+    frames: int
+
+    @property
+    def channels(self):
+        return [name for i, name in enumerate(CHANNELS) if self.mask & (1 << i)]
+
+
+def read_header(path):
+    """预览只读文件头，通道角色要等元数据解析完成后才能确定。"""
+    path = Path(path)
+    if not path.is_absolute() or path.suffix.lower() != '.zwraw' or not path.is_file():
+        raise ValueError('请选择本机的 .zwraw 录制文件')
+    try:
+        size = path.stat().st_size
+        if not HEADER.size <= size <= MAX_RECORDING_BYTES:
+            raise ValueError('ZWRAW 文件不完整或超过 8 GB')
+        with path.open('rb') as stream:
+            header = stream.read(HEADER.size)
+        magic, version, mask, count, kind, rate, start, frames, _, _ = HEADER.unpack(header)
+        if (magic != b'ZWRAW01\0' or version != 1 or kind != 1
+                or mask < 1 or mask > 15 or count != mask.bit_count()):
+            raise ValueError('不支持或损坏的 Wave Collector 录制文件头')
+        if not math.isfinite(rate) or rate <= 0 or frames < 100:
+            raise ValueError('录制采样率无效或不足 100 帧')
+        if not 0 < frames / rate <= 86400:
+            raise ValueError('录制时长须大于 0 且不超过 24 小时')
+        if size != HEADER.size + frames * count * 4:
+            raise ValueError('录制文件未结束或已截断，请先在采集端停止录制')
+        return RecordingHeader(mask, rate, start, frames)
+    except (OSError, struct.error) as exc:
+        raise ValueError('无法读取完整的 Wave Collector 录制文件') from exc
+
+
 class CollectorRecording:
     def __init__(self, path, scan_channel='X1', beam_channel='Y1', ttlb_channel=''):
         self.path = Path(path)
         self.values = None
         try:
-            size = self.path.stat().st_size
-            if not HEADER.size <= size <= MAX_RECORDING_BYTES:
-                raise ValueError('ZWRAW 文件不完整或超过 8 GB')
-            with self.path.open('rb') as stream:
-                header = stream.read(HEADER.size)
-            magic, version, mask, count, kind, rate, start, frames, _, _ = HEADER.unpack(header)
-            if (magic != b'ZWRAW01\0' or version != 1 or kind != 1
-                    or mask < 1 or mask > 15 or count != mask.bit_count()):
-                raise ValueError('不支持或损坏的 Wave Collector 录制文件头')
-            if not math.isfinite(rate) or rate <= 0 or frames < 100:
-                raise ValueError('录制采样率无效或不足 100 帧')
-            if not 0 < frames / rate <= 86400:
-                raise ValueError('录制时长须大于 0 且不超过 24 小时')
-            if size != HEADER.size + frames * count * 4:
-                raise ValueError('录制文件未结束或已截断，请先在采集端停止录制')
-            channels = [name for i, name in enumerate(CHANNELS) if mask & (1 << i)]
+            header = read_header(self.path)
+            channels = header.channels
             if scan_channel == beam_channel or scan_channel not in channels or beam_channel not in channels:
                 raise ValueError('请选择录制文件中存在的两个不同通道作为 SCAN 和 BEAM')
             if ttlb_channel and (ttlb_channel not in channels or ttlb_channel in (scan_channel, beam_channel)):
                 raise ValueError('TTLB 必须是录制中独立于 SCAN、BEAM 的有效通道')
             self.ttlb_column = channels.index(ttlb_channel) if ttlb_channel else None
-            self.rate, self.frames, self.start_index = rate, frames, start
+            self.rate, self.frames, self.start_index = header.rate, header.frames, header.start
             self.columns = [channels.index(scan_channel), channels.index(beam_channel)]
             self.values = np.memmap(self.path, dtype='<f4', mode='r', offset=HEADER.size,
-                                    shape=(frames, count))
+                                    shape=(header.frames, len(channels)))
         except (OSError, struct.error) as exc:
             self.close()
             raise ValueError('无法读取完整的 Wave Collector 录制文件') from exc

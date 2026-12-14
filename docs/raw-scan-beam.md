@@ -7,7 +7,7 @@
 - 在原始画布上识别绿色轨迹。以左右两端下沿估计基线，以中部上包络的中位数估计顶部。无法定位、缺少连续侧面或禁区已有轨迹时保留当前布局，允许人工调整。
 - 保存自动标定后，区域1–6随顶部和基线更新纵向位置。横向边界和区域7警戒线固定。区域3、4按相对高度分成16格，区域5、6跟随顶端并检查局部缺口。只有基线、轮廓过矮或跟踪失败时不建立参考。基线整体跳到区域7下方也会提示越界，像素数仍只统计框内点。
 - 自动定框不会把输入学习为正常样本。标定或锚点变化后使用已确认正常的数据重建参考。既有固定框和模拟预设没有锚点，保持原有检测行为。
-- 三通道 ZWRAW 在 **数据来源** 中分别选择 SCAN、BEAM 和 TTLB。消隐默认关闭，启用时只投影 TTLB 低于 0.2 V 的同时刻点。文件头不标识物理接线含义，须按录制配置选择。两通道录制关闭消隐。使用负电压 BEAM 时先按实际数据设置显示范围，避免基线被画布截掉。该选项不处理 CSV。
+- 原生录制在**数据来源**中按通道名称或采集端显示配置匹配 SCAN、BEAM 和 TTLB，可手动修改。两通道录制关闭消隐。三路门控以同一采样行的 TTLB 低于 0.2 V 为有效，CSV 不应用消隐。
 - 自动定位依赖可见画面，不证明采集连续或未削顶。连续性未验证的 ZWRAW 仍显示分区指标和 UNKNOWN，不能用来学习正常参考。
 
 ## 操作
@@ -38,7 +38,13 @@
 
 适配 [DebuNeko233/wave_collector](https://github.com/DebuNeko233/wave_collector) 提交 `9036a220733c7643e38bd387d6543602be37fdc1` 的 `zwraw-v1` 录制及 `zhuru-wave-v1` CSV 导出。
 
-原生录制操作：先在采集端停止录制，进入检测端 **系统设置 → 数据来源 → 导入数据（CSV / ZWRAW）**，选择一个 `.zwraw` 分段，映射 SCAN/BEAM（默认 CH1/CH2），保存后按原流程打开数据、播放、标定、查看指标。文件头已包含采样率和通道位掩码，不要求同时导入 `metadata.json`，也不需要先转 CSV。原生值始终为 V；采集端选择 mV 显示不会改变原生文件单位。固定显示量程仍在波形显示设置中调整。
+先停止采集，保留原录制目录结构。进入 **系统设置 → 数据来源 → 导入数据（CSV / ZWRAW）**。
+
+1. 选择 `metadata.json` 后在“录制分段”中选一个文件，也可直接选择 `part_XXXX.zwraw`。直接选分段时会读取同目录的 `metadata.json` 与 `crt_display_settings.json`（如存在）。
+2. 核对采样率、分段时长和三路映射。按物理通道解释 `channel_names`，识别 X/SCAN、Y/BEAM 和 TTL/TTLB。只有 X1、Y1、X2、Y2 等默认标签时，使用显示配置从 0 开始的 `xChannel`、`yChannel` 和 `ttlChannel`。例如 `["Y","TTLB","X","Y2"]` 对应 SCAN 接 CH3、BEAM 接 CH1、TTLB 接 CH2。
+3. 缺少角色信息时请手动核对。角色冲突或门控不兼容时先提示，再由管理员选择手动匹配。仅支持低电平 0.2 V、零延迟。旧录制无 TTLB 时关闭消隐。元数据与二进制头不符时应先核对录制目录。
+4. 查看 **波形显示设置**。有显示中心和像素比例时自动填入采集端的固定视野。若原视野裁掉部分波形，可修改上下限或点“恢复默认量程”（SCAN −3 至 3 V，BEAM −0.2 至 2.2 V）。负电压 BEAM 请按实际范围调整。原生值始终为 V，采集端选择 mV 显示不会改变文件单位。
+5. 保存后沿原流程播放、标定和查看指标。每次仅复制所选分段，保存后的回放无需原目录。要为以前导入的副本重新读取元数据，请重新选择原目录里的文件。
 
 在 **ZWRAW 查看分段** 中填写“起始时间”和“查看时长”（秒，相对于当前文件）。例如60和10表示第60–70秒；时长0表示从起始时间到文件末尾，超出末尾时截到文件末尾。默认0/0保持整段回放。进度条、标定快照、跳转和播放终点都以所选片段为准，片段内进度从0开始，显示窗口不会混入范围外采样点。
 
@@ -79,14 +85,15 @@ uv run --project backend python backend/tools/generate_raw_samples.py --out samp
 | --- | --- |
 | GET /api/video/source | 返回当前来源类型和模拟/采集连续性提示，不返回文件路径或凭据 |
 | POST /api/video/source/config | 管理员读取完整来源设置 |
-| POST /api/video/source/save | `{admin_token, source, csv_text?, csv_path?}`；保存来源，验证并持久化导入数据；返回 `reference_invalidated` |
+| POST /api/video/source/recording-info | `{admin_token, path, part?, manual_channels?}` 预览分段、通道与固定显示范围，不保存来源 |
+| POST /api/video/source/save | `{admin_token, source, csv_text?, csv_path?, recording_part?, manual_channels?}`；保存来源，验证并持久化导入数据；返回 `reference_invalidated` |
 | POST /api/video/snapshot | 原标定快照接口，也支持模拟和 CSV，使用相同固定坐标 |
 | GET /api/raw-signal/scenarios | 模拟场景目录 |
 | POST /api/waveform/profile/save | 保存原有七区域及检测参数 |
 | POST /api/waveform/open | 打开已批准的数据来源，创建同一检测会话 |
 | POST /api/video/next、seek、detection/start、detection/stop、stop | 原播放和检测控制，不另建原始数据会话 |
 
-`VideoSourceSettings.kind` 扩展 `demo` 和 `csv`，并增加模拟参数、显示量程、窗口和通道映射。原生录制范围字段 `recording_start_s`、`recording_duration_s` 默认均为0，须为0–86400内的有限秒数；时长0表示剩余全部，读取旧配置时自动采用整段默认值。导入文件由 Python 分配随机 ID；Renderer 使用现有 `getPathForFile` 获取用户选中的本机 CSV 路径；API 在管理员校验后检查绝对路径、CSV 后缀、表头、256 MB 文件大小、600 万行和时间戳；同一 `csv_path` 兼容字段也接受原生 `.zwraw` 绝对路径，按上述8 GB及二进制头规则验证。二进制不支持 `csv_text`。路径与文本互斥，读取失败不替换原数据。
+`VideoSourceSettings.kind` 扩展 `demo` 和 `csv`，并增加模拟参数、显示量程、窗口和通道映射。原生录制范围字段 `recording_start_s`、`recording_duration_s` 默认均为0，须为0–86400内的有限秒数；时长0表示剩余全部，读取旧配置时自动采用整段默认值。导入文件由 Python 分配随机 ID；Renderer 使用现有 `getPathForFile` 获取用户选择的本机文件路径；API 在管理员校验后检查绝对路径、CSV 后缀、表头、256 MB 文件大小、600 万行和时间戳；同一 `csv_path` 兼容字段也接受原生 `.zwraw` 或 `metadata.json` 绝对路径，按上述8 GB及二进制头规则验证。二进制不支持 `csv_text`。路径与文本互斥，读取失败不替换原数据。
 
 `/api/video/source/save` 的 Main JSON 上限为 26000000 字符，以保留原最多 12 MB 文本导入兼容；大文件只传路径，不提高 JSON 容量。该来源保存请求允许最多 120 s 等待CSV解析压缩或原生录制副本导入（8 GB是大小上限，不是导入耗时保证）；其余原请求上限保持不变。此前 `/api/raw-signal/demo、csv、view、export` 实验接口保留供开发兼容，不参与桌面主流程；其临时会话与数值结果不会替换七区配置或结果。
 

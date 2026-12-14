@@ -95,10 +95,18 @@ class VideoSnapshotInput(VideoSourceAdminInput):
     time_s: float = Field(default=0.0, ge=0.0, le=86400, allow_inf_nan=False)
 
 
+class RecordingInfoInput(VideoSourceAdminInput):
+    path: str = Field(min_length=1, max_length=4096)
+    part: str | None = Field(default=None, max_length=64)
+    manual_channels: bool = False
+
+
 class SaveVideoSourceInput(VideoSourceAdminInput):
     source: VideoSourceSettings
     csv_text: str | None = Field(default=None, max_length=12_000_000)
-    # 兼容字段名：管理员选中的 CSV 或原生 .zwraw 绝对路径。
+    recording_part: str | None = Field(default=None, max_length=64)
+    manual_channels: bool = False
+    # 兼容字段名：管理员选中的 CSV、原生 .zwraw 或 metadata.json 绝对路径。
     csv_path: str | None = Field(default=None, min_length=1, max_length=4096)
 
 
@@ -116,13 +124,29 @@ def admin_video_source(req: VideoSourceAdminInput, request: Request) -> dict:
         raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
 
 
+@router.post('/source/recording-info')
+def recording_info(req: RecordingInfoInput, request: Request) -> dict:
+    from sample_backend.services.recording_metadata import inspect_recording
+    try:
+        request.app.state.user_access.require_admin(req.admin_token)
+        _, info = inspect_recording(req.path, req.part, manual=req.manual_channels)
+        return info
+    except AccessDenied as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(status_code=422, detail='无法读取录制元数据') from exc
+
+
 @router.post('/source/save')
 def save_video_source(req: SaveVideoSourceInput, request: Request) -> dict:
     try:
         request.app.state.user_access.require_admin(req.admin_token)
         store = request.app.state.video_source
         before = store.current()
-        result = store.save(req.source, req.csv_text, req.csv_path)
+        result = store.save(req.source, req.csv_text, req.csv_path, recording_part=req.recording_part,
+                            manual_channels=req.manual_channels)
         # 换坐标、窗口、通道或输入类型后，旧熵值参考不再可比；七个框仍保留。
         keys = ('kind', 'raw_window_s', 'scan_min', 'scan_max', 'beam_min', 'beam_max',
                 'scan_channel', 'beam_channel', 'ttlb_channel', 'raw_collector', 'demo_sample_rate')

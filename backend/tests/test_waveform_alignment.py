@@ -58,6 +58,16 @@ def test_tracking_and_preview_keep_fixed_horizontal_and_baseline_guard():
     assert down['baseline_bad'] and 7 in down['bad_regions'] and down['status'] == 'NG'
 
 
+def test_quantized_baseline_in_collector_display_range():
+    mask = extract_trace(frame(), WaveSettings()).astype(bool)
+    # 右侧有一部分列的下沿只落在相邻电压档，区域7仍须避开两档。
+    mask[:, 532:] = np.roll(mask[:, 532:], -12, axis=0)
+    proposal = suggest_calibration(mask)
+    assert proposal['layout']['baseline']['y'] > 385
+    mask[:, 532:] = np.roll(mask[:, 532:], -20, axis=0)
+    assert suggest_calibration(mask) is None
+
+
 def test_notch_survives_tracking_and_no_learning_on_missing_trace():
     d = auto_detector()
     result = d.process(frame(notch=45), 0)

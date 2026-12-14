@@ -155,3 +155,11 @@ Vue 组件
 - POST `/api/waveform/profile/save` 在 `profile.settings.height_anchor` 保存锚点，例为 `[91,389]`。缺省或 null 表示固定框。自动标定需要合法区域7和图像内至少相隔24像素的两个锚点。
 - 检测结果中的 `tracked_bounds` 为当前顶部、基线行，`active_rows` 为实际绘制的顶部、分界和底部行。不可用时为 null。定位失败返回 `HEIGHT_UNAVAILABLE`，不输出可学习的轮廓特征。基线越界或采集连续性未验证时保留原有优先级。
 - 数据来源设置的 `ttlb_channel` 为空字符串时关闭门控。原生 ZWRAW 可选 X1、Y1、X2、Y2，映射物理 CH1–CH4，必须存在且与 SCAN、BEAM 不同，低于 0.2 V 有效。更换门控通道会使旧参考失效。
+
+## Wave Collector 录制元数据
+
+管理员在数据来源中选择本机录制文件。沿用 `getPathForFile` 和受限 HTTP 桥，只传路径与所选分段名。
+
+- POST `/api/video/source/recording-info` 接收 `{admin_token, path, part?, manual_channels?}`。选择 `metadata.json` 后默认预览首段，可指定 `part`，例如 `part_0002.zwraw`。直接选择原生文件时只预览该文件。返回 `parts`、`part`、`channels`、`rate_hz`、`duration_s`、`mapping` 和 `ranges`。无可靠自动映射时 `mapping` 为 null，冲突返回 422。预览只读 JSON 和文件头。
+- POST `/api/video/source/save` 保留 `source.kind="csv"` 和 `csv_path`，增加 `recording_part` 和 `manual_channels`。保存时重新解析映射。显式设置的坐标范围优先，未提供的轴采用元数据建议范围。手动匹配时使用 `source` 中的通道，直接选择原生文件可以跳过同目录配置。选择清单时始终验证分段和头部。
+- JSON 单文件最多 2 MiB。清单分段只接受同目录中由 `part_`、数字和 `.zwraw` 构成的文件名，拒绝重复项、路径跳转和链接。验证采样率、通道掩码、首采样索引和帧数。三路映射成功不代表跨触发窗口的连续性已验证。

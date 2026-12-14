@@ -4,6 +4,11 @@ from dataclasses import asdict, replace
 import numpy as np
 
 
+def _baseline_band(height):
+    # 采集端显示比例可能使相邻电压档位相隔 12 px（480 行画面）。
+    return max(4, height // 40)
+
+
 def locate_trace(mask):
     """使用两端的平直段和中央上包络，避免单点极值决定整个标定框。"""
     height, width = mask.shape
@@ -23,7 +28,7 @@ def locate_trace(mask):
     if any(len(side) < ends * .45 for side in sides):
         return None
     base = int(round(np.median(np.concatenate(sides))))
-    tolerance = max(3, height // 50)
+    tolerance = _baseline_band(height)
     if any(np.mean(abs(side - base) <= tolerance) < .65 for side in sides):
         return None
     middle = slice(span * 3 // 10, span * 7 // 10)
@@ -53,7 +58,7 @@ def suggest_calibration(mask):
     margin = max(3, height // 120)
     # 7 号框留在正常基线下，给噪声留少量余量。
     # 实测离散电压档位之间有空行，避免把第二条较淡的基线留在禁区内。
-    tail = mask[base:base+max(4, height//40)+1, left:right+1]
+    tail = mask[base:base+_baseline_band(height)+1, left:right+1]
     occupied = np.flatnonzero(tail.any(axis=1))
     start = base + (int(occupied[-1]) if occupied.size else 0) + margin
     gap = max(8, round((base - top) * .08))

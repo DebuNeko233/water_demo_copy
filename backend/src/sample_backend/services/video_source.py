@@ -94,7 +94,8 @@ class VideoSourceStore:
                                     '采集窗口连续性未验证，仅显示分区指标' if source.raw_collector else '导入 SCAN/BEAM 数据')
             return result
 
-    def save(self, settings: VideoSourceSettings, csv_text: str | None = None, csv_path: str | None = None) -> VideoSourceSettings:
+    def save(self, settings: VideoSourceSettings, csv_text: str | None = None, csv_path: str | None = None,
+             *, recording_part: str | None = None, manual_channels: bool = False) -> VideoSourceSettings:
         with self._lock:
             if csv_text is not None and csv_path is not None:
                 raise ValueError('CSV 内容和文件路径不能同时提供')
@@ -111,10 +112,22 @@ class VideoSourceStore:
                     directory.mkdir(parents=True, exist_ok=True)
                     created = directory / (raw_id + '.npz')
                     try:
-                        if csv_path is not None and Path(csv_path).suffix.lower() == '.zwraw':
+                        if csv_path is not None and (Path(csv_path).suffix.lower() == '.zwraw'
+                                                     or Path(csv_path).name.lower() == 'metadata.json'):
                             from .collector_recording import copy_recording
+                            from .recording_metadata import inspect_recording
+                            # 保存时重新核对头部，避免使用另一个文件的通道预览。
+                            recording, info = inspect_recording(csv_path, recording_part, manual=manual_channels)
+                            if info['mapping']:
+                                # 前端可编辑量程。未提供某一轴的范围时沿用采集端视野。
+                                updates = dict(info['mapping'])
+                                for axis in ('scan', 'beam'):
+                                    keys = {axis+'_min', axis+'_max'}
+                                    if keys <= info['ranges'].keys() and keys.isdisjoint(settings.model_fields_set):
+                                        updates.update({key: info['ranges'][key] for key in keys})
+                                settings = settings.model_copy(update=updates)
                             recording_copy = directory / (raw_id + '.zwraw')
-                            copy_recording(csv_path, recording_copy, settings.scan_channel, settings.beam_channel,
+                            copy_recording(recording, recording_copy, settings.scan_channel, settings.beam_channel,
                                            settings.recording_start_s, settings.recording_duration_s,
                                            settings.ttlb_channel)
                             acquisition = {'format': 'zwraw-v1'}

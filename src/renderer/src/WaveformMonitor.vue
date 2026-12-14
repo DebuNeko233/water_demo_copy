@@ -9,12 +9,24 @@ import { useWaveformVideoStream } from './composables/useWaveformVideoStream'
 import { defaultLayout, validateLayout, withBaseline, rectangles, type WaveLayout } from './utils/waveform-layout.mjs'
 import { loadWaveProfile, loadWaveDefaults, saveWaveProfile, exportWaveArchive, importWaveArchive, type WaveProfile, type WaveSettings, type WaveDefaults } from './services/waveform-video'
 import { loadUserStatus, setupAdministrator, loginAdministrator, logoutAdministrator } from './services/user-management'
-import { publicVideoSource, adminVideoSource, saveVideoSource, cameraSnapshot, DEFAULT_VIDEO_SOURCE, type VideoSourceSettings, type VideoSourceStatus, type AutoCalibration } from './services/video-source'
+import { publicVideoSource, adminVideoSource, saveVideoSource, inspectRecording, type RecordingInfo, cameraSnapshot, DEFAULT_VIDEO_SOURCE, type VideoSourceSettings, type VideoSourceStatus, type AutoCalibration } from './services/video-source'
 import brandIconUrl from './assets/brand-icon.ico?url'
 
 const d=useWaveformVideoStream()
 const scenarios=ref<RawScenario[]>([])
 const csvFile=ref<File|null>(null)
+const recordingInfo=ref<RecordingInfo|null>(null)
+const previewError=ref('')
+const requestedPart=ref<string>()
+let beforeRecording:Partial<VideoSourceSettings>|null=null
+const selectedRecording=computed(()=>/\.zwraw$|^metadata\.json$/i.test(csvFile.value?.name??''))
+const physicalChannels=['X1','Y1','X2','Y2'] as const
+const mappingChanged=computed(()=>{
+  const mapping=recordingInfo.value?.mapping
+  const draft=sourceDraft.value
+  return !mapping||mapping.scan_channel!==draft.scan_channel||mapping.beam_channel!==draft.beam_channel
+    ||mapping.ttlb_channel!==draft.ttlb_channel
+})
 const {status,result,error,records,renderedFrame,sourceFrameRate,currentTime,duration,isLive,videoWidth,videoHeight,isPlaying,hasSession,isDetecting}=d
 const profile=ref<WaveProfile|null>(null)
 const draft=ref<WaveProfile|null>(null)
@@ -202,6 +214,7 @@ function beginModal(name:'settings'|'calibration'){
 function closeModal(resume=true){
   snapshotVersion++;modal.value=null;draft.value=null;layout.value=null;snapshot.value=''
   suggestion.value=null;heightAnchor.value=null
+  csvFile.value=null;recordingInfo.value=null;previewError.value='';beforeRecording=null
   defaults.value=null;usingDefaults.value=false
   if(resume&&resumeModal)d.play()
   resumeModal=false
@@ -294,12 +307,65 @@ async function browse(){
   const path=await window.desktop.system.selectVideoFile()
   if(path&&isAdmin.value)sourceDraft.value.file_path=path
 }
+function displayRanges(s:VideoSourceSettings){
+  const {scan_min,scan_max,beam_min,beam_max}=s
+  return {scan_min,scan_max,beam_min,beam_max}
+}
+function resetDisplayRanges(){
+  Object.assign(sourceDraft.value,displayRanges(DEFAULT_VIDEO_SOURCE))
+}
+async function selectDataFile(event:Event){
+  const file=(event.target as HTMLInputElement).files?.[0]??null
+  // 放弃上一次预览时，不把自动填入的通道和量程带给另一份文件。
+  if(beforeRecording)Object.assign(sourceDraft.value,beforeRecording)
+  beforeRecording=null
+  csvFile.value=file
+  recordingInfo.value=null;previewError.value='';message.value=''
+  if(file?.name.toLowerCase().endsWith('.json')&&!selectedRecording.value){
+    previewError.value='请选择录制目录中的 metadata.json'
+    return
+  }
+  if(selectedRecording.value){
+    const {scan_channel,beam_channel,ttlb_channel,recording_start_s}=sourceDraft.value
+    beforeRecording={scan_channel,beam_channel,ttlb_channel,recording_start_s,...displayRanges(sourceDraft.value)}
+    await previewRecording()
+  }
+}
+
+async function previewRecording(part?:string,manual=false){
+  const file=csvFile.value
+  if(!file||!token.value||busy.value)return
+  requestedPart.value=part
+  busy.value=true;previewError.value='';message.value=''
+  try{
+    const path=window.desktop.system.getPathForFile?.(file)
+    if(!path)throw new Error('请在桌面软件中选择录制文件')
+    const info=await inspectRecording(token.value,path,part,manual)
+    if(csvFile.value!==file||!token.value||modal.value!=='settings')return
+    const previous=recordingInfo.value
+    requestedPart.value=info.part
+    recordingInfo.value=info
+    const draft=sourceDraft.value
+    if(info.mapping){
+      // 同一清单切换分段时，保留操作员已核对过的通道和量程。
+      if(!previous?.mapping)Object.assign(draft,info.mapping,info.ranges)
+    }else if(!info.channels.includes(draft.ttlb_channel)||info.channels.length===2){
+      draft.ttlb_channel=''
+    }
+    // 旧分段的起点不能使新选择的短分段无法打开。
+    if(draft.recording_start_s>=info.duration_s)draft.recording_start_s=0
+  }catch(e){
+    if(csvFile.value===file)previewError.value='无法匹配录制信息，请核对文件。'+String(e)
+  }finally{busy.value=false}
+}
 async function applySource(){
   if(!token.value||busy.value)return
   busy.value=true
   try{
     const file=sourceDraft.value.kind==='csv'?csvFile.value:null
-    const isRecording=!!file?.name.toLowerCase().endsWith('.zwraw')
+    const isRecording=!!file&&selectedRecording.value
+    if(file&&previewError.value)return
+    if(isRecording&&!recordingInfo.value)throw new Error('请重新选择录制文件')
     if(file&&file.size>(isRecording?8_000_000_000:256_000_000))throw new Error(isRecording?'ZWRAW 文件不能超过 8 GB':'CSV 文件不能超过 256 MB')
     let csv:string|undefined, csvPath:string|undefined
     if(file){
@@ -312,7 +378,8 @@ async function applySource(){
         csv=await file.text()
       }
     }
-    const r=await saveVideoSource({...sourceDraft.value},token.value,csv,csvPath)
+    const part=isRecording&&recordingInfo.value?.parts.length?recordingInfo.value.part:undefined
+    const r=await saveVideoSource({...sourceDraft.value},token.value,csv,csvPath,part,isRecording&&mappingChanged.value)
     source.value=await publicVideoSource()
     profile.value=await loadWaveProfile()
     d.invalidate();closeModal(false);message.value=r.reference_invalidated?'数据来源已保存，请核对区域并重新建立正常参考':'数据来源已保存'
@@ -566,7 +633,7 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
         <div class="modal-header"><h2>系统设置</h2><button class="modal-close" :disabled="busy" @click="closeModal()">×</button></div>
         <div class="wave-settings-tabs"><button class="btn" :class="{'btn-primary':tab==='source'}" @click="tab='source'">数据来源</button><button class="btn" :class="{'btn-primary':tab==='detector'}" @click="tab='detector'">检测参数</button><span class="wave-spacer"/><button class="btn btn-muted" :disabled="busy" @click="archive('import')">导入配置</button><button class="btn btn-muted" :disabled="busy" @click="archive('export')">导出配置</button></div>
         <div v-if="tab==='source'" class="wave-settings-body">
-          <label>数据来源<select v-model="sourceDraft.kind"><option value="demo">模拟 SCAN/BEAM</option><option value="csv">导入数据（CSV / ZWRAW）</option><option value="file">本地视频</option><option value="rtsp">RTSP</option><option value="usb">USB 摄像头</option></select></label>
+          <label>数据来源<select v-model="sourceDraft.kind" :disabled="busy"><option value="demo">模拟 SCAN/BEAM</option><option value="csv">导入数据（CSV / ZWRAW）</option><option value="file">本地视频</option><option value="rtsp">RTSP</option><option value="usb">USB 摄像头</option></select></label>
           <label v-if="sourceDraft.kind==='file'">视频文件<div class="wave-inline"><input v-model="sourceDraft.file_path" readonly/><button class="btn" @click="browse">浏览…</button></div></label>
           <label v-if="sourceDraft.kind==='rtsp'">RTSP 地址<input v-model="sourceDraft.rtsp_url" type="password" autocomplete="off"/></label>
           <label v-if="sourceDraft.kind==='usb'">设备编号<input v-model.number="sourceDraft.usb_index" type="number" min="0" max="15"/></label>
@@ -580,12 +647,28 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
             <p class="data-label">用于测试流程的模拟数值，幅度单位为 a.u.，不是设备实测数据；最多 240000 点。</p>
           </template>
           <template v-if="sourceDraft.kind==='csv'">
-            <label>数据文件<input type="file" accept=".csv,.zwraw,text/csv" @change="csvFile=($event.target as HTMLInputElement).files?.[0]??null"/></label>
-            <p class="data-label">{{sourceDraft.raw_id?'已保存导入数据；不选文件则继续使用。':'请选择文件。'}} 支持 Wave Collector 原生 .zwraw（单个分段，最多 8 GB），直接读取采样率及通道；也支持三列 CSV（600 万点 / 256 MB）及采集端导出 CSV（24 万点 / 12 MB）。</p>
+            <label>数据文件<input type="file" accept=".csv,.zwraw,.json,text/csv" :disabled="busy" @change="selectDataFile"/></label>
+            <p class="data-label">{{sourceDraft.raw_id?'已保存导入数据；不选文件则继续使用。':'请选择文件。'}} 选择 metadata.json 后可选分段，也可直接选 .zwraw。保留同目录配置即可自动匹配通道。支持 CSV。</p>
+            <label v-if="recordingInfo?.parts.length">录制分段
+              <select :value="requestedPart" :disabled="busy" @change="previewRecording(($event.target as HTMLSelectElement).value)">
+                <option v-for="part in recordingInfo.parts" :key="part" :value="part">{{part}}</option>
+              </select>
+            </label>
+            <div v-if="previewError" class="wave-modal-message">
+              {{previewError}}
+              <button v-if="selectedRecording" class="btn btn-muted" :disabled="busy" @click="previewRecording(requestedPart,true)">手动匹配通道</button>
+            </div>
+            <template v-else-if="recordingInfo">
+              <p class="data-label">
+                {{recordingInfo.rate_hz.toLocaleString()}} Sa/s · {{recordingInfo.duration_s.toFixed(4)}} s ·
+                {{!recordingInfo.mapping?'请手动核对通道':mappingChanged?'已手动修改通道':'已按录制元数据匹配通道'}}
+                {{Object.keys(recordingInfo.ranges).length?' · 可在波形显示设置中调整量程':''}}
+              </p>
+            </template>
             <div class="wave-setting-grid">
-              <label>SCAN 通道<select v-model="sourceDraft.scan_channel"><option v-for="(ch,i) in ['X1','Y1','X2','Y2']" :key="ch" :value="ch">CH{{i+1}} ({{ch}})</option></select></label>
-              <label>BEAM 通道<select v-model="sourceDraft.beam_channel"><option v-for="(ch,i) in ['X1','Y1','X2','Y2']" :key="ch" :value="ch">CH{{i+1}} ({{ch}})</option></select></label>
-              <label>ZWRAW 消隐（低于 0.2 V 有效）<select v-model="sourceDraft.ttlb_channel"><option value="">关闭</option><option v-for="(ch,i) in ['X1','Y1','X2','Y2']" :key="ch" :value="ch">TTLB · CH{{i+1}}</option></select></label>
+              <label>SCAN 通道<select v-model="sourceDraft.scan_channel" :disabled="busy"><option v-for="(ch,i) in physicalChannels" :disabled="!!recordingInfo&&!recordingInfo.channels.includes(ch)" :key="ch" :value="ch">CH{{i+1}} ({{ch}})</option></select></label>
+              <label>BEAM 通道<select v-model="sourceDraft.beam_channel" :disabled="busy"><option v-for="(ch,i) in physicalChannels" :disabled="!!recordingInfo&&!recordingInfo.channels.includes(ch)" :key="ch" :value="ch">CH{{i+1}} ({{ch}})</option></select></label>
+              <label>ZWRAW 消隐（低于 0.2 V 有效）<select v-model="sourceDraft.ttlb_channel" :disabled="busy"><option value="">关闭</option><option v-for="(ch,i) in physicalChannels" :disabled="!!recordingInfo&&(!recordingInfo.channels.includes(ch)||recordingInfo.channels.length===2)" :key="ch" :value="ch">TTLB · CH{{i+1}}</option></select></label>
             </div>
             <p class="data-label">通道映射用于 ZWRAW 及采集 CSV，更改后需重选文件；采集数据使用 V，三列 CSV 保留输入单位。</p>
           </template>
@@ -604,6 +687,7 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
               <label>BEAM 下限<input v-model.number="sourceDraft.beam_min" type="number" step=".1"/></label>
               <label>BEAM 上限<input v-model.number="sourceDraft.beam_max" type="number" step=".1"/></label>
             </div>
+            <button v-if="sourceDraft.kind==='csv'" type="button" class="btn btn-muted" :disabled="busy" @click="resetDisplayRanges">恢复默认量程</button>
             <p class="data-label">横轴 SCAN，纵轴 BEAM。量程在回放中固定；超出范围的点不显示。修改量程或窗口后请核对区域并重建正常参考。</p>
           </details>
         </div>
@@ -631,7 +715,7 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
           <details><summary>波形提取参数</summary><div class="wave-setting-grid"><label v-for="a in advanced" :key="a.key">{{a.label}}<input v-model.number="draft.settings[a.key]" type="number" :min="a.min" :max="a.max" :step="a.step"/></label></div></details>
         </div>
         <div v-if="message" class="wave-modal-message">{{message}}</div>
-        <div class="modal-footer"><span>参数仅由管理员保存</span><div><button class="btn btn-muted" :disabled="busy" @click="closeModal()">取消</button><button class="btn btn-primary" :disabled="busy||(tab==='detector'&&!draft)" @click="tab==='source'?applySource():applyDetector()">保存</button></div></div>
+        <div class="modal-footer"><span>参数仅由管理员保存</span><div><button class="btn btn-muted" :disabled="busy" @click="closeModal()">取消</button><button class="btn btn-primary" :disabled="busy||(tab==='detector'&&!draft)||(tab==='source'&&sourceDraft.kind==='csv'&&!!previewError)" @click="tab==='source'?applySource():applyDetector()">保存</button></div></div>
       </section>
     </div>
   </div>
