@@ -34,6 +34,8 @@ class VideoSourceSettings(BaseModel):
     beam_max: float = Field(default=2.2, ge=-1e6, le=1e6, allow_inf_nan=False)
     scan_channel: Literal['X1', 'Y1', 'X2', 'Y2'] = 'X1'
     beam_channel: Literal['X1', 'Y1', 'X2', 'Y2'] = 'Y1'
+    # 只有原生录制保留同步第三路。两通道和旧配置默认不做消隐。
+    ttlb_channel: Literal['', 'X1', 'Y1', 'X2', 'Y2'] = ''
     raw_id: str = Field(default='', pattern=r'^(?:[a-f0-9]{32})?$')
     raw_collector: bool = False
     rtsp_url: str = Field(default='', max_length=2048)
@@ -113,7 +115,8 @@ class VideoSourceStore:
                             from .collector_recording import copy_recording
                             recording_copy = directory / (raw_id + '.zwraw')
                             copy_recording(csv_path, recording_copy, settings.scan_channel, settings.beam_channel,
-                                           settings.recording_start_s, settings.recording_duration_s)
+                                           settings.recording_start_s, settings.recording_duration_s,
+                                           settings.ttlb_channel)
                             acquisition = {'format': 'zwraw-v1'}
                             np.savez_compressed(created, collector=True, zwraw=True)
                         else:
@@ -139,7 +142,8 @@ class VideoSourceStore:
                     recording_path = data_directory() / 'video' / 'raw' / (settings.raw_id + '.zwraw')
                     if recording_path.is_file():
                         from .collector_recording import CollectorRecording
-                        rec = CollectorRecording(recording_path, settings.scan_channel, settings.beam_channel)
+                        rec = CollectorRecording(recording_path, settings.scan_channel, settings.beam_channel,
+                                                 settings.ttlb_channel)
                         try:
                             rec.frame_range(settings.recording_start_s, settings.recording_duration_s)
                         finally:

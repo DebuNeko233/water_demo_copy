@@ -1,13 +1,10 @@
-"""Six fixed screen-space ROIs for ion-implanter waveform video.
-
-Scores describe the visible trace, not implant dose. No per-frame alignment
-or automatic ROI movement is performed.
-"""
+"""七区可见波形检测。自动标定仅跟踪纵向位置，固定横向和基线警戒区。"""
 from dataclasses import dataclass
 import math
 
 import cv2
 import numpy as np
+from .waveform_alignment import locate_trace, follow_height
 from .waveform_roles import role_features, judge_roles, PROFILE_BINS
 
 PAIRS = ((1, 2), (3, 4), (5, 6))
@@ -92,8 +89,14 @@ class WaveSettings:
     ng_hold_s: float = .2
     recover_hold_s: float = .32
     baseline_min_pixels: int = 12
+    # 旧配置没有锚点，沿用原有固定框。
+    height_anchor: tuple[int, int] | None = None
 
     def __post_init__(self):
+        if self.height_anchor is not None and (
+                len(self.height_anchor) != 2 or any(type(v) is not int for v in self.height_anchor)
+                or not 0 <= self.height_anchor[0] < self.height_anchor[1] < 4096):
+            raise ValueError('Invalid height anchor')
         if (type(self.role_detection) is not bool or len(self.role_reference) not in (0, 4)
                 or any(len(p) != PROFILE_BINS or sum(r is not None for r in p) < .6*PROFILE_BINS
                        or any(r is not None and not (0 <= r[0] <= r[1] <= 4096) for r in p)
@@ -187,9 +190,19 @@ class WaveformDetector:
             self.reset()
         self.last_time = time_s
         cfg = self.settings
-        rects = self.layout.rectangles()
-        c, o, t, b = self.layout.center_x, self.layout.outer_half_width, self.layout.top_y, self.layout.bottom_y
-        trace = extract_trace(frame[t:b, c-o:c+o], cfg)
+        layout = self.layout
+        tracking_lost = False
+        bounds = None
+        if cfg.height_anchor is not None:
+            full_trace = extract_trace(frame, cfg)
+            bounds = locate_trace(full_trace)
+            tracked = follow_height(layout, cfg.height_anchor, bounds)
+            tracking_lost = tracked is None
+            layout = tracked or layout
+        rects = layout.rectangles()
+        c, o, t, b = layout.center_x, layout.outer_half_width, layout.top_y, layout.bottom_y
+        trace = (full_trace[t:b, c-o:c+o] if cfg.height_anchor is not None
+                 else extract_trace(frame[t:b, c-o:c+o], cfg))
         masks, entropy, pixels, valid = {}, [], [], []
         for n, (x0, y0, x1, y1) in rects.items():
             mask = trace[y0-t:y1-t, x0-c+o:x1-c+o]
@@ -208,8 +221,8 @@ class WaveformDetector:
                      if value is not None and value < threshold]
         invalid_regions = [n for n, ok in enumerate(valid, 1) if not ok]
         # 侧框距 R7 上沿至少 8 px 时，框底本身已避开基线，不再暗中截掉 15%。
-        exclude_bottom = self.layout.baseline is None or self.layout.bottom_y > self.layout.baseline.y-8
-        features = role_features(masks, cfg.max_fill, exclude_bottom)
+        exclude_bottom = layout.baseline is None or layout.bottom_y > layout.baseline.y-8
+        features = role_features(masks, cfg.max_fill, exclude_bottom, aligned=cfg.height_anchor is not None)
         scores, role_bad, role_invalid, role_reason = judge_roles(features, cfg)
         if cfg.role_detection:
             # 熵与整幅镜像对称性保留作辅助显示，不再代替各区的具体分工。
@@ -217,12 +230,19 @@ class WaveformDetector:
         roi = self.layout.baseline
         baseline_pixels = count_baseline_intrusion(frame, roi, cfg) if roi is not None else None
         baseline_bad = baseline_pixels is not None and baseline_pixels >= cfg.baseline_min_pixels
+        # 当基线整个跳过窄警戒区时，仍然能确认下移。
+        if bounds is not None and roi and bounds[1] >= roi.y + roi.height:
+            baseline_bad = True
         if baseline_bad:
             bad_regions.append(7)
         reason = ""
         # A confirmed intrusion is evidence of a fault even if another region is invalid.
         unknown = (role_reason if cfg.role_detection else
                    'INVALID_TRACE' if invalid_regions else 'REFERENCE_REQUIRED' if not cfg.entropy_ranges else '')
+        if tracking_lost:
+            unknown = 'HEIGHT_UNAVAILABLE'
+            features = None
+            scores = [None]*6
         if not baseline_bad and unknown:
             self.status = "UNKNOWN"
             self.bad_since = self.good_since = None
@@ -244,6 +264,8 @@ class WaveformDetector:
             elif self.status != "NG":
                 self.status = "WARMUP"
         return {"status": self.status, "reason": reason, "time_s": time_s,
+                "tracked_bounds": list(bounds[:2]) if bounds is not None else None,
+                "active_rows": [t, layout.split_y, b] if cfg.height_anchor and not tracking_lost else None,
                 "role_detection": cfg.role_detection, "role_features": features, "role_scores": scores,
                 "entropy": entropy, "symmetry": symmetry, "pixel_counts": pixels,
                 "invalid_regions": invalid_regions, "bad_regions": bad_regions,
@@ -263,6 +285,10 @@ REGION_FILL_OPACITY = 0.16
 
 
 def render_waveform_frame(frame, layout, result):
+    from dataclasses import replace
+    if result.get('active_rows'):
+        top, split, bottom = result['active_rows']
+        layout = replace(layout, top_y=top, split_y=split, bottom_y=bottom)
     image = frame.copy()
     bad = set(result["bad_regions"])
     for pair in result["bad_pairs"]:

@@ -5,6 +5,8 @@ import base64
 import math
 import cv2
 
+from sample_backend.services.waveform_alignment import suggest_calibration
+from sample_backend.services.waveform_detection import extract_trace
 from sample_backend.services.water_session import InvalidFrame, SessionExpired
 from sample_backend.services.user_access import AccessDenied
 from sample_backend.services.video_stream import (
@@ -123,7 +125,7 @@ def save_video_source(req: SaveVideoSourceInput, request: Request) -> dict:
         result = store.save(req.source, req.csv_text, req.csv_path)
         # 换坐标、窗口、通道或输入类型后，旧熵值参考不再可比；七个框仍保留。
         keys = ('kind', 'raw_window_s', 'scan_min', 'scan_max', 'beam_min', 'beam_max',
-                'scan_channel', 'beam_channel', 'raw_collector', 'demo_sample_rate')
+                'scan_channel', 'beam_channel', 'ttlb_channel', 'raw_collector', 'demo_sample_rate')
         invalidated = (before.kind in ('demo', 'csv') or result.kind in ('demo', 'csv')) and any(
             getattr(before, k) != getattr(result, k) for k in keys)
         if invalidated:
@@ -172,7 +174,10 @@ def camera_snapshot(req: VideoSnapshotInput, request: Request) -> dict:
         ok, encoded = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
         if not ok:
             raise InvalidFrame('摄像头画面编码失败')
-        return {'width': width, 'height': height,
+        settings = request.app.state.waveform_profile.current().settings
+        suggestion = (suggest_calibration(extract_trace(frame, settings))
+                      if max(width, height) <= 4096 else None)
+        return {'width': width, 'height': height, 'auto_calibration': suggestion,
                 'duration_s': duration_s, 'time_s': time_s,
                 'jpeg_base64': base64.b64encode(encoded).decode('ascii')}
     except AccessDenied as exc:

@@ -1,16 +1,19 @@
-"""七区分工：外侧扩展保护区、两侧包络、顶部包络；不移动或自动归一化框。"""
+"""七区分工：外侧扩展保护区、两侧包络、顶部包络；按传入的当前帧区域提取轮廓。"""
 import numpy as np
 
 PROFILE_BINS = 16
 
 
-def _bins(values):
-    # 中位数保留包络位置，降低单个离散像素/采样缺口的影响。
+def _bins(values, outer=False):
+    # 跟随高度时按相对高度统计外缘，降低稀疏采样落到内层轨迹的影响。
+    if outer:
+        return [float(np.quantile(part[np.isfinite(part)], .9)) if np.isfinite(part).any() else None
+                for part in np.array_split(values, PROFILE_BINS)]
     return [float(np.median(part[np.isfinite(part)])) if np.isfinite(part).any() else None
             for part in np.array_split(values, PROFILE_BINS)]
 
 
-def role_features(masks, max_fill=.90, exclude_bottom=True):
+def role_features(masks, max_fill=.90, exclude_bottom=True, aligned=False):
     profiles, coverage, expansion = [], [], []
     for n in (1, 2):
         mask = masks[n]
@@ -32,9 +35,15 @@ def role_features(masks, max_fill=.90, exclude_bottom=True):
             values = np.argmax(mask, axis=0).astype(float)
         values[~seen] = np.nan
         valid = float(seen.mean()) if mask.mean() <= max_fill else 0.
-        binned = _bins(values)
+        binned = _bins(values, outer=aligned and n in (3, 4))
         profiles.append(binned)
-        coverage.append(min(valid, sum(v is not None for v in binned)/PROFILE_BINS))
+        bin_coverage = sum(v is not None for v in binned)/PROFILE_BINS
+        # 实测 ADC 档位会留下等距空行。跟随模式以有数据的高度区间为准，
+        # 同时要求有足够的原始行，避免把少数水平线判断为完整侧面。
+        if aligned and n in (3, 4) and valid >= .35:
+            coverage.append(bin_coverage)
+        else:
+            coverage.append(min(valid, bin_coverage))
     return {'expansion_pixels': expansion, 'profiles': profiles, 'coverage': coverage}
 
 
@@ -56,7 +65,11 @@ def judge_roles(features, settings):
         # 窄顶框两端可一直为空。固定空格无位置参考，不伪造高度，也不逐帧缩放。
         known = np.array([r is not None for r in reference])
         low, high = np.array([r if r is not None else (np.nan, np.nan) for r in reference]).T
-        if np.isfinite(values[known]).sum() < .6*known.sum():
+        missing = known & ~np.isfinite(values)
+        # 顶部局部凹陷会掉出窄顶框，不能只对仍能看到的格子计算误差。
+        crown_gap = (settings.height_anchor is not None and j >= 2
+                     and np.any(missing[1:] & missing[:-1]))
+        if crown_gap or np.isfinite(values[known]).sum() < .6*known.sum():
             bad.append(j+3)
             invalid.append(j+3)
             continue

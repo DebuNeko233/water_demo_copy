@@ -1,0 +1,122 @@
+"""自动标定不改变用户已保存的扩展边界、区域7或正常参考。"""
+from dataclasses import replace
+
+import cv2
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from sample_backend.main import create_app
+from sample_backend.services.collector_recording import HEADER, CollectorRecording
+from sample_backend.services.waveform_alignment import suggest_calibration
+from sample_backend.services.waveform_detection import (
+    WaveSettings, WaveformDetector, extract_trace, render_waveform_frame,
+)
+from sample_backend.services.waveform_profile import WaveProfile, WaveProfileStore
+from sample_backend.services.waveform_roles import learn_role_reference
+
+
+def frame(top=104, base=384, extra_width=0, notch=0):
+    image = np.zeros((480, 640, 3), np.uint8)
+    green = (0, 255, 0)
+    points = np.array([(128-extra_width, base), (178-extra_width, top),
+                       (280, top), (320, top+notch), (360, top),
+                       (462+extra_width, top), (512+extra_width, base)])
+    cv2.polylines(image, [points], False, green, 2)
+    cv2.line(image, (73, base), (567, base), green, 2)
+    return image
+
+
+def auto_detector():
+    image = frame()
+    proposal = suggest_calibration(extract_trace(image, WaveSettings()))
+    profile = WaveProfile(layout=proposal['layout'], settings={
+        'height_anchor': proposal['height_anchor'], 'ng_hold_s': 0, 'recover_hold_s': 0})
+    r = WaveformDetector(profile.layout, profile.settings).process(image, 0)
+    assert r['reason'] == 'REFERENCE_REQUIRED' and not r['baseline_bad']
+    reference = learn_role_reference([r['role_features']])
+    return WaveformDetector(profile.layout, replace(profile.settings, role_reference=reference))
+
+
+def test_tracking_and_preview_keep_fixed_horizontal_and_baseline_guard():
+    d = auto_detector()
+    layout = d.layout
+    assert layout.center_x == 320 and layout.baseline.y > 385
+    assert d.process(frame(), 0)['status'] == 'OK'
+    low = frame(top=215)
+    result = d.process(low, .04)
+    assert result['status'] == 'OK'
+    assert result['tracked_bounds'] == [214, 385]
+    assert result['active_rows'][0] == layout.top_y + 111
+    assert d.layout == layout
+    painted = render_waveform_frame(low, layout, result)
+    assert painted[result['active_rows'][0], 320].any()
+    assert not painted[layout.top_y, 320].any()
+    assert not low[result['active_rows'][0], 320].any()
+    assert {1, 2} <= set(d.process(frame(extra_width=28), .08)['bad_regions'])
+    down = d.process(frame(top=150, base=430), .12)
+    assert down['baseline_bad'] and 7 in down['bad_regions'] and down['status'] == 'NG'
+
+
+def test_notch_survives_tracking_and_no_learning_on_missing_trace():
+    d = auto_detector()
+    result = d.process(frame(notch=45), 0)
+    assert result['status'] == 'NG' and set(result['bad_regions']) & {5, 6}
+    for i, bad in enumerate([np.zeros_like(frame()), frame(top=382), frame(top=330)], 1):
+        result = d.process(bad, i*.04)
+        assert result['status'] == 'UNKNOWN' and result['reason'] == 'HEIGHT_UNAVAILABLE'
+        assert result['role_features'] is None and result['active_rows'] is None
+    assert d.process(frame(), .2)['status'] == 'OK'
+
+
+@pytest.mark.parametrize('mask', [np.zeros((480, 640), bool), np.ones((64, 64), bool),
+                                  np.eye(160, dtype=bool), np.ones((16, 10), bool)])
+def test_unreliable_picture_never_proposes_layout(mask):
+    assert suggest_calibration(mask) is None
+
+
+def test_snapshot_proposal_requires_confirmation_and_survives_restart(tmp_path, monkeypatch):
+    monkeypatch.setenv('APP_DATA_DIR', str(tmp_path))
+    with TestClient(create_app()) as c:
+        token = c.post('/api/users/setup', json={'password': 'AutoWave123'}).json()['admin_token']
+        auth = {'admin_token': token}
+        assert c.post('/api/video/source/save', json={**auth, 'source': {'kind': 'demo'}}).is_success
+        proposal = c.post('/api/video/snapshot', json=auth).json()['auto_calibration']
+        assert c.get('/api/waveform/profile').json()['layout'] is None
+        profile = {'layout': proposal['layout'], 'settings': {'height_anchor': proposal['height_anchor']}}
+        assert c.post('/api/waveform/profile/save', json={**auth, 'profile': profile}).is_success
+        assert WaveProfileStore().current().settings.height_anchor == tuple(proposal['height_anchor'])
+        session = c.post('/api/waveform/open', json={'detecting': True}).json()
+        assert session['frame']['result']['tracked_bounds'] == proposal['height_anchor']
+        profile['settings']['height_anchor'] = [100, 600]
+        assert c.post('/api/waveform/profile/save', json={**auth, 'profile': profile}).status_code == 422
+        assert c.get('/api/waveform/profile').json()['settings']['height_anchor'] == proposal['height_anchor']
+
+
+def test_zwraw_gate_precedes_auto_calibration(tmp_path, monkeypatch):
+    monkeypatch.setenv('APP_DATA_DIR', str(tmp_path))
+    # CH1 消隐，CH2 为 BEAM，CH3 为 SCAN。刚好等于阈值的干扰点应被排除。
+    y, x = np.where(frame()[:, :, 1] > 0)
+    data = np.column_stack([np.zeros(len(x)), (456-y)/432, (x-24)/592])
+    noise = np.column_stack([np.full(len(x), .2), np.full(len(x), .99), (x-24)/592])
+    data = np.vstack([data, noise]).astype('<f4')
+    path = tmp_path/'a.zwraw'
+    path.write_bytes(HEADER.pack(b'ZWRAW01\0', 1, 7, 3, 1, len(data)*4., 0, len(data),
+                                 0, bytes(8)) + data.tobytes())
+    for ttlb in ['X2', 'Y1', 'Y2']:
+        with pytest.raises(ValueError):
+            CollectorRecording(path, 'X2', 'Y1', ttlb)
+    with TestClient(create_app()) as c:
+        token = c.post('/api/users/setup', json={'password': 'GateWave123'}).json()['admin_token']
+        auth = {'admin_token': token}
+        source = dict(kind='csv', scan_channel='X2', beam_channel='Y1', ttlb_channel='X1',
+                      scan_min=0, scan_max=1, beam_min=0, beam_max=1)
+        saved = c.post('/api/video/source/save', json={**auth, 'source': source,
+                                                       'csv_path': str(path)}).json()['source']
+        snap = c.post('/api/video/snapshot', json=auth).json()
+        assert snap['auto_calibration']['height_anchor'] == [102, 386]
+        saved['ttlb_channel'] = ''
+        changed = c.post('/api/video/source/save', json={**auth, 'source': saved}).json()
+        assert changed['reference_invalidated']
+        snap = c.post('/api/video/snapshot', json=auth).json()
+        assert snap['auto_calibration']['height_anchor'][0] < 40

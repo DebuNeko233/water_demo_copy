@@ -146,3 +146,12 @@ Vue 组件
 - ZIP 包采用固定清单：`manifest.json`（格式和版本）、`stations/profile.json`（三个工位标定及 P3 喷头分组）、`stations/references/<id>.png`（所有无损参考图）、`detector/settings.json`（已批准的算法参数）。不包含管理员密码哈希、令牌、日志、视频源。
 - 导入先检查 ZIP 文件数量和大小、路径是否严格匹配参考 ID、标定格式、PNG 可解码性及图像尺寸，并在同目录写入暂存文件。校验通过后才替换配置目录及算法设置；后者失败时回滚原目录。导入成功会关闭旧的视频检测会话，界面重新选择标定后再启动。
 - 发行版标定位置为 `app.getPath('userData')/data/stations`，开发 Python 默认 `~/.python-electron-vue-sample/stations`；也可通过 `APP_DATA_DIR` 指定根目录。
+
+## 波形自动标定
+
+复用管理员接口和原检测结果，不增加 IPC 权限。
+
+- POST `/api/video/snapshot` 新增 `auto_calibration`。成功时包含标准七区 `layout` 和以原图像素计的 `height_anchor: [top_y, baseline_y]`，不可用时为 null。读取快照不会写配置。
+- POST `/api/waveform/profile/save` 在 `profile.settings.height_anchor` 保存锚点，例为 `[91,389]`。缺省或 null 表示固定框。自动标定需要合法区域7和图像内至少相隔24像素的两个锚点。
+- 检测结果中的 `tracked_bounds` 为当前顶部、基线行，`active_rows` 为实际绘制的顶部、分界和底部行。不可用时为 null。定位失败返回 `HEIGHT_UNAVAILABLE`，不输出可学习的轮廓特征。基线越界或采集连续性未验证时保留原有优先级。
+- 数据来源设置的 `ttlb_channel` 为空字符串时关闭门控。原生 ZWRAW 可选 X1、Y1、X2、Y2，映射物理 CH1–CH4，必须存在且与 SCAN、BEAM 不同，低于 0.2 V 有效。更换门控通道会使旧参考失效。

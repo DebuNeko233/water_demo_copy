@@ -13,7 +13,7 @@ BLOCK_FRAMES = 100_000
 
 
 class CollectorRecording:
-    def __init__(self, path, scan_channel='X1', beam_channel='Y1'):
+    def __init__(self, path, scan_channel='X1', beam_channel='Y1', ttlb_channel=''):
         self.path = Path(path)
         self.values = None
         try:
@@ -35,6 +35,9 @@ class CollectorRecording:
             channels = [name for i, name in enumerate(CHANNELS) if mask & (1 << i)]
             if scan_channel == beam_channel or scan_channel not in channels or beam_channel not in channels:
                 raise ValueError('请选择录制文件中存在的两个不同通道作为 SCAN 和 BEAM')
+            if ttlb_channel and (ttlb_channel not in channels or ttlb_channel in (scan_channel, beam_channel)):
+                raise ValueError('TTLB 必须是录制中独立于 SCAN、BEAM 的有效通道')
+            self.ttlb_column = channels.index(ttlb_channel) if ttlb_channel else None
             self.rate, self.frames, self.start_index = rate, frames, start
             self.columns = [channels.index(scan_channel), channels.index(beam_channel)]
             self.values = np.memmap(self.path, dtype='<f4', mode='r', offset=HEADER.size,
@@ -69,12 +72,13 @@ class CollectorRecording:
             self.values = None
 
 
-def copy_recording(source, target, scan_channel, beam_channel, start_s=0., duration_s=0.):
+def copy_recording(source, target, scan_channel, beam_channel, start_s=0., duration_s=0.,
+                   ttlb_channel=''):
     """先保存完整本地副本再验证；失败不替换原来的数据来源。"""
     source = Path(source)
     if not source.is_absolute() or source.suffix.lower() != '.zwraw' or not source.is_file():
         raise ValueError('请选择本机的 .zwraw 录制文件')
-    recording = CollectorRecording(source, scan_channel, beam_channel)
+    recording = CollectorRecording(source, scan_channel, beam_channel, ttlb_channel)
     try:
         recording.frame_range(start_s, duration_s)
     finally:
@@ -87,7 +91,7 @@ def copy_recording(source, target, scan_channel, beam_channel, start_s=0., durat
                 if total > MAX_RECORDING_BYTES:
                     raise ValueError('ZWRAW 文件超过 8 GB')
                 dst.write(block)
-        recording = CollectorRecording(target, scan_channel, beam_channel)
+        recording = CollectorRecording(target, scan_channel, beam_channel, ttlb_channel)
         try:
             recording.frame_range(start_s, duration_s)
             recording.validate_values()

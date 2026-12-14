@@ -29,7 +29,7 @@ class RawWaveCapture:
                     if 'zwraw' in saved.files and bool(saved['zwraw']):
                         self.recording = CollectorRecording(
                             data_directory() / 'video' / 'raw' / (source.raw_id + '.zwraw'),
-                            source.scan_channel, source.beam_channel)
+                            source.scan_channel, source.beam_channel, source.ttlb_channel)
                     else:
                         self.data = saved['data']
                     self.continuity_unverified = bool(saved['collector'])
@@ -91,6 +91,10 @@ class RawWaveCapture:
             end = min(offset + BLOCK_FRAMES, int(hi))
             points = (self.recording.values[offset:end, self.recording.columns].astype(np.float64)
                       if self.recording is not None else self.data[offset:end, 1:])
+            if self.recording is not None and self.recording.ttlb_column is not None:
+                # 现场 TTLB 低电平有效，只显示同一采样时刻的有效 XY 点。
+                ttl = self.recording.values[offset:end, self.recording.ttlb_column]
+                points = points[ttl < .2]
             inside = ((points[:, 0] >= s.scan_min) & (points[:, 0] <= s.scan_max)
                       & (points[:, 1] >= s.beam_min) & (points[:, 1] <= s.beam_max))
             points = points[inside]

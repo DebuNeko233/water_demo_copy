@@ -20,6 +20,14 @@ class WaveProfile(BaseModel):
     layout: WaveLayout | None = None
     settings: WaveSettings = Field(default_factory=lambda: WaveSettings(role_detection=True))
 
+    @model_validator(mode='after')
+    def validate_anchor(self):
+        anchor = self.settings.height_anchor
+        if anchor is not None and (not self.layout or not self.layout.baseline
+                                   or anchor[1] >= self.layout.height or anchor[1]-anchor[0] < 24):
+            raise ValueError('自动标定需要有效的顶部、基线和区域7')
+        return self
+
     @model_validator(mode='before')
     @classmethod
     def migrate_region_numbering(cls, raw):

@@ -9,7 +9,7 @@ import { useWaveformVideoStream } from './composables/useWaveformVideoStream'
 import { defaultLayout, validateLayout, withBaseline, rectangles, type WaveLayout } from './utils/waveform-layout.mjs'
 import { loadWaveProfile, loadWaveDefaults, saveWaveProfile, exportWaveArchive, importWaveArchive, type WaveProfile, type WaveSettings, type WaveDefaults } from './services/waveform-video'
 import { loadUserStatus, setupAdministrator, loginAdministrator, logoutAdministrator } from './services/user-management'
-import { publicVideoSource, adminVideoSource, saveVideoSource, cameraSnapshot, DEFAULT_VIDEO_SOURCE, type VideoSourceSettings, type VideoSourceStatus } from './services/video-source'
+import { publicVideoSource, adminVideoSource, saveVideoSource, cameraSnapshot, DEFAULT_VIDEO_SOURCE, type VideoSourceSettings, type VideoSourceStatus, type AutoCalibration } from './services/video-source'
 import brandIconUrl from './assets/brand-icon.ico?url'
 
 const d=useWaveformVideoStream()
@@ -32,6 +32,8 @@ const tab=ref<'source'|'detector'>('source')
 const snapshot=ref('')
 const snapshotTime=ref(0), snapshotDuration=ref(0)
 const layout=ref<WaveLayout|null>(null)
+const suggestion=ref<AutoCalibration|null>(null)
+const heightAnchor=ref<[number,number]|null>(null)
 const chartMode=ref<'entropy'|'symmetry'>('entropy')
 const workspace=ref<HTMLElement|null>(null)
 const defaultVideoRatio=1.8/2.8
@@ -88,7 +90,8 @@ const reason=computed(()=>{
   if(!r) return profile.value?.layout?'等待检测':'请管理员完成七区域标定'
   const parts=[]
   if(r.reason==='ACQUISITION_CONTINUITY_UNVERIFIED') parts.push('采集窗口连续性未验证，仅显示分区指标')
-  if(r.baseline_bad) parts.push('基线侵入 区域7')
+  if(r.baseline_bad) parts.push('基线越过区域7警戒线')
+  if(r.reason==='HEIGHT_UNAVAILABLE') parts.push('无法稳定定位顶部或基线，请检查波形和显示量程')
   if(r.reason==='REFERENCE_REQUIRED') parts.push(r.role_detection?'未建立正常轮廓参考':'未标定正常熵值范围')
   if(r.invalid_regions.length) parts.push('无有效波形：'+r.invalid_regions.map(n=>`区域${n}`).join('、'))
   const entropyBad=r.bad_regions.filter(n=>n!==7)
@@ -198,6 +201,7 @@ function beginModal(name:'settings'|'calibration'){
 }
 function closeModal(resume=true){
   snapshotVersion++;modal.value=null;draft.value=null;layout.value=null;snapshot.value=''
+  suggestion.value=null;heightAnchor.value=null
   defaults.value=null;usingDefaults.value=false
   if(resume&&resumeModal)d.play()
   resumeModal=false
@@ -216,24 +220,54 @@ async function getSnapshot(){
   try{
     const s=await cameraSnapshot(token.value,snapshotTime.value)
     if(v!==snapshotVersion||modal.value!=='calibration')return
+    suggestion.value=s.auto_calibration
     snapshot.value='data:image/jpeg;base64,'+s.jpeg_base64
     snapshotTime.value=s.time_s;snapshotDuration.value=s.duration_s
     if(!layout.value||layout.value.width!==s.width||layout.value.height!==s.height){
       const l=profile.value?.layout
-      layout.value=withBaseline(l&&l.width===s.width&&l.height===s.height?copy(l):defaultLayout(s.width,s.height))
+      if(l&&l.width===s.width&&l.height===s.height){
+        layout.value=withBaseline(copy(l))
+        heightAnchor.value=copy(profile.value?.settings.height_anchor??null)
+      }else{
+        layout.value=withBaseline(defaultLayout(s.width,s.height))
+        heightAnchor.value=null
+        useAutoLayout()
+      }
     }
-  }catch{if(v===snapshotVersion)message.value='无法读取标定画面，请检查数据来源'}
+  }catch{
+    if(v===snapshotVersion){
+      suggestion.value=null;snapshot.value=''
+      message.value='无法读取标定画面，请检查数据来源'
+    }
+  }
   finally{busy.value=false}
 }
-function resetLayout(){if(layout.value)layout.value=withBaseline(defaultLayout(layout.value.width,layout.value.height))}
+function useAutoLayout(){
+  const proposal=suggestion.value
+  if(!proposal||!validateLayout(proposal.layout)){
+    message.value='未可靠识别顶部和基线，已保留当前框。请核对通道与量程或手动标定。'
+    return
+  }
+  layout.value=copy(proposal.layout)
+  heightAnchor.value=copy(proposal.height_anchor)
+  message.value='已按当前画面定框。检测时跟随高度，区域7固定。请核对后保存。'
+}
+function resetLayout(){
+  if(layout.value)layout.value=withBaseline(defaultLayout(layout.value.width,layout.value.height))
+  heightAnchor.value=null
+  message.value='已恢复固定框，可拖动调整。'
+}
 async function applyCalibration(){
   if(!token.value||!profile.value||!layout.value||!validateLayout(layout.value)||busy.value)return
   const p=copy(profile.value)
-  if(!p.layout || JSON.stringify(rectangles(p.layout))!==JSON.stringify(rectangles(layout.value))){
+  if(!p.layout || JSON.stringify(rectangles(p.layout))!==JSON.stringify(rectangles(layout.value))
+      || JSON.stringify(p.layout.baseline)!==JSON.stringify(layout.value.baseline)
+      || JSON.stringify(p.settings.height_anchor)!==JSON.stringify(heightAnchor.value)){
     p.settings.entropy_ranges=[];p.settings.role_reference=[]
   }
   if(!layout.value.baseline || !window.confirm('请确认当前画面为正常波形，7 号框紧贴基线下方且框内没有绿色波形。'))return
   p.layout=copy(layout.value)
+  p.settings.height_anchor=copy(heightAnchor.value)
   const t=snapshotTime.value
   busy.value=true
   try{
@@ -312,6 +346,7 @@ function useNormalSamples(){
   if(recent.length<20||last.time_s-(recent[0]?.time_s??last.time_s)<1||recent.some(x=>!x.role_features||x.role_features.coverage.some(v=>v<.6))){
     message.value='需要最近至少 20 帧且跨越 1 秒的有效波形数据';return
   }
+  if(recent.some(x=>x.baseline_bad)){message.value='近期波形越过区域7，不能建立正常参考';return}
   if(recent.some(x=>x.role_features!.expansion_pixels.some(v=>v>=draft.value!.settings.expansion_min_pixels))){
     message.value='正常轨迹进入了 1/2 扩展区，请把两区内边界放到正常侧边之外，再重新采样';return
   }
@@ -463,7 +498,7 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
           <div class="panel-heading"><span class="panel-title">区域7</span></div>
           <div class="wave-metric-grid">
             <div class="wave-metric" style="grid-column:span 2" :class="{bad:result?.baseline_bad,invalid:result?.invalid_regions.includes(7)}">
-              <span>{{!profile?.layout?.baseline?'未标定':result?.baseline_pixels==null?'未检测':result.baseline_bad?'波形进入框内':'未越界'}}</span>
+              <span>{{!profile?.layout?.baseline?'未标定':result?.baseline_pixels==null?'未检测':result.baseline_bad?'基线越界':'未越界'}}</span>
               <b>{{result?.baseline_pixels ?? '--'}} px</b>
             </div>
           </div>
@@ -516,7 +551,14 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
           <button class="btn btn-muted" :disabled="busy" @click="getSnapshot">刷新画面</button>
         </div>
         <div v-if="message" class="wave-modal-message">{{message}}</div>
-        <div class="modal-footer"><span>1–2 扩展 · 3–4 两侧 · 5–6 顶端 · 7 基线</span><div><button class="btn btn-muted" :disabled="busy||!layout" @click="resetLayout">重置</button><button class="btn btn-primary" :disabled="busy||!layout||!snapshot" @click="applyCalibration">保存标定</button></div></div>
+        <div class="modal-footer">
+          <span>{{heightAnchor?'高度跟随 · 区域7固定':'固定标定'}} · 可手动微调</span>
+          <div>
+            <button class="btn btn-muted" :disabled="busy||!snapshot" @click="useAutoLayout">自动标定</button>
+            <button class="btn btn-muted" :disabled="busy||!layout" @click="resetLayout">重置</button>
+            <button class="btn btn-primary" :disabled="busy||!layout||!snapshot" @click="applyCalibration">保存标定</button>
+          </div>
+        </div>
       </section>
     </div>
     <div v-if="modal==='settings'&&isAdmin" class="modal-mask">
@@ -543,6 +585,7 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
             <div class="wave-setting-grid">
               <label>SCAN 通道<select v-model="sourceDraft.scan_channel"><option v-for="(ch,i) in ['X1','Y1','X2','Y2']" :key="ch" :value="ch">CH{{i+1}} ({{ch}})</option></select></label>
               <label>BEAM 通道<select v-model="sourceDraft.beam_channel"><option v-for="(ch,i) in ['X1','Y1','X2','Y2']" :key="ch" :value="ch">CH{{i+1}} ({{ch}})</option></select></label>
+              <label>ZWRAW 消隐（低于 0.2 V 有效）<select v-model="sourceDraft.ttlb_channel"><option value="">关闭</option><option v-for="(ch,i) in ['X1','Y1','X2','Y2']" :key="ch" :value="ch">TTLB · CH{{i+1}}</option></select></label>
             </div>
             <p class="data-label">通道映射用于 ZWRAW 及采集 CSV，更改后需重选文件；采集数据使用 V，三列 CSV 保留输入单位。</p>
           </template>

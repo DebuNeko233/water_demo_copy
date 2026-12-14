@@ -1,4 +1,6 @@
 /** Backend-owned video selection. Only admins may edit camera endpoints. */
+import type { WaveLayout } from '../utils/waveform-layout.mjs'
+
 export type VideoSourceKind = 'file' | 'rtsp' | 'usb' | 'demo' | 'csv'
 
 export interface VideoSourceSettings {
@@ -16,6 +18,7 @@ export interface VideoSourceSettings {
   beam_max: number
   scan_channel: 'X1'|'Y1'|'X2'|'Y2'
   beam_channel: 'X1'|'Y1'|'X2'|'Y2'
+  ttlb_channel: ''|'X1'|'Y1'|'X2'|'Y2'
   raw_id: string
   raw_collector: boolean
   file_path: string
@@ -33,7 +36,7 @@ export const DEFAULT_VIDEO_SOURCE: VideoSourceSettings = {
   demo_case: 'normal', demo_seed: 42, demo_duration: 6, demo_sample_rate: 20000,
   recording_start_s: 0, recording_duration_s: 0,
   raw_window_s: .5, scan_min: -3, scan_max: 3, beam_min: -.2, beam_max: 2.2,
-  scan_channel: 'X1', beam_channel: 'Y1', raw_id: '', raw_collector: false,
+  scan_channel: 'X1', beam_channel: 'Y1', ttlb_channel: '', raw_id: '', raw_collector: false,
   kind: 'file', file_path: '', rtsp_url: '', usb_index: 0,
 }
 
@@ -54,7 +57,13 @@ export function saveVideoSource(source: VideoSourceSettings, adminToken: string,
   })
 }
 
+export interface AutoCalibration {
+  layout: WaveLayout
+  height_anchor: [number, number]
+}
+
 export interface CameraSnapshot {
+  auto_calibration: AutoCalibration | null
   width: number
   height: number
   jpeg_base64: string

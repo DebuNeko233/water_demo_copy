@@ -1,6 +1,7 @@
 /** Reuse the secure desktop HTTP bridge; no video pixels travel back into Python. */
 import type { WaveLayout } from '../utils/waveform-layout.mjs'
 export interface WaveSettings {
+  height_anchor: [number, number] | null
   role_detection: boolean
   role_reference: ([number, number] | null)[][]
   expansion_min_pixels: number
@@ -38,6 +39,8 @@ export interface WaveHistory {
   symmetry: (number|null)[]
 }
 export interface WaveResult extends WaveHistory {
+  tracked_bounds?: [number, number] | null
+  active_rows?: [number, number, number] | null
   role_detection: boolean
   role_scores: (number|null)[]
   role_features: { expansion_pixels: number[]; profiles: (number|null)[][]; coverage: number[] } | null
