@@ -23,11 +23,11 @@
 
 | 用户需求 | 应修改的最小范围 |
 | --- | --- |
-| 修改菜单、页面 | `src/renderer/src/navigation.ts`、`App.vue`、`views/`、`components/` |
-| 前端 HTTP 接口 | `src/renderer/src/services/backend-api.ts`，对应的 Python `api/` 与 `services/` |
+| 修改菜单、页面 | `src/renderer/src/WaveformMonitor.vue`、`components/` |
+| 前端 HTTP 接口 | `src/renderer/src/services/waveform-video.ts`，对应的 Python `api/` 与 `services/` |
 | Python 算法、后台任务 | `backend/src/sample_backend/services/`，并在 `api/` 暴露接口 |
 | WebSocket 事件 | `services/event_hub.py`、Python 业务 Service、前端 `composables/` |
-| 新桌面权限 | `src/main/index.ts`、`src/preload/index.ts`、`src/shared/bridge.ts`、`services/desktop.ts` |
+| 新桌面权限 | `src/main/index.ts`、`src/preload/index.ts`、`src/shared/bridge.ts` |
 | uv 自动引导 / 校验 | `scripts/uv-bootstrap.mjs`、`scripts/tests/uv-bootstrap.test.mjs`；见 [引导指南](docs/uv-bootstrap.md) |
 | 改 Python 版本或依赖 | `backend/.python-version`、`backend/pyproject.toml`（本地 `backend/uv.lock` 不提交） |
 | 打包路径、便携目录 | `scripts/build.mjs`、`electron-builder.yml`、`src/main/backend-manager.ts` |
