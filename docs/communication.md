@@ -160,6 +160,32 @@ Vue 组件
 
 管理员在数据来源中选择本机录制文件。沿用 `getPathForFile` 和受限 HTTP 桥，只传路径与所选分段名。
 
-- POST `/api/video/source/recording-info` 接收 `{admin_token, path, part?, manual_channels?}`。选择 `metadata.json` 后默认预览首段，可指定 `part`，例如 `part_0002.zwraw`。直接选择原生文件时只预览该文件。返回 `parts`、`part`、`channels`、`rate_hz`、`duration_s`、`mapping` 和 `ranges`。无可靠自动映射时 `mapping` 为 null，冲突返回 422。预览只读 JSON 和文件头。
+- POST `/api/video/source/recording-info` 接收 `{admin_token, path, part?, manual_channels?}`。选择 `metadata.json` 后默认预览首段，可指定 `part`，例如 `part_0002.zwraw`。直接选择原生文件时只预览该文件。返回 `parts`、`part`、`channels`、`rate_hz`、`duration_s`、`mapping` 和 `ranges`。无可靠自动映射时 `mapping` 为 null，冲突返回 422。单段预览只读 JSON 和文件头。整次录制还会核对所有分段与可选的采集索引。
 - POST `/api/video/source/save` 保留 `source.kind="csv"` 和 `csv_path`，增加 `recording_part` 和 `manual_channels`。保存时重新解析映射。显式设置的坐标范围优先，未提供的轴采用元数据建议范围。手动匹配时使用 `source` 中的通道，直接选择原生文件可以跳过同目录配置。选择清单时始终验证分段和头部。
 - JSON 单文件最多 2 MiB。清单分段只接受同目录中由 `part_`、数字和 `.zwraw` 构成的文件名，拒绝重复项、路径跳转和链接。验证采样率、通道掩码、首采样索引和帧数。三路映射成功不代表跨触发窗口的连续性已验证。
+
+## 原始采样统计
+
+预览整次录制时将 `part` 设为 `"*"`，保存时将 `recording_part` 设为 `"*"`。只适用于 metadata.json。预览返回的 `duration_s` 是整次录制的样本数除以采样率。旧请求缺省仍选择首段。录制清单中的物理通道、采样率、起始序号、长度必须匹配，分段之间的会话开始时间须相同。完整索引的结构为 8 字节 ZWIDX01 加尾零的文件标志，随后为小端 uint64 三元组，依次记录全局起点、长度、主机完成时间（Unix 毫秒）。没有索引的采集数据不估算周期。
+
+检测开启后，原始来源的 open、next、seek 以及批内 samples 的结果增加可选 `signal`。原有视频结果不含该字段。导出 CSV 末尾追加同名列，空值表示缺少依据。
+
+| 字段 | 定义 |
+| --- | --- |
+| start_index, samples | 当前新增采样的全局起点和行数。按半开区间切分，顺序回放不重计 |
+| valid, outside, mean_scan, mean_beam | 门控通过行数、其中超出形态视野的行数、门控通过的两路均值 |
+| triggers, host_first_ms, host_last_ms | 本步相交的触发窗数量与首末窗的主机完成时刻。一个触发窗可跨步，数量不可跨步直接求和 |
+| rail_samples | HT6004BX 有量程信息时，按标称换算触及 ADC 端点的行数 |
+| periods, period_s | 同一触发窗和分析步内 SCAN 带滞回上穿零点的间距个数及中位数（秒）。模拟与普通 CSV 使用连续时间轴。没有足够上穿时周期为空 |
+| geometry_start, geometry_samples, peak_hits | 七区前向形态窗全局起点、行数、单格命中峰值。离线形态窗可能包含本步之后的点 |
+| geometry_updated | 是否产生新的形态判断。尾部为 false 时保留上次形态结论与时长，学习和历史不重复计入 |
+
+示例请求可分别向 `/api/video/source/recording-info` 与 `/api/video/source/save` 发送以下对象。
+
+```json
+{"admin_token":"<token>","path":"D:/record/metadata.json","part":"*"}
+```
+
+```json
+{"admin_token":"<token>","csv_path":"D:/record/metadata.json","recording_part":"*","source":{"kind":"csv","recording_start_s":0,"recording_duration_s":0}}
+```

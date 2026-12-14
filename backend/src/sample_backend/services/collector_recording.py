@@ -19,13 +19,14 @@ class RecordingHeader:
     rate: float
     start: int
     frames: int
+    unix_ms: int
 
     @property
     def channels(self):
         return [name for i, name in enumerate(CHANNELS) if self.mask & (1 << i)]
 
 
-def read_header(path):
+def read_header(path, *, session=False):
     """预览只读文件头，通道角色要等元数据解析完成后才能确定。"""
     path = Path(path)
     if not path.is_absolute() or path.suffix.lower() != '.zwraw' or not path.is_file():
@@ -36,27 +37,28 @@ def read_header(path):
             raise ValueError('ZWRAW 文件不完整或超过 8 GB')
         with path.open('rb') as stream:
             header = stream.read(HEADER.size)
-        magic, version, mask, count, kind, rate, start, frames, _, _ = HEADER.unpack(header)
+        magic, version, mask, count, kind, rate, start, frames, unix_ms, _ = HEADER.unpack(header)
         if (magic != b'ZWRAW01\0' or version != 1 or kind != 1
                 or mask < 1 or mask > 15 or count != mask.bit_count()):
             raise ValueError('不支持或损坏的 Wave Collector 录制文件头')
-        if not math.isfinite(rate) or rate <= 0 or frames < 100:
+        if not math.isfinite(rate) or rate <= 0 or frames < (1 if session else 100):
             raise ValueError('录制采样率无效或不足 100 帧')
         if not 0 < frames / rate <= 86400:
             raise ValueError('录制时长须大于 0 且不超过 24 小时')
         if size != HEADER.size + frames * count * 4:
             raise ValueError('录制文件未结束或已截断，请先在采集端停止录制')
-        return RecordingHeader(mask, rate, start, frames)
+        return RecordingHeader(mask, rate, start, frames, unix_ms)
     except (OSError, struct.error) as exc:
         raise ValueError('无法读取完整的 Wave Collector 录制文件') from exc
 
 
 class CollectorRecording:
-    def __init__(self, path, scan_channel='X1', beam_channel='Y1', ttlb_channel=''):
+    def __init__(self, path, scan_channel='X1', beam_channel='Y1', ttlb_channel='', *, session=False):
         self.path = Path(path)
         self.values = None
         try:
-            header = read_header(self.path)
+            header = read_header(self.path, session=session)
+            self.header = header
             channels = header.channels
             if scan_channel == beam_channel or scan_channel not in channels or beam_channel not in channels:
                 raise ValueError('请选择录制文件中存在的两个不同通道作为 SCAN 和 BEAM')
@@ -72,18 +74,7 @@ class CollectorRecording:
             raise ValueError('无法读取完整的 Wave Collector 录制文件') from exc
 
     def frame_range(self, start_s=0., duration_s=0.):
-        if (not math.isfinite(start_s) or not math.isfinite(duration_s)
-                or start_s < 0 or duration_s < 0):
-            raise ValueError('分段起始时间和时长须为非负数')
-        total_s = self.frames / self.rate
-        if start_s >= total_s:
-            raise ValueError('起始时间超出录制时长')
-        lo = math.ceil(start_s * self.rate - 1e-7)
-        hi = self.frames if duration_s == 0 or duration_s >= total_s - start_s else min(
-            self.frames, math.ceil((start_s + duration_s) * self.rate - 1e-7))
-        if hi - lo < 100:
-            raise ValueError('查看范围超出录制时长或不足 100 帧，请调整起始时间和时长')
-        return lo, hi
+        return frame_range(self.frames, self.rate, start_s, duration_s)
 
     def validate_values(self):
         # 分块检查所有通道，临时内存与录制长度无关。
@@ -125,3 +116,18 @@ def copy_recording(source, target, scan_channel, beam_channel, start_s=0., durat
     except (OSError, ValueError):
         Path(target).unlink(missing_ok=True)
         raise
+
+
+def frame_range(frames, rate, start_s, duration_s):
+    if (not math.isfinite(start_s) or not math.isfinite(duration_s)
+            or start_s < 0 or duration_s < 0):
+        raise ValueError('分段起始时间和时长须为非负数')
+    total_s = frames / rate
+    if start_s >= total_s:
+        raise ValueError('起始时间超出录制时长')
+    lo = math.ceil(start_s * rate - 1e-7)
+    hi = frames if duration_s == 0 or duration_s >= total_s - start_s else min(
+        frames, math.ceil((start_s + duration_s) * rate - 1e-7))
+    if hi - lo < 100:
+        raise ValueError('查看范围超出录制时长或不足 100 帧，请调整起始时间和时长')
+    return lo, hi

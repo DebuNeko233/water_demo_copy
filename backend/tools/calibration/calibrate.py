@@ -26,16 +26,7 @@ _ROLE_CACHE = {}  # 只复用同一批帧、同一包络参考下的误差；不
 
 
 def capture(data):
-    # 只绕开磁盘加载，read() 完整复用产品的固定坐标、窗口、散点膨胀算法。
-    cap = RawWaveCapture.__new__(RawWaveCapture)
-    cap.recording = None
-    cap.source = SOURCE
-    cap.data = data
-    cap.duration_s = float(len(data)*(data[1, 0]-data[0, 0]))
-    cap.frame_count = round(cap.duration_s*cap.fps)
-    cap.index = 0
-    cap.opened = True
-    return cap
+    return RawWaveCapture(SOURCE, calibration_data=data)
 
 
 def features(case, out, verify_settings=None, layout=LAYOUT):
@@ -47,7 +38,7 @@ def features(case, out, verify_settings=None, layout=LAYOUT):
     for i in range(cap.frame_count):
         ok, frame = cap.read()
         assert ok
-        rows.append(detector.process(frame, i/cap.fps))
+        rows.append(detector.process(frame, i/cap.fps, trace_mask=cap.pipeline.trace))
     result = {'case': case.metadata(), 'frames': rows}
     if verify_settings is None:
         path.write_text(json.dumps(result, separators=(',', ':')))

@@ -1,12 +1,14 @@
 # ZeboVision 注入机波形检测系统
 
-基于 Electron + Vue 3 + TypeScript + Python FastAPI + OpenCV 的桌面应用。保留原来的单一主界面、七区域标定和检测流程，支持在系统设置中选择模拟 SCAN/BEAM、导入 CSV、本地视频、RTSP 或 USB 来源。
+基于 Electron + Vue 3 + TypeScript + Python FastAPI + OpenCV 的桌面应用。保留原来的单一主界面、七区域标定和检测流程，支持在系统设置中选择模拟 SCAN/BEAM、导入 CSV、ZWRAW 录制、本地视频、RTSP 或 USB 来源。
 
 ## 使用原始 SCAN/BEAM 数据
 
 登录管理员 → 系统设置/数据来源 → 模拟 SCAN/BEAM 或导入 CSV → 区域标定 → 开始检测。用已确认正常的数据在设置的检测参数页建立熵值参考，再切换待测数据。原来的结果卡片、播放/暂停、进度条、停止检测和导出结果继续使用。标题栏没有单独模式切换，所有新增参数放在设置中。
 
 内置 13 个可复现模拟场景，明确标为非实测数据。支持 [Wave Collector](https://github.com/DebuNeko233/wave_collector) 的 `zhuru-wave-v1` CSV，默认 CH1 → SCAN、CH2 → BEAM，支持通道修改和 V/mV 换算。采集格式连续性未验证时，在同一画面显示分区指标，总体状态为 UNKNOWN。
+
+在数据来源选择 Wave Collector 的 `metadata.json`，可选择“整次录制”或单个分段。继续支持直接导入 `.zwraw`。采集窗口索引只用于识别触发边界，连续性未验证时总体状态保持 UNKNOWN。
 
 详见 [SCAN/BEAM 接入说明](docs/raw-scan-beam.md)。
 
@@ -24,7 +26,7 @@
 Windows x64，Node.js 22+，pnpm。原有 uv 自动引导和独立 Python 运行机制保留。
 
 ~~~powershell
-git clone -b feature/raw-scan-beam-demo https://github.com/DebuNeko233/water_demo_copy.git
+git clone -b refactor/waveform-data-pipeline https://github.com/DebuNeko233/water_demo_copy.git
 cd water_demo_copy
 pnpm install
 pnpm dev

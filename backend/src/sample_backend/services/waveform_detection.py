@@ -179,8 +179,12 @@ class WaveformDetector:
         self.bad_since = None
         self.good_since = None
 
-    def process(self, frame, time_s):
-        if frame.shape != (self.layout.height, self.layout.width, 3) or frame.dtype != np.uint8:
+    def process(self, frame, time_s, *, trace_mask=None):
+        size = self.layout.height, self.layout.width
+        if trace_mask is not None:
+            if trace_mask.shape != size or trace_mask.dtype != bool:
+                raise ValueError('Invalid geometry mask')
+        elif frame.shape != (*size, 3) or frame.dtype != np.uint8:
             raise ValueError("Frame must be source-sized uint8 BGR")
         if not math.isfinite(time_s) or time_s < 0 or (
                 self.last_time is not None and time_s <= self.last_time):
@@ -193,15 +197,17 @@ class WaveformDetector:
         layout = self.layout
         tracking_lost = False
         bounds = None
+        full_trace = trace_mask
         if cfg.height_anchor is not None:
-            full_trace = extract_trace(frame, cfg)
+            if full_trace is None:
+                full_trace = extract_trace(frame, cfg)
             bounds = locate_trace(full_trace)
             tracked = follow_height(layout, cfg.height_anchor, bounds)
             tracking_lost = tracked is None
             layout = tracked or layout
         rects = layout.rectangles()
         c, o, t, b = layout.center_x, layout.outer_half_width, layout.top_y, layout.bottom_y
-        trace = (full_trace[t:b, c-o:c+o] if cfg.height_anchor is not None
+        trace = (full_trace[t:b, c-o:c+o] if full_trace is not None
                  else extract_trace(frame[t:b, c-o:c+o], cfg))
         masks, entropy, pixels, valid = {}, [], [], []
         for n, (x0, y0, x1, y1) in rects.items():
@@ -228,7 +234,10 @@ class WaveformDetector:
             # 熵与整幅镜像对称性保留作辅助显示，不再代替各区的具体分工。
             bad_regions, bad_pairs, invalid_regions = role_bad, [], role_invalid
         roi = self.layout.baseline
-        baseline_pixels = count_baseline_intrusion(frame, roi, cfg) if roi is not None else None
+        if roi is not None and trace_mask is not None:
+            baseline_pixels = int(trace_mask[roi.y:roi.y+roi.height, roi.x:roi.x+roi.width].sum())
+        else:
+            baseline_pixels = count_baseline_intrusion(frame, roi, cfg) if roi is not None else None
         baseline_bad = baseline_pixels is not None and baseline_pixels >= cfg.baseline_min_pixels
         # 当基线整个跳过窄警戒区时，仍然能确认下移。
         if bounds is not None and roi and bounds[1] >= roi.y + roi.height:

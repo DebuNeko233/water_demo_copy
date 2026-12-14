@@ -330,6 +330,7 @@ class PythonVideoStream:
         if not self._cap.set(cv2.CAP_PROP_POS_FRAMES, index) and index != 0:
             raise InvalidFrame('Video decoder does not support seeking')
         self._next_index = index
+        self._live_overlay_result = None
         # User-requested seek is a new inspection segment; restart exactly
         # as when main1_chn.py constructs a fresh WaterDetector.
         self._candidate_stage = None
@@ -412,6 +413,8 @@ class PythonVideoStream:
         if packet is None:
             return {'ended': True}
         start_preview = time.perf_counter()
+        if self._last_raw_frame is None:
+            self._last_raw_frame = self._cap.preview()
         packet['jpeg_base64'] = self._encode_preview(
             self._last_raw_frame, self._detector, self._live_overlay_result)
         packet['performance'] = {
@@ -526,13 +529,16 @@ class PythonVideoStream:
     def _next_locked(self, with_preview: bool = True) -> dict:
         assert self._cap is not None
         started = time.perf_counter()
-        if self._probe_frame is not None:
+        raw_batch = not with_preview and self._mode == 'waveform' and hasattr(self._cap, 'advance')
+        if raw_batch:
+            ok, frame = self._cap.advance(), None
+        elif self._probe_frame is not None:
             frame = self._probe_frame
             self._probe_frame = None
             ok = True
         else:
             ok, frame = self._cap.read()
-        if not ok or frame is None:
+        if not ok or (frame is None and not raw_batch):
             return {'ended': True}
         self._last_raw_frame = frame
         decoded_at = time.perf_counter()
@@ -599,18 +605,31 @@ class PythonVideoStream:
     def _waveform_packet(self, frame, t, index, started, decoded_at, with_preview):
         """Use the same capture, backpressure and JPEG transport for six-ROI inference."""
         data = None
+        summary = getattr(self._cap, 'summary', None)
         if self._detecting:
             assert isinstance(self._detector, WaveformDetector)
-            try:
-                data = self._detector.process(frame, t)
-                if getattr(self._cap, 'continuity_unverified', False):
-                    data.update(status='UNKNOWN', reason='ACQUISITION_CONTINUITY_UNVERIFIED', abnormal_run_s=0.0)
-            except ValueError as exc:
-                raise InvalidFrame(str(exc)) from exc
-            self._history.append({'time_s': t, 'entropy': data['entropy'],
-                                  'symmetry': data['symmetry']})
-            while self._history and self._history[0]['time_s'] < t - 5.0:
-                self._history.popleft()
+            # 最后一个完整形态窗可以继续展示，但不能再次推进报警时长和学习历史。
+            if summary and not summary['geometry_updated'] and self._live_overlay_result is not None:
+                data = dict(self._live_overlay_result, time_s=t)
+            else:
+                try:
+                    if summary:
+                        data = self._detector.process(frame, t, trace_mask=self._cap.pipeline.trace)
+                        summary['geometry_updated'] = True
+                    else:
+                        data = self._detector.process(frame, t)
+                    if getattr(self._cap, 'continuity_unverified', False):
+                        data.update(status='UNKNOWN', reason='ACQUISITION_CONTINUITY_UNVERIFIED',
+                                    abnormal_run_s=0.0)
+                        self._detector.reset()
+                except ValueError as exc:
+                    raise InvalidFrame(str(exc)) from exc
+                self._history.append({'time_s': t, 'entropy': data['entropy'],
+                                      'symmetry': data['symmetry']})
+                while self._history and self._history[0]['time_s'] < t - 5.0:
+                    self._history.popleft()
+            if summary:
+                data['signal'] = summary
         self._live_overlay_result = data
         result = (dict(data) if data is not None else {
             'role_detection': self._detector.settings.role_detection,

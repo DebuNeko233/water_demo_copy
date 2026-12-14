@@ -38,7 +38,26 @@ export interface WaveHistory {
   entropy: (number|null)[]
   symmetry: (number|null)[]
 }
+export interface SignalSummary {
+  start_index: number
+  samples: number
+  valid: number
+  outside: number
+  mean_scan: number | null
+  mean_beam: number | null
+  triggers: number | null
+  host_first_ms: number | null
+  host_last_ms: number | null
+  rail_samples: number | null
+  periods: number
+  period_s: number | null
+  geometry_start: number
+  geometry_samples: number
+  peak_hits: number
+  geometry_updated: boolean
+}
 export interface WaveResult extends WaveHistory {
+  signal?: SignalSummary
   tracked_bounds?: [number, number] | null
   active_rows?: [number, number, number] | null
   role_detection: boolean

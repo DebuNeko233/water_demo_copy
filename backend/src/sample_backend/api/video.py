@@ -171,6 +171,7 @@ def camera_snapshot(req: VideoSnapshotInput, request: Request) -> dict:
     try:
         request.app.state.user_access.require_admin(req.admin_token)
         source = request.app.state.video_source.current()
+        trace = None
         duration_s = 0.0
         time_s = 0.0
         if source.kind not in ('rtsp', 'usb'):
@@ -188,6 +189,8 @@ def camera_snapshot(req: VideoSnapshotInput, request: Request) -> dict:
                 if not ok or frame is None:
                     raise InvalidFrame('所选视频帧不可读取')
                 time_s = frame_index / fps
+                if hasattr(cap, "pipeline"):
+                    trace = cap.pipeline.trace
             finally:
                 cap.release()
         else:
@@ -199,7 +202,7 @@ def camera_snapshot(req: VideoSnapshotInput, request: Request) -> dict:
         if not ok:
             raise InvalidFrame('摄像头画面编码失败')
         settings = request.app.state.waveform_profile.current().settings
-        suggestion = (suggest_calibration(extract_trace(frame, settings))
+        suggestion = (suggest_calibration(trace if trace is not None else extract_trace(frame, settings))
                       if max(width, height) <= 4096 else None)
         return {'width': width, 'height': height, 'auto_calibration': suggestion,
                 'duration_s': duration_s, 'time_s': time_s,

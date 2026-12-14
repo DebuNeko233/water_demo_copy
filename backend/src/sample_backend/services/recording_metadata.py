@@ -4,8 +4,10 @@ import math
 from pathlib import Path
 import re
 
+import numpy as np
+
 from .collector_csv import CHANNELS
-from .collector_recording import read_header
+from .collector_recording import read_header, BLOCK_FRAMES
 
 MAX_JSON_BYTES = 2 * 1024 * 1024
 ROLES = {'scan_channel': ('X', 'SCAN'), 'beam_channel': ('Y', 'BEAM'),
@@ -108,6 +110,63 @@ def _display_ranges(display):
     return ranges
 
 
+def session_headers(path, metadata):
+    entries = _segments(metadata)
+    first = None
+    headers = []
+    expected = 0
+    for name, entry in entries.items():
+        file = path.with_name(name)
+        if file.is_symlink():
+            raise ValueError('分段不能是链接')
+        h = read_header(file, session=True)
+        first = first or h
+        if (h.start != expected or h.start != entry.get('start_index')
+                or h.frames != entry.get('frames') or h.mask != metadata.get('channel_mask')
+                or h.rate != first.rate or h.unix_ms != first.unix_ms):
+            raise ValueError('会话分段不匹配、乱序、重叠或缺失')
+        headers.append((file, h))
+        expected += h.frames
+    rate = metadata.get('actual_rate_hz')
+    if (type(rate) not in (float, int) or not 0 < rate < 1e15
+            or not math.isclose(first.rate, rate, rel_tol=1e-6)
+            or expected != metadata.get('total_frames', expected)
+            or expected < 100 or expected / first.rate > 86400):
+        raise ValueError('会话采样率、总帧数或时长无效')
+    return headers, expected
+
+
+def capture_index(path, frames):
+    if path.is_symlink():
+        raise ValueError('采集索引不能是链接')
+    if not path.exists():
+        return None
+    if type(frames) is not int or not 0 < frames < 2**63:
+        raise ValueError('采集索引需要录制总帧数')
+    size = path.stat().st_size
+    if not path.is_file() or size < 32 or (size-8) % 24 or (size-8)//24 > frames:
+        raise ValueError('采集索引长度异常')
+    with path.open('rb') as stream:
+        if stream.read(8) != b'ZWIDX01\0':
+            raise ValueError('采集索引版本不支持')
+    index = np.memmap(path, dtype='<u8', mode='r', offset=8, shape=((size-8)//24, 3))
+    expected = 0
+    try:
+        for offset in range(0, len(index), BLOCK_FRAMES):
+            piece = index[offset:offset+BLOCK_FRAMES]
+            start, count = piece[:, 0], piece[:, 1]
+            if (int(start[0]) != expected or np.any(count == 0) or np.any(count > frames)
+                    or np.any(start > frames-count) or np.any(start[1:] != start[:-1]+count[:-1])):
+                raise ValueError('采集窗口索引缺失或重叠')
+            expected = int(start[-1]) + int(count[-1])
+        if expected != frames:
+            raise ValueError('采集索引未覆盖整次录制')
+        return index
+    except Exception:
+        index._mmap.close()
+        raise
+
+
 def inspect_recording(selected, part=None, *, manual=False):
     """预览和保存使用相同解析逻辑。直接选清单时仅允许选择清单中的本地分段。"""
     path = Path(selected)
@@ -117,11 +176,19 @@ def inspect_recording(selected, part=None, *, manual=False):
     meta_path = path if manifest else path.with_name('metadata.json')
     display_path = path.with_name('crt_display_settings.json')
     metadata, parts, display = {}, {}, {}
+    whole = part == '*'
+    if part is not None and not manifest:
+        raise ValueError('指定分段或整次录制需要选择 metadata.json')
     if manifest or (not manual and meta_path.exists()):
         metadata = _json(meta_path)
         parts = _segments(metadata)
         if manifest:
-            name = part if part is not None else next(iter(parts))
+            if whole:
+                _, total = session_headers(path, metadata)
+                ix = capture_index(path.with_name('capture_index.bin'), total)
+                if ix is not None:
+                    ix._mmap.close()
+            name = part if part is not None and not whole else next(iter(parts))
             if name not in parts:
                 raise ValueError('分段不在当前录制清单中')
             path = path.with_name(name)
@@ -129,7 +196,7 @@ def inspect_recording(selected, part=None, *, manual=False):
                 raise ValueError('录制分段不能是链接')
         if path.name not in parts:
             raise ValueError('所选文件与同目录 metadata.json 不匹配')
-    header = read_header(path)
+    header = read_header(path, session=whole)
     if metadata:
         entry = parts[path.name]
         rate = metadata.get('actual_rate_hz')
@@ -141,8 +208,8 @@ def inspect_recording(selected, part=None, *, manual=False):
         display = _json(display_path)
     mapping = None if manual else _mapping(header, metadata, display)
     return path, {
-        'parts': list(parts) if manifest else [], 'part': path.name,
-        'rate_hz': header.rate, 'duration_s': header.frames/header.rate,
+        'parts': list(parts) if manifest else [], 'part': '*' if whole else path.name,
+        'rate_hz': header.rate, 'duration_s': (total if whole else header.frames)/header.rate,
         'channels': header.channels, 'mapping': mapping,
         'ranges': _display_ranges(display) if mapping else {},
     }

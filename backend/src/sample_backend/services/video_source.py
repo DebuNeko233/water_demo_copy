@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from sample_backend.core.config import data_directory
 from .water_session import InvalidFrame
+from .recording_session import RecordingSession, save_recording, discard_recording
 
 
 class VideoSourceSettings(BaseModel):
@@ -114,7 +115,6 @@ class VideoSourceStore:
                     try:
                         if csv_path is not None and (Path(csv_path).suffix.lower() == '.zwraw'
                                                      or Path(csv_path).name.lower() == 'metadata.json'):
-                            from .collector_recording import copy_recording
                             from .recording_metadata import inspect_recording
                             # 保存时重新核对头部，避免使用另一个文件的通道预览。
                             recording, info = inspect_recording(csv_path, recording_part, manual=manual_channels)
@@ -127,9 +127,9 @@ class VideoSourceStore:
                                         updates.update({key: info['ranges'][key] for key in keys})
                                 settings = settings.model_copy(update=updates)
                             recording_copy = directory / (raw_id + '.zwraw')
-                            copy_recording(recording, recording_copy, settings.scan_channel, settings.beam_channel,
-                                           settings.recording_start_s, settings.recording_duration_s,
-                                           settings.ttlb_channel)
+                            save_recording(recording, recording_copy, settings,
+                                           whole=recording_part == '*', manual=manual_channels,
+                                           manifest_selected=bool(info['parts']))
                             acquisition = {'format': 'zwraw-v1'}
                             np.savez_compressed(created, collector=True, zwraw=True)
                         else:
@@ -139,11 +139,12 @@ class VideoSourceStore:
                             else:
                                 from .collector_csv import read_signal_csv
                                 data, acquisition = read_signal_csv(csv_text, settings.scan_channel, settings.beam_channel)
-                            np.savez_compressed(created, data=data, collector=acquisition is not None)
+                            np.savez_compressed(created, data=data, collector=acquisition is not None,
+                                                base=(acquisition or {}).get('original_start_index', 0))
                     except (OSError, ValueError):
                         created.unlink(missing_ok=True)
                         if recording_copy is not None:
-                            recording_copy.unlink(missing_ok=True)
+                            discard_recording(recording_copy)
                         raise
                     settings = settings.model_copy(update={'raw_id': raw_id, 'raw_collector': acquisition is not None})
                 else:
@@ -153,10 +154,8 @@ class VideoSourceStore:
                         raise ValueError('更改通道后请重新选择数据文件')
                     settings = settings.model_copy(update={'raw_collector': self._source.raw_collector})
                     recording_path = data_directory() / 'video' / 'raw' / (settings.raw_id + '.zwraw')
-                    if recording_path.is_file():
-                        from .collector_recording import CollectorRecording
-                        rec = CollectorRecording(recording_path, settings.scan_channel, settings.beam_channel,
-                                                 settings.ttlb_channel)
+                    if recording_path.is_file() or recording_path.with_suffix('.session').is_dir():
+                        rec = RecordingSession(recording_path, settings)
                         try:
                             rec.frame_range(settings.recording_start_s, settings.recording_duration_s)
                         finally:
@@ -175,12 +174,12 @@ class VideoSourceStore:
                 if created is not None:
                     created.unlink(missing_ok=True)
                 if recording_copy is not None:
-                    recording_copy.unlink(missing_ok=True)
+                    discard_recording(recording_copy)
                 raise
             finally:
                 tmp.unlink(missing_ok=True)
             self._source = settings.model_copy()
-            if created is not None and previous_raw_id != settings.raw_id:
+            if previous_raw_id != settings.raw_id:
                 self.cleanup_previous(previous_raw_id)
             return self.current()
 
@@ -189,11 +188,15 @@ class VideoSourceStore:
         with self._lock:
             if not raw_id or raw_id == self._source.raw_id:
                 return
-            for suffix in ('.npz', '.zwraw'):
-                try:
-                    (data_directory() / 'video' / 'raw' / (raw_id + suffix)).unlink(missing_ok=True)
-                except OSError:
-                    pass  # 已保存新来源，不把旧缓存清理失败报告为导入失败。
+            directory = data_directory() / 'video' / 'raw'
+            try:
+                discard_recording(directory / (raw_id + '.zwraw'))
+            except OSError:
+                pass
+            try:
+                (directory / (raw_id + '.npz')).unlink(missing_ok=True)
+            except OSError:
+                pass  # 不把旧缓存清理失败报告为导入失败。
 
 
 def open_capture(source: VideoSourceSettings, file_path: str = '') -> cv2.VideoCapture:

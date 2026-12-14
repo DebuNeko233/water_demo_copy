@@ -406,10 +406,11 @@ function useNormalSamples(){
   if(!profile.value||!samePreprocessing(draft.value.settings,profile.value.settings)){
     message.value='波形提取参数已变更，请先保存并重新采集正常样本';return
   }
-  const last=records.value.at(-1)
+  const observations=records.value.filter(x=>x.signal?.geometry_updated!==false)
+  const last=observations.at(-1)
   if(last?.reason==='ACQUISITION_CONTINUITY_UNVERIFIED'){message.value='该采集片段连续性未验证，暂不用于建立正常参考';return}
   if(!last||!isDetecting.value){message.value='请先播放已确认正常的数据并开始检测';return}
-  const recent=records.value.filter(x=>x.time_s>=last.time_s-5&&x.time_s<=last.time_s)
+  const recent=observations.filter(x=>x.time_s>=last.time_s-5&&x.time_s<=last.time_s)
   if(recent.length<20||last.time_s-(recent[0]?.time_s??last.time_s)<1||recent.some(x=>!x.role_features||x.role_features.coverage.some(v=>v<.6))){
     message.value='需要最近至少 20 帧且跨越 1 秒的有效波形数据';return
   }
@@ -569,6 +570,13 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
               <b>{{result?.baseline_pixels ?? '--'}} px</b>
             </div>
           </div>
+          <details v-if="result?.signal" class="signal-summary">
+            <summary>原始采样 · 有效 {{result.signal.valid.toLocaleString()}} / {{result.signal.samples.toLocaleString()}}</summary>
+            <div>起始序号 {{result.signal.start_index.toLocaleString()}} · 视野外 {{result.signal.outside.toLocaleString()}}</div>
+            <div>涉及触发窗 {{result.signal.triggers ?? '无索引'}} · 触及量程 {{result.signal.rail_samples ?? '未知'}}</div>
+            <div>SCAN 周期估计 {{result.signal.period_s == null ? '证据不足' : fmt(result.signal.period_s*1000,4)+' ms'}}</div>
+            <div>形态窗峰值命中 {{result.signal.peak_hits.toLocaleString()}} 次{{result.signal.geometry_updated?'':' · 末窗保持'}}</div>
+          </details>
         </section>
         <section class="panel chart-panel wave-chart">
           <div class="panel-heading"><span class="panel-title">指标趋势</span><div class="heading-actions">
@@ -648,9 +656,10 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
           </template>
           <template v-if="sourceDraft.kind==='csv'">
             <label>数据文件<input type="file" accept=".csv,.zwraw,.json,text/csv" :disabled="busy" @change="selectDataFile"/></label>
-            <p class="data-label">{{sourceDraft.raw_id?'已保存导入数据；不选文件则继续使用。':'请选择文件。'}} 选择 metadata.json 后可选分段，也可直接选 .zwraw。保留同目录配置即可自动匹配通道。支持 CSV。</p>
+            <p class="data-label">{{sourceDraft.raw_id?'已保存导入数据；不选文件则继续使用。':'请选择文件。'}} 选择 metadata.json 后可导入整次录制或单段，也可直接选 .zwraw。保留同目录配置即可自动匹配通道。支持 CSV。</p>
             <label v-if="recordingInfo?.parts.length">录制分段
               <select :value="requestedPart" :disabled="busy" @change="previewRecording(($event.target as HTMLSelectElement).value)">
+                <option value="*">整次录制（{{recordingInfo.parts.length}} 段）</option>
                 <option v-for="part in recordingInfo.parts" :key="part" :value="part">{{part}}</option>
               </select>
             </label>
@@ -677,11 +686,11 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
               <label>起始时间 (s)<input v-model.number="sourceDraft.recording_start_s" type="number" min="0" max="86400" step=".1"/></label>
               <label>查看时长 (s，0 为剩余全部)<input v-model.number="sourceDraft.recording_duration_s" type="number" min="0" max="86400" step=".1"/></label>
             </div>
-            <p class="data-label">时间相对于当前 ZWRAW 文件；例如起始 60 秒、时长 10 秒，查看第 60–70 秒。保存后只回放选中片段，进度从 0 开始；时长超出文件末尾时取剩余部分。已导入的文件可直接修改范围，无需重新选择或复制。CSV 不受此设置影响。</p>
+            <p class="data-label">按样本量折算时间，相对于整次录制或所选单段。例如起始 60 秒、时长 10 秒，查看第 60–70 秒。保存后只回放选中片段，进度从 0 开始；时长超出文件末尾时取剩余部分。已导入的文件可直接修改范围，无需重新选择或复制。CSV 不受此设置影响。</p>
           </details>
           <details v-if="rawSourceDraft"><summary>波形显示设置</summary>
             <div class="wave-setting-grid">
-              <label>显示窗口 (s)<input v-model.number="sourceDraft.raw_window_s" type="number" min=".02" max="2" step=".02"/></label>
+              <label>形态统计窗口 (s)<input v-model.number="sourceDraft.raw_window_s" type="number" min=".02" max="2" step=".02"/></label>
               <label>SCAN 下限<input v-model.number="sourceDraft.scan_min" type="number" step=".1"/></label>
               <label>SCAN 上限<input v-model.number="sourceDraft.scan_max" type="number" step=".1"/></label>
               <label>BEAM 下限<input v-model.number="sourceDraft.beam_min" type="number" step=".1"/></label>
@@ -732,6 +741,8 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
 .wave-panel-splitter:focus-visible{outline:1px solid #56caff;outline-offset:-2px;border-radius:4px}
 .wave-resizing,.wave-resizing *{cursor:col-resize!important;user-select:none!important}
 .wave-right{overflow:auto}
+.signal-summary{padding:8px 12px;font-size:12px;line-height:1.7;font-variant-numeric:tabular-nums}
+.signal-summary summary{cursor:pointer}
 .wave-verdict{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:14px 16px;align-items:center;min-height:110px;flex-shrink:0}
 .wave-verdict strong{display:block;font-size:20px;margin-top:6px}
 .wave-verdict .status-unavailable{font-size:33px}

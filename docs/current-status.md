@@ -1,9 +1,16 @@
 # Current Development Status
 
 ## Branch
-`feature/auto-waveform-calibration`，从 `main` 的 `50de388` 创建。原 `feature/raw-scan-beam-demo` 已快进合入主线。
+`refactor/waveform-data-pipeline`，从 `feature/auto-waveform-calibration` 的 9741c94 创建。
 
 ## Active task
+2026-12-14 原始波形数据层改造。先提交[方案](waveform-data-pipeline.md)，再实现整次录制、全局采样与触发索引、独立统计和形态窗口、直接掩码检测、分析摘要与 CSV 导出。保留手动映射和单段入口。参见[使用说明](raw-scan-beam.md)、[接口](communication.md)及[测试记录](waveform-pipeline-validation.md)。
+
+后端 216 项通过，Node 112 项通过、3 项跳过，前后端类型检查及源码构建通过。六组完整录制和三组旧录制首段共 25 段逐行核对，1431 个形态窗的对照指标一致。已修复旧离线标定脚本绕过初始化的问题。
+
+下一步在 Windows 核对整次录制的选择、导入耗时、拖动跳转和导出。实物采集连续性仍未验证，门控与周期估计仅供诊断。保留 UNKNOWN，不将主机时间当作 ADC 时钟。双轨迹报警阈值需要带标签的现场对照。
+
+## Prior work
 
 2026-12-14 Wave Collector 元数据自动映射。可选择录制目录的 `metadata.json` 再选单个分段，或直接选择 `.zwraw`。预览并核对 SCAN、BEAM、TTLB 与显示范围，保留手动覆盖。旧双通道录制自动关闭消隐。两端基线定位与区域7标定共用离散电压档的容差，区域7警戒线仍固定。
 
