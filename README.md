@@ -1,4 +1,6 @@
 # ZeboVision 注入机波形检测系统
+[监测系统整体架构](docs/monitor-architecture.md) · [分阶段实施方案](docs/monitor-roadmap.md) · [当前进度](docs/current-status.md)
+
 
 基于 Electron + Vue 3 + TypeScript + Python FastAPI + OpenCV 的桌面应用。保留原来的单一主界面、七区域标定和检测流程，支持在系统设置中选择模拟 SCAN/BEAM、导入 CSV、ZWRAW 录制、本地视频、RTSP 或 USB 来源。
 
