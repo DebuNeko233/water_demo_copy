@@ -288,7 +288,8 @@ export function useWaveformVideoStream() {
     if (!records.value.length) return
     const signalFields = ['start_index','samples','valid','outside','rail_samples','mean_scan','mean_beam',
       'triggers','host_first_ms','host_last_ms','periods','period_s','geometry_start','geometry_samples',
-      'peak_hits','geometry_updated'] as const
+      'peak_hits','geometry_updated','trace_state','trace_begin_s','trace_end_s',
+      'trace_count','trace_gap','trace_fraction','trace_switches'] as const
     const columns = ['frame', 'time_s', 'status', ...[1,2,3,4,5,6].map(n=>'entropy_'+n),
       'symmetry_12','symmetry_34','symmetry_56','baseline_configured','baseline_pixels','baseline_bad', 'abnormal_run_s',
       'bad_regions','bad_pairs','invalid_regions','reason','role_detection','expansion_left_pixels','expansion_right_pixels','side_left_error_px','side_right_error_px','top_left_error_px','top_right_error_px',...signalFields]

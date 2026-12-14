@@ -82,7 +82,8 @@ def test_plot_keeps_spikes_and_xy_pairing():
 def test_api_demo_import_export_and_stale_sessions(tmp_path, monkeypatch):
     monkeypatch.setenv('APP_DATA_DIR', str(tmp_path))
     with TestClient(create_app()) as client:
-        assert len(client.get('/api/raw-signal/scenarios').json()) == 13
+        catalog = client.get('/api/raw-signal/scenarios').json()
+        assert len(catalog) == 14 and any(s['key'] == 'dual_trace' for s in catalog)
         res = client.post('/api/raw-signal/demo', json={'case': 'baseline_down'})
         assert res.status_code == 200, res.text
         first = res.json()

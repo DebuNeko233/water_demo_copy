@@ -7,6 +7,7 @@ import numpy as np
 
 from .collector_recording import BLOCK_FRAMES
 from .recording_session import SampleBlock
+from .dual_trace import diagnose
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,8 @@ class WaveformPipeline:
         self.previous = None
         self.trace = None
         self.limits = self._limits()
+        self.trace_interval = None
+        self.trace_report = None
 
     def _limits(self):
         if not self.recording:
@@ -116,6 +119,13 @@ class WaveformPipeline:
         self.trace = cv2.dilate((self.density > 0).astype(np.uint8),
                                 np.ones((3, 3), np.uint8)).astype(bool)
         return True
+
+    def dual_trace(self, index):
+        tick = math.floor(2*index/self.fps + 1e-10)
+        if tick != self.trace_interval:
+            self.trace_report = diagnose(self, tick)
+            self.trace_interval = tick
+        return self.trace_report
 
     def summarize(self, window):
         valid_count = outside = rails = 0

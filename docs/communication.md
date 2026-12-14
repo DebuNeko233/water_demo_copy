@@ -189,3 +189,22 @@ Vue 组件
 ```json
 {"admin_token":"<token>","csv_path":"D:/record/metadata.json","recording_part":"*","source":{"kind":"csv","recording_start_s":0,"recording_duration_s":0}}
 ```
+
+### 双轨迹辅助诊断
+
+模拟、CSV 与 ZWRAW 的检测结果在 `signal` 中追加下列字段。原有视频路径不含 signal，CSV 导出为这些列保留空值。批量读取和跳转沿用原接口。按同一次回放内的起止时间去重，不能按返回帧数累计候选数。提示不改变总状态。
+
+| 字段 | 含义 |
+|---|---|
+| trace_state | candidate 表示疑似，no_evidence 表示未达到条件，insufficient 表示证据不足 |
+| trace_begin_s, trace_end_s | 相对所选回放范围的名义时间，左闭右开，每窗最长 0.5 秒 |
+| trace_count | 通过方向、完整性和宽度筛选的轮廓数 |
+| trace_gap | 两组中心间距，原生录制为 V，模拟为任意单位，普通 CSV 沿用输入单位 |
+| trace_fraction | 较少组占全部可比轮廓的比例，0–0.5 |
+| trace_switches | 靠近组中心的轮廓按采集顺序切换组别的次数 |
+
+最后三项仅在 candidate 时有数值，其他情况为 null。内置场景新增 dual_trace。可向 /api/video/source/save 提交如下对象后沿原流程标定并打开检测。
+
+```json
+{"admin_token":"<token>","source":{"kind":"demo","demo_case":"dual_trace"}}
+```

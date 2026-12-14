@@ -6,9 +6,11 @@
 
 登录管理员 → 系统设置/数据来源 → 模拟 SCAN/BEAM 或导入 CSV → 区域标定 → 开始检测。用已确认正常的数据在设置的检测参数页建立熵值参考，再切换待测数据。原来的结果卡片、播放/暂停、进度条、停止检测和导出结果继续使用。标题栏没有单独模式切换，所有新增参数放在设置中。
 
-内置 13 个可复现模拟场景，明确标为非实测数据。支持 [Wave Collector](https://github.com/DebuNeko233/wave_collector) 的 `zhuru-wave-v1` CSV，默认 CH1 → SCAN、CH2 → BEAM，支持通道修改和 V/mV 换算。采集格式连续性未验证时，在同一画面显示分区指标，总体状态为 UNKNOWN。
+内置 14 个可复现模拟场景，明确标为非实测数据。支持 [Wave Collector](https://github.com/DebuNeko233/wave_collector) 的 `zhuru-wave-v1` CSV，默认 CH1 → SCAN、CH2 → BEAM，支持通道修改和 V/mV 换算。采集格式连续性未验证时，在同一画面显示分区指标，总体状态为 UNKNOWN。
 
 在数据来源选择 Wave Collector 的 `metadata.json`，可选择“整次录制”或单个分段。继续支持直接导入 `.zwraw`。采集窗口索引只用于识别触发边界，连续性未验证时总体状态保持 UNKNOWN。
+
+在“模拟 SCAN/BEAM”选择“双轨迹轻微重叠”，完成标定并开始检测。右侧“双轨迹辅助诊断”显示当前半秒区间、可比轮廓数和候选证据。此项只提示复核，不改变七区总状态。缺少采集索引或可比轮廓过少时显示“证据不足”。参阅[判据及验证结果](docs/dual-trace.md)。
 
 详见 [SCAN/BEAM 接入说明](docs/raw-scan-beam.md)。
 

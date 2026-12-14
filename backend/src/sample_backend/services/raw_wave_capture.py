@@ -89,6 +89,7 @@ class RawWaveCapture:
         window = self.pipeline.window(self.index)
         changed = self.pipeline.project(window)
         self.summary = self.pipeline.summarize(window)
+        self.summary.update(self.pipeline.dual_trace(self.index))
         self.summary['geometry_updated'] = changed
         self.index += 1
         return True

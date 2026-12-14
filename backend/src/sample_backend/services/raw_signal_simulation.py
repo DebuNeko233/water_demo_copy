@@ -16,6 +16,7 @@ SCENARIOS = (
     Scenario('noise', '噪声扰动', '增加测量噪声，用于检查容错'),
     Scenario('small_shift', '小幅横移', '小幅位置变化，用于边界测试'),
     Scenario('center_shift', '整体横移', '束流轮廓向 SCAN 正方向偏移'),
+    Scenario('dual_trace', '双轨迹轻微重叠', '逐扫描周期交替横移，两组中心相隔 0.15 个模拟单位'),
     Scenario('inner_shift', '内部轮廓横移', '仅窄轮廓发生横向偏移'),
     Scenario('baseline_down', 'BEAM 基线下降', 'BEAM 直流基线下降'),
     Scenario('beam_drop', 'BEAM 幅值下降', 'BEAM 有效幅值降低 28%'),
@@ -54,6 +55,8 @@ def generate(case='normal', seed=42, duration=6.0, sample_rate=20000):
         center += .16
     elif case == 'small_shift':
         center += .02
+    elif case == 'dual_trace':
+        center += .03 * (2*(np.floor(t*frequency) % 2)-1)
     elif case == 'inner_shift':
         center += .18 * (half_width < .58)
     beam = .5 * (np.tanh((scan - center + half_width) / .045)

@@ -570,6 +570,18 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
               <b>{{result?.baseline_pixels ?? '--'}} px</b>
             </div>
           </div>
+          <div v-if="result?.signal" class="trace-diagnostic" :class="{candidate: result.signal.trace_state==='candidate'}">
+            <div class="trace-label">
+              <span>双轨迹辅助诊断</span>
+              <strong>{{result.signal.trace_state==='candidate'?'疑似双轨迹':result.signal.trace_state==='insufficient'?'证据不足':'未见双轨迹特征'}}</strong>
+            </div>
+            <div>{{fmt(result.signal.trace_begin_s,2)}}–{{fmt(result.signal.trace_end_s,2)}} s · {{result.signal.trace_count}} 条可比轮廓</div>
+            <div v-if="result.signal.trace_state==='candidate'">
+              中心间距 {{fmt(result.signal.trace_gap)}} {{result.reason==='ACQUISITION_CONTINUITY_UNVERIFIED'?'V':source.kind==='demo'?'a.u.':'（原单位）'}}
+              · 较少组 {{percent(result.signal.trace_fraction)}} · 切换 {{result.signal.trace_switches}} 次
+            </div>
+            <div v-if="result.signal.trace_state==='candidate'">待复核 · 不触发报警</div>
+          </div>
           <details v-if="result?.signal" class="signal-summary">
             <summary>原始采样 · 有效 {{result.signal.valid.toLocaleString()}} / {{result.signal.samples.toLocaleString()}}</summary>
             <div>起始序号 {{result.signal.start_index.toLocaleString()}} · 视野外 {{result.signal.outside.toLocaleString()}}</div>
@@ -741,6 +753,10 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
 .wave-panel-splitter:focus-visible{outline:1px solid #56caff;outline-offset:-2px;border-radius:4px}
 .wave-resizing,.wave-resizing *{cursor:col-resize!important;user-select:none!important}
 .wave-right{overflow:auto}
+.trace-diagnostic{margin:8px 12px 0;padding:8px 10px;border:1px solid #8294af44;border-radius:6px;font-size:12px;line-height:1.65;font-variant-numeric:tabular-nums}
+.trace-label{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.trace-diagnostic.candidate{border-color:#d69a34;background:#d69a3414}
+.trace-diagnostic.candidate strong{color:#cf851c}
 .signal-summary{padding:8px 12px;font-size:12px;line-height:1.7;font-variant-numeric:tabular-nums}
 .signal-summary summary{cursor:pointer}
 .wave-verdict{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:14px 16px;align-items:center;min-height:110px;flex-shrink:0}

@@ -55,6 +55,13 @@ export interface SignalSummary {
   geometry_samples: number
   peak_hits: number
   geometry_updated: boolean
+  trace_state: 'candidate' | 'no_evidence' | 'insufficient'
+  trace_begin_s: number
+  trace_end_s: number
+  trace_count: number
+  trace_gap: number | null
+  trace_fraction: number | null
+  trace_switches: number | null
 }
 export interface WaveResult extends WaveHistory {
   signal?: SignalSummary

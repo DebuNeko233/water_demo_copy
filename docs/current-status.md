@@ -4,6 +4,11 @@
 `refactor/waveform-data-pipeline`，从 `feature/auto-waveform-calibration` 的 9741c94 创建。
 
 ## Active task
+2026-12-14 [双轨迹辅助诊断](dual-trace.md)。新增逐轮廓半高中心统计、离线半秒区间缓存、模拟场景、检测面板和 CSV 字段。原始采集连续性仍为 UNKNOWN，候选不触发报警。234 项后端通过，114 项 Node 通过、3 项 Windows 专用测试跳过，类型和源码构建通过。6 组未标注录制共 92 个诊断窗，25 个候选，1 个证据不足。实际操作见[使用说明](raw-scan-beam.md)和[字段定义](communication.md)。
+
+下一步核对现场标签，评估多组中心混叠时的漏报，并在 Windows 验证整次导入、跳转和导出。尚未验证在线实时吞吐。
+
+## Data pipeline
 2026-12-14 原始波形数据层改造。先提交[方案](waveform-data-pipeline.md)，再实现整次录制、全局采样与触发索引、独立统计和形态窗口、直接掩码检测、分析摘要与 CSV 导出。保留手动映射和单段入口。参见[使用说明](raw-scan-beam.md)、[接口](communication.md)及[测试记录](waveform-pipeline-validation.md)。
 
 后端 216 项通过，Node 112 项通过、3 项跳过，前后端类型检查及源码构建通过。六组完整录制和三组旧录制首段共 25 段逐行核对，1431 个形态窗的对照指标一致。已修复旧离线标定脚本绕过初始化的问题。
