@@ -1,0 +1,107 @@
+/* 只作用于波形系统设置，保留监控页与标定页原有比例。 */
+.monitor-settings {
+  --edge:#2a4054;
+  --accent:#66d2ff;
+  --muted:#98b0c4;
+  color-scheme:dark;
+  width:min(1000px,95vw);
+  height:min(710px,92vh);
+  max-width:none;
+  max-height:none;
+  padding:0;
+  overflow:hidden;
+  border:1px solid #39536c;
+  border-radius:14px;
+  background:#0e1e2d;
+  color:#e6f0fa;
+  box-shadow:0 24px 88px #0009;
+  font:14px/1.5 "Segoe UI","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+  font-variant-numeric:tabular-nums;
+  -webkit-app-region:no-drag;
+}
+.monitor-settings::backdrop{background:#010914b8;backdrop-filter:blur(3px)}
+.monitor-settings[open]{display:grid;grid-template-columns:196px minmax(0,1fr)}
+.monitor-settings svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.monitor-settings :where(h2,h3,p,fieldset){margin:0;padding:0;border:0;min-width:0}
+.monitor-settings h2{font-size:19px;font-weight:600;letter-spacing:.04em}
+.monitor-settings small,.monitor-settings p{font-size:13px;font-weight:400;color:var(--muted);line-height:1.65}
+.monitor-settings .warn{color:#ffc47e}
+.monitor-settings button{display:inline-flex;align-items:center;justify-content:center;gap:10px;white-space:nowrap;border:1px solid #3a546b;background:#1b3246;border-radius:7px;min-height:36px;font-size:13px;padding:6px 14px;font-weight:500}
+.monitor-settings button:enabled:hover{color:#e4f6ff;background:#204663;border-color:#5485a6}
+.monitor-settings :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.monitor-settings aside{display:flex;flex-direction:column;padding:0 14px 20px;background:#0a1826;border-right:1px solid var(--edge)}
+.monitor-settings aside h2{padding-left:15px;display:flex;align-items:center;min-height:76px}
+.monitor-settings nav{display:grid;gap:6px}
+.monitor-settings nav button{background:none;border-color:transparent;color:#abc2d4;justify-content:flex-start;font-size:14px;gap:12px;height:44px}
+.monitor-settings nav button[aria-current]{color:var(--accent);background:#133751;border-color:#1b4965}
+.monitor-settings nav i{width:6px;height:6px;border-radius:50%;background:#ffc47e;margin-left:auto}
+.monitor-settings .saved-source{margin:auto 12px 0;border-top:1px solid var(--edge);padding:15px 2px 0;display:grid;gap:4px}
+.monitor-settings .saved-source strong{font-weight:500;overflow-wrap:anywhere}
+.monitor-settings .editor{display:grid;min-height:0;grid-template-rows:auto minmax(0,1fr) auto}
+.monitor-settings header,.monitor-settings footer{display:flex;align-items:center;gap:12px;padding:14px 26px}
+.monitor-settings header{border-bottom:1px solid var(--edge);min-height:70px}
+.monitor-settings header button{background:none;border-color:transparent;color:#abbfd1;margin-left:auto;padding:6px;width:34px}
+.monitor-settings header span{font-size:12px}
+.monitor-settings .settings-scroll{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#36536c transparent;padding:22px 26px}
+.monitor-settings .stack{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.monitor-settings section,.monitor-settings details{background:#122537;border:1px solid var(--edge);border-radius:10px;padding:18px 20px}
+.monitor-settings section{display:flex;flex-direction:column;align-items:stretch;gap:16px}
+.monitor-settings section>button{align-self:flex-start}
+.monitor-settings h3,.monitor-settings summary{display:flex;align-items:center;gap:12px;color:#e8f3fc;font-size:15px;font-weight:600}
+.monitor-settings h3 small,.monitor-settings summary small{margin-left:auto}
+.monitor-settings h3:not(:first-child){border-top:1px solid var(--edge);padding-top:15px}
+.monitor-settings summary{cursor:pointer;font-size:14px}
+.monitor-settings summary::after{content:'';width:7px;height:7px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg);margin:0 2px 4px}
+.monitor-settings details[open] summary::after{transform:rotate(225deg);margin:4px 2px 0}
+.monitor-settings details>*+*{margin-top:14px}
+.monitor-settings .form-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:end}
+.monitor-settings .two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.monitor-settings .four,.monitor-settings .source-options{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.monitor-settings .wide{grid-column:1/-1}
+.monitor-settings label{display:grid;gap:7px;font-size:13px;color:#bbd0e0;min-width:0}
+.monitor-settings :is(input:not([type=checkbox],[type=file]),select){border:1px solid #36526a;background:#0a1a29;border-radius:6px;padding:0 11px;font:inherit;font-size:14px;color:#e7f1fa;width:100%;min-width:0;height:38px}
+.monitor-settings input::placeholder{color:#809bad}
+.monitor-settings select{cursor:pointer}
+.monitor-settings input[type=checkbox]{accent-color:var(--accent);height:16px;width:16px}
+.monitor-settings .row,.monitor-settings .role-line,.monitor-settings .algorithm-line{display:flex;align-items:center;gap:12px;justify-content:space-between}
+.monitor-settings .wide .row{margin-top:7px}
+.monitor-settings .role-line,.monitor-settings .algorithm-line{font-size:14px;min-height:40px}
+.monitor-settings .role-line{justify-content:flex-start;gap:22px}
+.monitor-settings .role-line strong{flex:0 0 96px;font-weight:500;color:#ceeaff}
+.monitor-settings .role-line span{color:#acc3d5}
+.monitor-settings .role-line+.role-line,.monitor-settings .algorithm-line+.algorithm-line{border-top:1px solid var(--edge);padding-top:12px}
+.monitor-settings .algorithm-line small{display:block}
+.monitor-settings .segment{display:flex;background:#0b1927;padding:3px;border-radius:7px;border:1px solid #294259}
+.monitor-settings .segment button{background:none;border-color:transparent;color:var(--muted);min-height:30px;padding:3px 12px}
+.monitor-settings .segment button[aria-pressed=true]{background:#1e4662;color:#97dfff}
+.monitor-settings .segment button:disabled{opacity:.35}
+.monitor-settings .entropy{display:grid;grid-template-columns:80px 1fr 1fr;gap:10px;align-items:center}
+.monitor-settings .subtabs{display:flex;align-items:center;gap:20px;border-bottom:1px solid var(--edge)}
+.monitor-settings .subtabs button{background:none;border:none;border-radius:0;border-bottom:2px solid transparent;color:#a7bed1;padding:0 3px 12px;font-size:14px}
+.monitor-settings .subtabs button[aria-pressed=true]{color:var(--accent);border-bottom-color:var(--accent)}
+.monitor-settings .source-options button{position:relative;align-items:flex-start;flex-direction:column;padding:14px 15px;gap:2px;background:#122537;border-color:#31485e;text-align:left;white-space:normal}
+.monitor-settings .source-options svg{width:22px;height:22px;margin-bottom:6px;color:#94b3ca}
+.monitor-settings .source-options strong{font-size:15px;font-weight:600}
+.monitor-settings .source-options small{font-size:12px}
+.monitor-settings .source-options button[aria-pressed=true]{background:#103650;border-color:#37b6ef;color:#8fddff}
+.monitor-settings .source-options button[aria-pressed=true] svg{color:var(--accent)}
+.monitor-settings .source-options .tick{position:absolute;top:13px;right:13px;width:18px;height:18px;border-radius:50%;stroke:#062239;background:var(--accent);stroke-width:2.2}
+.monitor-settings .file-pick{display:flex;align-items:center;position:relative;border:1px dashed #45728c;padding:14px 15px;border-radius:7px;gap:16px;background:#0c1f30;overflow-wrap:anywhere}
+.monitor-settings .file-pick input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}
+.monitor-settings .file-pick:focus-within{outline:2px solid var(--accent)}
+.monitor-settings .file-pick strong{color:var(--accent);flex-shrink:0}
+.monitor-settings .notice{overflow-wrap:anywhere;font-size:13px}
+.monitor-settings footer{border-top:1px solid var(--edge);min-height:70px}
+.monitor-settings footer div{margin-right:auto;font-size:13px;color:var(--muted);overflow-wrap:anywhere;max-height:64px;overflow:auto}
+.monitor-settings .save{background:#3bbaf1;border-color:#3bbaf1;color:#052239;font-weight:650}
+.monitor-settings .save:enabled:hover{background:#76d4fc;color:#052239}
+@media(max-width:960px),(max-height:700px){
+  .monitor-settings[open]{grid-template-columns:160px minmax(0,1fr)}
+  .monitor-settings :is(header,footer,.settings-scroll){padding:12px 16px}
+  .monitor-settings :is(header,footer,aside h2){min-height:58px}
+  .monitor-settings aside{padding-inline:8px}
+  .monitor-settings .stack{gap:12px}
+  .monitor-settings section,.monitor-settings details{padding:14px;gap:12px}
+  .monitor-settings .source-options button{padding:10px}
+  .monitor-settings .source-options svg{margin-bottom:2px}
+}

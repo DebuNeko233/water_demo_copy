@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import MonitorSettings from './components/settings/MonitorSettings.vue'
+import SourceSettings from './components/settings/SourceSettings.vue'
+import DetectionSettings from './components/settings/DetectionSettings.vue'
+import { recordings } from './services/recordings'
 import RecordingTools from './components/RecordingTools.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { REGION_COLORS as colors } from './utils/waveform-colors.mjs'
@@ -18,7 +22,6 @@ import brandIconUrl from './assets/brand-icon.ico?url'
 
 const token=ref('')
 const supervisor=ref(false), canLoginSupervisor=ref(false), operationsOpen=ref(false)
-const supervisorPassword=ref(''), supervisorRepeat=ref('')
 const algorithms=ref<Algorithm[]>([])
 const isAdmin=computed(()=>!!token.value && !supervisor.value)
 const d=useWaveformVideoStream(()=>isAdmin.value?token.value:undefined)
@@ -29,7 +32,6 @@ const previewError=ref('')
 const requestedPart=ref<string>()
 let beforeRecording:Partial<VideoSourceSettings>|null=null
 const selectedRecording=computed(()=>/\.zwraw$|^metadata\.json$/i.test(csvFile.value?.name??''))
-const physicalChannels=['X1','Y1','X2','Y2'] as const
 const mappingChanged=computed(()=>{
   const mapping=recordingInfo.value?.mapping
   const draft=sourceDraft.value
@@ -48,7 +50,6 @@ const loginOpen=ref(false), loginBusy=ref(false), loginError=ref('')
 const logoutConfirmOpen=ref(false)
 const busy=ref(false), message=ref('')
 const modal=ref<'calibration'|'settings'|null>(null)
-const tab=ref<'source'|'detector'|'access'>('source')
 const snapshot=ref('')
 const snapshotTime=ref(0), snapshotDuration=ref(0)
 const layout=ref<WaveLayout|null>(null)
@@ -99,13 +100,10 @@ const resumeSeek=ref(false)
 let resumeModal=false
 let snapshotVersion=0
 let off: (()=>void)|undefined
-const deviceChannels=['X1','Y1','X2','Y2'] as const
-const hardwareRanges=[.002,.005,.01,.02,.05,.1,.2,.5,1,2,5,10]
 const isWaveLive=computed(()=>['live_demo','hantek'].includes(source.value.kind))
 const sourceLabel=computed(()=>({live_demo:'实时模拟',hantek:'HT6004BX',file:'本地视频',rtsp:'RTSP 摄像头',usb:'USB 摄像头',demo:'模拟数据',csv:'SCAN/BEAM 数据'}[source.value.kind]))
 const sourceIsLive=computed(()=>isWaveLive.value||source.value.kind==='rtsp'||source.value.kind==='usb')
 const openSourceLabel=computed(()=>isWaveLive.value?'连接采集源':sourceIsLive.value?'连接摄像头':source.value.kind==='file'?'打开视频':'打开数据')
-const rawSourceDraft=computed(()=>['demo','csv','live_demo','hantek'].includes(sourceDraft.value.kind))
 const frozen=computed(()=>isWaveLive.value&&hasSession.value&&!isPlaying.value&&isDetecting.value)
 const state=computed(()=>status.value==='error'?'ERROR':status.value==='connecting'?'连接中':frozen.value?'已冻结':result.value?.status??'--')
 const reason=computed(()=>{
@@ -220,14 +218,11 @@ async function authorize(password:string,asSupervisor=false){
   }catch{loginError.value='登录失败，请检查岗位、密码或后端连接'}
   finally{loginBusy.value=false}
 }
-async function saveAccess(){
-  if(!isAdmin.value||busy.value)return
-  if(supervisorPassword.value.length<8||supervisorPassword.value!==supervisorRepeat.value){
-    message.value='请两次输入相同的主管密码，至少 8 位';return
-  }
+async function saveAccess(password:string){
+  if(!isAdmin.value||busy.value||password.length<8)return
   busy.value=true
   try{
-    await saveSupervisorPassword(token.value,supervisorPassword.value)
+    await saveSupervisorPassword(token.value,password)
     canLoginSupervisor.value=true;closeModal();message.value='主管密码已保存'
   }catch{message.value='主管密码保存失败，请确保与开发者密码不同'}
   finally{busy.value=false}
@@ -269,10 +264,13 @@ function beginModal(name:'settings'|'calibration'){
   resumeModal=isPlaying.value;d.pause();modal.value=name;message.value=''
 }
 function closeModal(resume=true){
+  if(modal.value==='settings'){
+    sourceDraft.value=copy(DEFAULT_VIDEO_SOURCE)
+    message.value=''
+  }
   snapshotVersion++;modal.value=null;draft.value=null;layout.value=null;snapshot.value=''
   suggestion.value=null;heightAnchor.value=null
   csvFile.value=null;recordingInfo.value=null;previewError.value='';beforeRecording=null
-  supervisorPassword.value='';supervisorRepeat.value=''
   defaults.value=null;usingDefaults.value=false
   if(resume&&resumeModal)d.play()
   resumeModal=false
@@ -351,22 +349,30 @@ async function applyCalibration(){
 }
 async function openSettings(){
   if(!isAdmin.value||busy.value||modal.value)return
-  beginModal('settings')
-  tab.value='source'
+  // 所有配置到齐后再挂载表单，避免用户编辑默认值时被迟到的响应覆盖。
+  const identity=token.value
+  busy.value=true
   try{
-    const [p,s,preset,catalog]=await Promise.all([loadWaveProfile(),adminVideoSource(token.value),loadWaveDefaults(),loadAlgorithms()])
-    if(modal.value!=='settings'||!token.value)return
+    const [p,s,preset,catalog,cases]=await Promise.all([
+      loadWaveProfile(),adminVideoSource(identity),loadWaveDefaults(),loadAlgorithms(),rawScenarios()
+    ])
+    if(!isAdmin.value||token.value!==identity||modal.value)return
     algorithms.value=catalog
     draft.value=copy(p)
     for(const a of catalog) draft.value.settings.algorithm_modes[a.key]??=(a.key==='baseline'&&!draft.value.layout?.baseline?'off':a.default)
-    sourceDraft.value=s;csvFile.value=null
-    defaults.value=preset;usingDefaults.value=false
-    scenarios.value=await rawScenarios()
-  }catch{message.value='读取设置失败'}
+    sourceDraft.value=s
+    csvFile.value=null
+    requestedPart.value=undefined
+    defaults.value=preset
+    usingDefaults.value=false
+    scenarios.value=cases
+    beginModal('settings')
+  }catch{message.value='读取设置失败，请检查后端连接'}
+  finally{busy.value=false}
 }
 async function browse(){
   const path=await window.desktop.system.selectVideoFile(token.value)
-  if(path&&isAdmin.value)sourceDraft.value.file_path=path
+  if(path&&isAdmin.value&&modal.value==='settings')sourceDraft.value.file_path=path
 }
 function displayRanges(s:VideoSourceSettings){
   const {scan_min,scan_max,beam_min,beam_max}=s
@@ -376,7 +382,9 @@ function resetDisplayRanges(){
   Object.assign(sourceDraft.value,displayRanges(DEFAULT_VIDEO_SOURCE))
 }
 async function selectDataFile(event:Event){
-  const file=(event.target as HTMLInputElement).files?.[0]??null
+  const input=event.target as HTMLInputElement
+  const file=input.files?.[0]??null
+  input.value=''
   // 放弃上一次预览时，不把自动填入的通道和量程带给另一份文件。
   if(beforeRecording)Object.assign(sourceDraft.value,beforeRecording)
   beforeRecording=null
@@ -419,7 +427,20 @@ async function previewRecording(part?:string,manual=false){
     if(csvFile.value===file)previewError.value='无法匹配录制信息，请核对文件。'+String(e)
   }finally{busy.value=false}
 }
-async function applySource(){
+// 这三种保存都可能关闭波形会话。显式提示正在录制的开发者，避免误截断。
+async function confirmSessionChange(){
+  if(!hasSession.value||!isWaveLive.value)return true
+  const identity=token.value
+  let prompt='当前正在录制。继续会结束本次录制并标为部分保存。建议取消并先停止录制。确定继续吗？'
+  try{
+    const state=await recordings(identity,'status')
+    if(state.state!=='recording')return isAdmin.value&&identity===token.value
+  }catch{
+    prompt='无法确认录制状态。继续可能中断正在进行的录制，确定继续吗？'
+  }
+  return isAdmin.value&&identity===token.value&&window.confirm(prompt)
+}
+async function applySource(settings:VideoSourceSettings){
   if(!token.value||busy.value)return
   busy.value=true
   try{
@@ -440,11 +461,12 @@ async function applySource(){
       }
     }
     const part=isRecording&&recordingInfo.value?.parts.length?recordingInfo.value.part:undefined
-    const r=await saveVideoSource({...sourceDraft.value},token.value,csv,csvPath,part,isRecording&&mappingChanged.value)
+    if(!await confirmSessionChange())return
+    const r=await saveVideoSource(settings,token.value,csv,csvPath,part,isRecording&&mappingChanged.value)
     source.value=await publicVideoSource()
     profile.value=await loadWaveProfile()
     d.invalidate();closeModal(false);message.value=r.reference_invalidated?'数据来源已保存，请核对区域并重新建立正常参考':'数据来源已保存'
-  }catch(e){message.value='数据来源保存失败：'+String(e)}
+  }catch(e){message.value=settings.kind==='rtsp'?'保存失败，请检查 RTSP 地址和端口':'数据来源保存失败：'+String(e)}
   finally{busy.value=false}
 }
 function enableRanges(e:Event){
@@ -505,6 +527,7 @@ async function applyDetector(){
   const t=currentTime.value,detect=isDetecting.value,resume=resumeModal,opened=hasSession.value
   busy.value=true
   try{
+    if(!await confirmSessionChange())return
     const next=copy(draft.value)
     if(usingDefaults.value&&defaults.value){
       // 使用当前已批准的 CSV，仅更新预设要求的显示参数；不顺带保存来源页的其它草稿。
@@ -534,6 +557,7 @@ async function archive(action:'import'|'export'){
     if(!path||!token.value)return
     if(action==='import'){
       if(!window.confirm('导入将替换七区域标定和检测参数，确定继续？'))return
+      if(!await confirmSessionChange())return
       profile.value=await importWaveArchive(path,token.value)
       d.invalidate();closeModal(false)
       message.value='配置已导入'
@@ -544,17 +568,7 @@ async function archive(action:'import'|'export'){
   finally{busy.value=false}
 }
 function windowAction(a:'minimize'|'toggleMaximize'|'closeWindow'){void window.desktop.system[a]()}
-function esc(e:KeyboardEvent){if(e.key==='Escape'&&!busy.value){if(operationsOpen.value)operationsOpen.value=false;else if(logoutConfirmOpen.value)logoutConfirmOpen.value=false;else if(loginOpen.value)loginOpen.value=false;else if(modal.value)closeModal()}}
-const advanced: {key:keyof Pick<WaveSettings,'min_pixels'|'max_fill'|'grid_size'|'hue_min'|'hue_max'|'saturation_min'|'value_min'|'green_margin'>;label:string;min:number;max:number;step:number}[]=[
-  {key:'min_pixels',label:'最少波形像素',min:1,max:100000,step:1},
-  {key:'max_fill',label:'最大前景占比',min:.01,max:.99,step:.01},
-  {key:'grid_size',label:'熵网格边长',min:2,max:8,step:1},
-  {key:'hue_min',label:'色相下限',min:0,max:179,step:1},
-  {key:'hue_max',label:'色相上限',min:0,max:179,step:1},
-  {key:'saturation_min',label:'饱和度下限',min:0,max:255,step:1},
-  {key:'value_min',label:'亮度下限',min:0,max:255,step:1},
-  {key:'green_margin',label:'绿色优势',min:0,max:255,step:1}
-]
+function esc(e:KeyboardEvent){if(e.key==='Escape'&&!busy.value){if(operationsOpen.value)operationsOpen.value=false;else if(logoutConfirmOpen.value)logoutConfirmOpen.value=false;else if(loginOpen.value)loginOpen.value=false;else if(modal.value==='calibration')closeModal()}}
 onMounted(()=>{
   workspaceObserver=new ResizeObserver(entries=>{workspaceWidth.value=entries[0].contentRect.width})
   if(workspace.value)workspaceObserver.observe(workspace.value)
@@ -736,130 +750,24 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
         </div>
       </section>
     </div>
-    <div v-if="modal==='settings'&&isAdmin" class="modal-mask">
-      <section class="calibration-modal wave-settings" role="dialog" aria-modal="true" aria-label="系统设置">
-        <div class="modal-header"><h2>系统设置</h2><button class="modal-close" :disabled="busy" @click="closeModal()">×</button></div>
-        <div class="wave-settings-tabs"><button class="btn" :class="{'btn-primary':tab==='source'}" @click="tab='source'">数据来源</button><button class="btn" :class="{'btn-primary':tab==='detector'}" @click="tab='detector'">检测参数</button><button class="btn" :class="{'btn-primary':tab==='access'}" @click="tab='access'">岗位管理</button><span class="wave-spacer"/><button class="btn btn-muted" :disabled="busy" @click="archive('import')">导入配置</button><button class="btn btn-muted" :disabled="busy" @click="archive('export')">导出配置</button></div>
-        <div v-if="tab==='source'" class="wave-settings-body">
-          <label>数据来源<select v-model="sourceDraft.kind" :disabled="busy"><option value="demo">模拟 SCAN/BEAM</option><option value="live_demo">实时模拟 SCAN/BEAM</option><option value="hantek">HT6004BX 实时采集</option><option value="csv">导入数据（CSV / ZWRAW）</option><option value="file">本地视频</option><option value="rtsp">RTSP</option><option value="usb">USB 摄像头</option></select></label>
-          <label v-if="sourceDraft.kind==='file'">视频文件<div class="wave-inline"><input v-model="sourceDraft.file_path" readonly/><button class="btn" @click="browse">浏览…</button></div></label>
-          <label v-if="sourceDraft.kind==='rtsp'">RTSP 地址<input v-model="sourceDraft.rtsp_url" type="password" autocomplete="off"/></label>
-          <label v-if="sourceDraft.kind==='usb'">设备编号<input v-model.number="sourceDraft.usb_index" type="number" min="0" max="15"/></label>
-          <template v-if="sourceDraft.kind==='hantek'">
-            <div class="wave-setting-grid">
-              <label>采样档位 (Sa/s)<select v-model.number="sourceDraft.device_rate">
-                <option v-for="rate in [50000,125000,250000,500000,1250000,2500000,5000000,12500000]" :key="rate" :value="rate">{{rate.toLocaleString()}}</option>
-              </select></label>
-              <label v-for="axis in (['scan_channel','beam_channel','ttlb_channel'] as const)" :key="axis">
-                {{axis==='scan_channel'?'SCAN':axis==='beam_channel'?'BEAM':'TTLB 低电平有效'}}
-                <select v-model="sourceDraft[axis]">
-                  <option v-if="axis==='ttlb_channel'" value="">不使用</option>
-                  <option v-for="(ch,i) in deviceChannels" :key="ch" :value="ch">CH{{i+1}} · {{ch}}</option>
-                </select>
-              </label>
-              <label v-for="(ch,i) in deviceChannels" :key="ch">CH{{i+1}} (V/div)
-                <select v-model.number="sourceDraft.device_ranges[i]">
-                  <option v-for="(v,j) in hardwareRanges" :key="j" :value="j">{{v}}</option>
-                </select>
-              </label>
-            </div>
-            <p class="data-label">独立触发采集。每次触发单独分析，连续性未验证，总状态保持 UNKNOWN。请核对硬件量程和显示范围。</p>
-          </template>
-          <template v-if="sourceDraft.kind==='demo'||sourceDraft.kind==='live_demo'">
-            <label>模拟场景<select v-model="sourceDraft.demo_case"><option v-for="item in scenarios" :key="item.key" :value="item.key">{{item.label}}</option></select></label>
-            <div class="wave-setting-grid">
-              <label>随机种子<input v-model.number="sourceDraft.demo_seed" type="number" min="0" max="2147483647"/></label>
-              <label>数据时长 (s)<input v-model.number="sourceDraft.demo_duration" type="number" min="1" max="12" step="1"/></label>
-              <label>采样率 (Sa/s)<input v-model.number="sourceDraft.demo_sample_rate" type="number" min="10000" max="40000" step="1000"/></label>
-            </div>
-            <p class="data-label">用于测试流程的模拟数值，幅度单位为 a.u.，不是设备实测数据；最多 240000 点。</p>
-          </template>
-          <template v-if="sourceDraft.kind==='csv'">
-            <label>数据文件<input type="file" accept=".csv,.zwraw,.json,text/csv" :disabled="busy" @change="selectDataFile"/></label>
-            <p class="data-label">{{sourceDraft.raw_id?'已保存导入数据；不选文件则继续使用。':'请选择文件。'}} 选择 metadata.json 后可导入整次录制或单段，也可直接选 .zwraw。保留同目录配置即可自动匹配通道。支持 CSV。</p>
-            <label v-if="recordingInfo?.parts.length">录制分段
-              <select :value="requestedPart" :disabled="busy" @change="previewRecording(($event.target as HTMLSelectElement).value)">
-                <option value="*">整次录制（{{recordingInfo.parts.length}} 段）</option>
-                <option v-for="part in recordingInfo.parts" :key="part" :value="part">{{part}}</option>
-              </select>
-            </label>
-            <div v-if="previewError" class="wave-modal-message">
-              {{previewError}}
-              <button v-if="selectedRecording" class="btn btn-muted" :disabled="busy" @click="previewRecording(requestedPart,true)">手动匹配通道</button>
-            </div>
-            <template v-else-if="recordingInfo">
-              <p class="data-label">
-                {{recordingInfo.rate_hz.toLocaleString()}} Sa/s · {{recordingInfo.duration_s.toFixed(4)}} s ·
-                {{!recordingInfo.mapping?'请手动核对通道':mappingChanged?'已手动修改通道':'已按录制元数据匹配通道'}}
-                {{Object.keys(recordingInfo.ranges).length?' · 可在波形显示设置中调整量程':''}}
-              </p>
-            </template>
-            <div class="wave-setting-grid">
-              <label>SCAN 通道<select v-model="sourceDraft.scan_channel" :disabled="busy"><option v-for="(ch,i) in physicalChannels" :disabled="!!recordingInfo&&!recordingInfo.channels.includes(ch)" :key="ch" :value="ch">CH{{i+1}} ({{ch}})</option></select></label>
-              <label>BEAM 通道<select v-model="sourceDraft.beam_channel" :disabled="busy"><option v-for="(ch,i) in physicalChannels" :disabled="!!recordingInfo&&!recordingInfo.channels.includes(ch)" :key="ch" :value="ch">CH{{i+1}} ({{ch}})</option></select></label>
-              <label>ZWRAW 消隐（低于 0.2 V 有效）<select v-model="sourceDraft.ttlb_channel" :disabled="busy"><option value="">关闭</option><option v-for="(ch,i) in physicalChannels" :disabled="!!recordingInfo&&(!recordingInfo.channels.includes(ch)||recordingInfo.channels.length===2)" :key="ch" :value="ch">TTLB · CH{{i+1}}</option></select></label>
-            </div>
-            <p class="data-label">通道映射用于 ZWRAW 及采集 CSV，更改后需重选文件；采集数据使用 V，三列 CSV 保留输入单位。</p>
-          </template>
-          <details v-if="sourceDraft.kind==='csv'"><summary>ZWRAW 查看分段</summary>
-            <div class="wave-setting-grid wave-recording-range">
-              <label>起始时间 (s)<input v-model.number="sourceDraft.recording_start_s" type="number" min="0" max="86400" step=".1"/></label>
-              <label>查看时长 (s，0 为剩余全部)<input v-model.number="sourceDraft.recording_duration_s" type="number" min="0" max="86400" step=".1"/></label>
-            </div>
-            <p class="data-label">按样本量折算时间，相对于整次录制或所选单段。例如起始 60 秒、时长 10 秒，查看第 60–70 秒。保存后只回放选中片段，进度从 0 开始；时长超出文件末尾时取剩余部分。已导入的文件可直接修改范围，无需重新选择或复制。CSV 不受此设置影响。</p>
-          </details>
-          <details v-if="rawSourceDraft"><summary>波形显示设置</summary>
-            <div class="wave-setting-grid">
-              <label v-if="sourceDraft.kind!=='hantek'">形态统计窗口 (s)<input v-model.number="sourceDraft.raw_window_s" type="number" min=".02" max="2" step=".02"/></label>
-              <label>SCAN 下限<input v-model.number="sourceDraft.scan_min" type="number" step=".1"/></label>
-              <label>SCAN 上限<input v-model.number="sourceDraft.scan_max" type="number" step=".1"/></label>
-              <label>BEAM 下限<input v-model.number="sourceDraft.beam_min" type="number" step=".1"/></label>
-              <label>BEAM 上限<input v-model.number="sourceDraft.beam_max" type="number" step=".1"/></label>
-            </div>
-            <button v-if="sourceDraft.kind==='csv'" type="button" class="btn btn-muted" :disabled="busy" @click="resetDisplayRanges">恢复默认量程</button>
-            <p class="data-label">横轴 SCAN，纵轴 BEAM。量程在回放中固定；超出范围的点不显示。修改量程或窗口后请核对区域并重建正常参考。</p>
-          </details>
-        </div>
-        <div v-else-if="tab==='access'" class="wave-settings-body">
-          <p>主管可查看现场和操作记录，不能启停检测或修改配置。</p>
-          <label>主管新密码<input v-model="supervisorPassword" type="password" autocomplete="new-password" maxlength="128"/></label>
-          <label>再次输入<input v-model="supervisorRepeat" type="password" autocomplete="new-password" maxlength="128"/></label>
-        </div>
-        <div v-else-if="draft" class="wave-settings-body">
-          <div class="wave-setting-grid">
-            <label v-for="a in algorithms" :key="a.key">{{a.title}}
-              <select v-model="draft.settings.algorithm_modes[a.key]">
-                <option v-if="a.decision_allowed" value="decide">参与判定</option><option value="observe">仅观察</option><option value="off">停用</option>
-              </select>
-            </label>
-          </div>
-          <p v-if="!Object.values(draft.settings.algorithm_modes).includes('decide')">当前只显示证据，总状态将为 UNKNOWN。</p>
-          <div v-if="source.kind==='csv'" class="wave-inline"><button class="btn btn-muted" :disabled="busy||!defaults" @click="useSimulationDefaults">使用模拟测试默认值</button><span class="data-label">中央隆起模拟数据 · 同时应用显示窗、量程和七区域位置</span></div>
-          <div class="wave-inline"><span v-if="draft.settings.role_detection" class="data-label">{{draft.settings.role_reference.length?'已建立两侧及顶端正常参考':'尚未建立正常轮廓参考'}}</span><label v-else class="wave-check"><input type="checkbox" :checked="draft.settings.entropy_ranges.length===6" @change="enableRanges"/>已设定正常熵值范围</label><span v-if="sourceDraft.kind==='hantek'||(sourceDraft.kind==='csv'&&sourceDraft.raw_collector)" class="wave-message">采集连续性未验证，不能学习参考</span><button v-else class="btn btn-muted" @click="useNormalSamples">使用最近正常样本</button></div>
-          <div v-if="!draft.settings.role_detection&&draft.settings.entropy_ranges.length===6" class="wave-thresholds">
-            <span>区域</span><span>熵值下限</span><span>熵值上限</span>
-            <template v-for="(r,i) in draft.settings.entropy_ranges" :key="i"><b>区域{{i+1}}</b><input v-model.number="r[0]" type="number" min="0" max="1" step=".01"/><input v-model.number="r[1]" type="number" min="0" max="1" step=".01"/></template>
-          </div>
-          <p v-if="draft.settings.role_detection" class="data-label">1/2 判断向两边扩展；3/4 比较两侧包络；5/6 比较顶端包络；7 检测基线下移。熵和镜像对称性作为辅助指标。</p>
-          <p v-else-if="!draft.settings.entropy_ranges.length" class="data-label">未设置正常范围时只输出指标，不判定 OK。</p>
-          <div class="wave-setting-grid">
-            <template v-if="draft.settings.role_detection">
-              <label>区域1/区域2 最少扩展像素<input v-model.number="draft.settings.expansion_min_pixels" type="number" min="1" max="4194304" step="1"/></label>
-              <label>区域3/区域4 侧边容差 (px)<input v-model.number="draft.settings.side_error_px" type="number" min="0" max="4096" step=".5"/></label>
-              <label>区域5/区域6 顶端容差 (px)<input v-model.number="draft.settings.top_error_px" type="number" min="0" max="4096" step=".5"/></label>
-            </template>
-            <template v-else><label v-for="(p,i) in pairs" :key="p">{{pairLabel(p)}} 最低对称性<input v-model.number="draft.settings.symmetry_min[i]" type="number" min="0" max="1" step=".01"/></label></template>
-            <label>镜像位置容差比例<input v-model.number="draft.settings.tolerance_ratio" type="number" min="0" max=".15" step=".01"/></label>
-            <label>区域7 最少入侵像素<input v-model.number="draft.settings.baseline_min_pixels" type="number" min="1" max="4194304" step="1"/></label>
-            <label>异常确认时间 (s)<input v-model.number="draft.settings.ng_hold_s" type="number" min="0" max="30" step=".1"/></label>
-            <label>正常恢复时间 (s)<input v-model.number="draft.settings.recover_hold_s" type="number" min="0" max="30" step=".01"/></label>
-          </div>
-          <details><summary>波形提取参数</summary><div class="wave-setting-grid"><label v-for="a in advanced" :key="a.key">{{a.label}}<input v-model.number="draft.settings[a.key]" type="number" :min="a.min" :max="a.max" :step="a.step"/></label></div></details>
-        </div>
-        <div v-if="message" class="wave-modal-message">{{message}}</div>
-        <div class="modal-footer"><span>仅保存当前页</span><div><button class="btn btn-muted" :disabled="busy" @click="closeModal()">取消</button><button class="btn btn-primary" :disabled="busy||(tab==='detector'&&!draft)||(tab==='source'&&sourceDraft.kind==='csv'&&!!previewError)" @click="tab==='source'?applySource():tab==='access'?saveAccess():applyDetector()">保存</button></div></div>
-      </section>
-    </div>
+    <MonitorSettings v-if="modal==='settings'&&isAdmin&&draft"
+      :source="sourceDraft" :source-label="sourceLabel" :profile="draft" :file="csvFile" :info="recordingInfo"
+      :preview-error="previewError" :preset="usingDefaults" :supervisor="canLoginSupervisor"
+      :live-session="isWaveLive&&hasSession" :message="message" :busy="busy"
+      @close="closeModal()" @clear="message=''" @source-save="applySource" @detector-save="applyDetector"
+      @access-save="saveAccess" @archive="archive">
+      <template #source>
+        <SourceSettings :source="sourceDraft" :scenarios="scenarios" :file="csvFile" :info="recordingInfo"
+          :part="requestedPart" :preview-error="previewError" :manual="mappingChanged" :recording="selectedRecording"
+          @select="selectDataFile" @preview="previewRecording" @reset="resetDisplayRanges" @browse="browse"/>
+      </template>
+      <template #detector>
+        <DetectionSettings :settings="draft.settings" :algorithms="algorithms" :csv="source.kind==='csv'"
+          :unverified="source.kind==='hantek'||(source.kind==='csv'&&sourceDraft.raw_collector)"
+          :can-preset="!!defaults&&sourceDraft.kind==='csv'&&!csvFile"
+          @ranges="enableRanges" @learn="useNormalSamples" @preset="useSimulationDefaults"/>
+      </template>
+    </MonitorSettings>
   </div>
 </template>
 <style scoped>
@@ -906,18 +814,7 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
 .wave-calibration-frame{position:relative;flex:none}
 .wave-calibration-frame img{display:block;width:100%;height:100%;object-fit:fill}
 .wave-empty{padding:40px;color:#9ab5c9}
-.wave-calibration-tools,.wave-settings-tabs{padding:10px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.wave-calibration-tools{padding:10px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .wave-calibration-tools input{flex:1;min-width:100px}
-.wave-settings{width:min(720px,94vw)}
-.wave-settings-body{padding:14px 20px;overflow:auto;display:flex;flex-direction:column;gap:12px}
-.wave-settings-body label{display:flex;flex-direction:column;gap:6px;color:#c3d8e8;font-size:12px}
-.wave-settings-body input:not([type=checkbox]),.wave-settings-body select{width:100%;min-width:0;border:1px solid #36546b;border-radius:4px;padding:7px 8px;color:#edf5fa;background:#091623;font:inherit}
-.wave-inline{display:flex;align-items:center;gap:10px}
-.wave-settings-body .wave-check{flex-direction:row;align-items:center}
-.wave-thresholds{display:grid;grid-template-columns:60px 1fr 1fr;align-items:center;gap:8px;font-size:12px}
-.wave-setting-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
-.wave-recording-range{grid-template-columns:repeat(2,minmax(0,1fr))}
-.wave-spacer{flex:1}
 .wave-modal-message{padding:8px 20px;color:#ffc67c;font-size:12px}
-.wave-settings-body summary{cursor:pointer;font-size:13px;margin-bottom:10px}
 </style>

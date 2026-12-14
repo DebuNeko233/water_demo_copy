@@ -32,8 +32,10 @@ test('privileged desktop dialogs check the sender and developer role', () => {
 
 test('live waveforms share the monitor, with status read over the existing bridge', () => {
   const view = read('src/renderer/src/WaveformMonitor.vue')
-  assert.match(view, /option value="live_demo"/)
-  assert.match(view, /option value="hantek"/)
+  const settings = read('src/renderer/src/components/settings/SourceSettings.vue')
+  assert.match(view, /<MonitorSettings v-if="modal==='settings'&&isAdmin&&draft"/)
+  assert.match(settings, /option value="live_demo"/)
+  assert.match(settings, /key:'hantek', title:'实时采集'/)
   assert.match(view, /v-if="!isLive" class="progress-range"/)
   assert.match(view, /acquisition\.dropped/)
   assert.match(view, /ACQUISITION_OFFLINE/)
