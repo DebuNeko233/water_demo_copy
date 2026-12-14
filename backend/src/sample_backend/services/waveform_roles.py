@@ -47,9 +47,9 @@ def role_features(masks, max_fill=.90, exclude_bottom=True, aligned=False):
     return {'expansion_pixels': expansion, 'profiles': profiles, 'coverage': coverage}
 
 
-def judge_roles(features, settings):
-    scores = [float(x) for x in features['expansion_pixels']]+[None]*4
-    bad = [n+1 for n, x in enumerate(scores[:2]) if x >= settings.expansion_min_pixels]
+def judge_contours(features, settings):
+    scores = [None]*4
+    bad = []
     invalid = [n+3 for n, c in enumerate(features['coverage']) if c < .6]
     if not settings.role_reference:
         return scores, bad, invalid, 'REFERENCE_REQUIRED'
@@ -75,7 +75,7 @@ def judge_roles(features, settings):
             continue
         excess = np.maximum(np.maximum(low-values, values-high), 0)
         error = float(np.nanquantile(excess, .9))
-        scores[j+2] = error
+        scores[j] = error
         threshold = settings.side_error_px if j < 2 else settings.top_error_px
         if error > threshold:
             bad.append(j+3)
@@ -99,3 +99,12 @@ def learn_role_reference(features):
             raise ValueError('正常轮廓覆盖不足，请调整区域')
         reference.append(tuple(bins))
     return tuple(reference)
+
+
+def judge_roles(features, settings):
+    """旧离线标定工具的六区接口，复用线上外扩和轮廓判据。"""
+    from .waveform_algorithms import expansion
+
+    outer = expansion({'features': features}, settings)
+    scores, bad, invalid, reason = judge_contours(features, settings)
+    return [*outer.scores, *scores], [*outer.hits, *bad], invalid, reason

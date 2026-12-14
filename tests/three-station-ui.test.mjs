@@ -90,8 +90,8 @@ test('device ZIP import/export uses native dialogs and administrator privileges'
     assert.ok(main.includes('system:' + id))
     assert.ok(preload.includes('system:' + id))
   }
-  assert.ok(bridge.includes('chooseProfileArchive(): Promise<string | null>'))
-  assert.ok(bridge.includes('saveProfileArchive(): Promise<string | null>'))
+  assert.ok(bridge.includes('chooseProfileArchive(token?: string): Promise<string | null>'))
+  assert.ok(bridge.includes('saveProfileArchive(token?: string): Promise<string | null>'))
   assert.ok(archiveApi.includes('except AccessDenied as exc:'))
 })
 

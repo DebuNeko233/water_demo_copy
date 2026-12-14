@@ -18,7 +18,7 @@ import {
 
 export type StreamStatus = 'idle' | 'connecting' | 'warming' | 'running' | 'error'
 
-export function useWaveformVideoStream() {
+export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>undefined) {
   const status = ref<StreamStatus>('idle')
   const result = ref<DetectionResult | null>(null)
   const error = ref('')
@@ -96,7 +96,9 @@ export function useWaveformVideoStream() {
       result.value = packet.result
       if (packet.samples?.length) records.value.push(...packet.samples)
       records.value.push(packet.result)
-      if (isLive.value && records.value.length > 3000) records.value.splice(0, 1000)
+      if ((isLive.value || !developerToken()) && records.value.length > 3000) {
+        records.value.splice(0, records.value.length - 2000)
+      }
       status.value = packet.result.history_ready ? 'running' : 'warming'
     } else {
       result.value = null
@@ -146,7 +148,8 @@ export function useWaveformVideoStream() {
   function play(): void {
     if (isPlaying.value || !sessionId || status.value === 'error' || status.value === 'connecting') return
     if (reachedEnd) {
-      void seek(0, true)
+      if (developerToken()) void seek(0, true)
+      else void open(0, true, isDetecting.value)
       return
     }
     isPlaying.value = true
@@ -200,7 +203,7 @@ export function useWaveformVideoStream() {
     // response from advancing the newly opened Python VideoCapture.
     const request = commandChain.then(async () => {
       if (pendingRead) await pendingRead.catch(() => undefined)
-      return openWaveVideo(Math.max(0, timeS), detectOnOpen)
+      return openWaveVideo(Math.max(0, timeS), detectOnOpen, developerToken())
     })
     commandChain = request.then(() => undefined, () => undefined)
     try {
@@ -265,7 +268,7 @@ export function useWaveformVideoStream() {
     reachedEnd = false
     const request = commandChain.then(async () => {
       if (pendingRead) await pendingRead.catch(() => undefined)
-      return seekWaveVideo(sid, Math.max(0, Math.min(duration.value || timeS, timeS)))
+      return seekWaveVideo(sid, Math.max(0, Math.min(duration.value || timeS, timeS)), developerToken())
     })
     commandChain = request.then(() => undefined, () => undefined)
     try {

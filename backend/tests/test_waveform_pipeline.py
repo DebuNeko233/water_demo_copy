@@ -193,7 +193,7 @@ def test_http_batch_no_hsv_frozen_history_unknown(session, monkeypatch):
         assert all(r['status']=='UNKNOWN' and r['abnormal_run_s']==0 for r in results)
         assert len(results[-1]['history']) == 1
         assert sum(r['signal']['geometry_updated'] for r in results) == 1
-        assert post('video/seek', session_id=sid, time_s=.08)['result']['signal']['geometry_updated']
+        assert post('video/seek', admin_token=token, session_id=sid, time_s=.08)['result']['signal']['geometry_updated']
 
 
 def test_missing_index_manual_channels_and_rail_hint(session):

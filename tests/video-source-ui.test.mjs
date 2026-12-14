@@ -65,7 +65,7 @@ test('video file selection lives only in administrator source settings', () => {
   assert.ok(modal.includes('selectVideoFile()'))
   assert.ok(main.includes("system:select-video-file"))
   assert.ok(preload.includes("system:select-video-file"))
-  assert.ok(bridge.includes("selectVideoFile(): Promise<string | null>"))
+  assert.ok(bridge.includes("selectVideoFile(token?: string): Promise<string | null>"))
   assert.ok(source.includes('file_path: string'))
   assert.ok(backendSource.includes('target = Path(source.file_path or file_path)'))
   assert.ok(backendSource.includes("if settings.kind == 'file' and settings.file_path"))

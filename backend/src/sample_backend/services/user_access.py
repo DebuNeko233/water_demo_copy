@@ -38,6 +38,7 @@ class LocalUserAccess:
         self._lock = threading.RLock()
         self._record: dict | None = None
         self._token: str | None = None
+        self._role = 'operator'
         self._failures = 0
         self._locked_until = 0.0
         if self._path.is_file():
@@ -57,6 +58,7 @@ class LocalUserAccess:
     def public_status(self) -> dict:
         with self._lock:
             return {'role': 'operator', 'admin_configured': self._record is not None,
+                    'supervisor_configured': bool(self._record and 'supervisor' in self._record),
                     'settings': self._settings().model_dump()}
 
     @staticmethod
@@ -100,18 +102,45 @@ class LocalUserAccess:
                 self._record = None
                 raise
             self._token = secrets.token_urlsafe(32)
+            self._role = 'developer'
             self._failures = 0
             return {'role': 'admin', 'admin_token': self._token,
                     'settings': self._settings().model_dump()}
 
-    def login(self, password: str) -> dict:
+    @property
+    def role(self):
+        with self._lock:
+            return self._role
+
+    def set_supervisor(self, token, password):
+        with self._lock:
+            self._check(token)
+            salt = secrets.token_bytes(16)
+            previous = self._record
+            if hmac.compare_digest(self._digest(password, base64.b64decode(previous['salt'])),
+                                   base64.b64decode(previous['password_hash'])):
+                raise AccessDenied(422, 'PASSWORD_REUSED')
+            self._record = {**previous, 'supervisor': {
+                'salt': base64.b64encode(salt).decode('ascii'),
+                'password_hash': base64.b64encode(self._digest(password, salt)).decode('ascii')}}
+            try:
+                self._persist()
+            except Exception:
+                self._record = previous
+                raise
+            return {'configured': True}
+
+    def login(self, password: str, *, supervisor=False) -> dict:
         with self._lock:
             if self._record is None:
                 raise AccessDenied(409, 'ADMIN_NOT_CONFIGURED')
             if time.monotonic() < self._locked_until:
                 raise AccessDenied(429, 'LOGIN_LOCKED')
-            salt = base64.b64decode(self._record['salt'], validate=True)
-            expected = base64.b64decode(self._record['password_hash'], validate=True)
+            credential = self._record.get('supervisor') if supervisor else self._record
+            if not credential:
+                raise AccessDenied(409, 'SUPERVISOR_NOT_CONFIGURED')
+            salt = base64.b64decode(credential['salt'], validate=True)
+            expected = base64.b64decode(credential['password_hash'], validate=True)
             if not hmac.compare_digest(self._digest(password, salt), expected):
                 self._failures += 1
                 if self._failures >= _FAILED_LIMIT:
@@ -123,11 +152,21 @@ class LocalUserAccess:
             # Only one privileged session at a time; another login invalidates
             # any previous administrator session.
             self._token = secrets.token_urlsafe(32)
+            self._role = 'supervisor' if supervisor else 'developer'
+            if supervisor:
+                return {'role': 'supervisor', 'access_token': self._token}
             return {'role': 'admin', 'admin_token': self._token,
                     'settings': self._settings().model_dump()}
 
+    def require_reader(self, token):
+        with self._lock:
+            if (not token or not token.isascii() or self._token is None or
+                    not hmac.compare_digest(token, self._token)):
+                raise AccessDenied(403, 'REVIEW_REQUIRED')
+            return self._role
+
     def _check(self, token: str | None) -> None:
-        if (not token or self._token is None
+        if (self._role != "developer" or not token or not token.isascii() or self._token is None
                 or not hmac.compare_digest(token, self._token)):
             raise AccessDenied(403, 'ADMIN_REQUIRED')
 
@@ -138,7 +177,8 @@ class LocalUserAccess:
 
     def logout(self, token: str) -> dict:
         with self._lock:
-            self._check(token)
+            self.require_reader(token)
+            self._role = "operator"
             self._token = None
             return {'role': 'operator'}
 

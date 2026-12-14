@@ -1,10 +1,14 @@
 """FastAPI 应用工厂：装配中间件、路由和生命周期资源。"""
 
 import hmac
+import sqlite3
+from starlette.concurrency import run_in_threadpool
+from .services.operation_audit import ACTIONS, OperationAudit
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
 from loguru import logger
 
 from .api.control import router as control_router
@@ -40,6 +44,8 @@ async def lifespan(app: FastAPI):
     app.state.video_source = VideoSourceStore()
     app.state.waveform_profile = WaveProfileStore()
     app.state.video_stream = PythonVideoStream(app.state.station_profile)
+    app.state.wave_stream = PythonVideoStream()
+    app.state.audit = OperationAudit()
     app.state.user_access = LocalUserAccess()
     app.state.raw_signal = RawSignalSession()
     logger.info("FastAPI is starting")
@@ -47,6 +53,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         # 先停任务，再关闭事件中心，避免退出时任务仍在广播。
+        app.state.wave_stream.close()
         app.state.video_stream.close()
         await app.state.jobs.close()
         await app.state.events.close()
@@ -55,6 +62,12 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Sample Backend", version="0.1.0", lifespan=lifespan)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, exc: RequestValidationError):
+        # FastAPI 的默认校验错误包含 input，可能被 Electron 的 IPC 异常日志记录。
+        return JSONResponse(status_code=422, content={
+            'detail': [{'type': error['type']} for error in exc.errors()]})
 
     @app.middleware("http")
     async def authenticate_api(request: Request, call_next):
@@ -65,7 +78,22 @@ def create_app() -> FastAPI:
             # 开发模式令牌为空；发行模式才启用随机令牌校验。
             if required and not hmac.compare_digest(required, supplied):
                 return JSONResponse(status_code=401, content={"detail": "INVALID_SESSION"})
-        return await call_next(request)
+        action = ACTIONS.get(request.url.path) if request.method == 'POST' else None
+        if not action:
+            return await call_next(request)
+        role = request.app.state.user_access.role
+        code = 500
+        try:
+            response = await call_next(request)
+            code = response.status_code
+            return response
+        finally:
+            # 审计失败不能隐瞒，也不能把已经执行过的命令重放一次。
+            try:
+                await run_in_threadpool(request.app.state.audit.append, role,
+                                        getattr(request.state, 'action', action), code)
+            except sqlite3.Error:
+                logger.error('Operation audit write failed')
 
     app.include_router(api_router)
     app.include_router(detection_router)

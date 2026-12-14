@@ -228,7 +228,7 @@ def test_change_range_without_reimport_and_invalid_save_rollback(tmp_path, monke
         profile = {'layout': asdict(WaveLayout(640, 480, 320, 72, 192, 360, 256, 220, 140))}
         token = client.post('/api/users/login', json={'password': 'CollectorRaw123'}).json()['admin_token']
         client.post('/api/waveform/profile/save', json={'admin_token': token, 'profile': profile})
-        opened = client.post('/api/waveform/open', json={}).json()
+        opened = client.post('/api/waveform/open', json={'admin_token': token}).json()
         assert opened['duration_s'] == .5
-        packet = client.post('/api/video/seek', json={'session_id': opened['session_id'], 'time_s': .2}).json()
+        packet = client.post('/api/video/seek', json={'admin_token':token,'session_id': opened['session_id'], 'time_s': .2}).json()
         assert packet['time_s'] == .2 and packet['jpeg_base64']

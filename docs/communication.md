@@ -5,6 +5,23 @@ SCAN/BEAM 通过原有源设置、标定、播放和检测接口接入；扩展�
 **这是当前实现的接口契约，不是计划中的未来架构。**
 修改接口时同步更新前端类型、代码、测试与本文件。
 
+## 波形监控入口与岗位
+
+以下为现行监控契约。后文保留旧样例的直接接口说明。桌面入口按 src/main/monitor-api.ts 精确匹配方法和路径，未放行的旧示例、工位和水流接口不能经渲染进程调用。文件对话框和打开日志由主进程校验发送方并调用 POST /api/users/developer/check 验证开发者。该检查不对渲染进程直接开放。参数校验错误返回 HTTP 422，详情仅含错误类型。
+
+| 接口 | 请求与行为 |
+|---|---|
+| GET /api/users/status | admin_configured、supervisor_configured 标识是否已初始化。role 表示默认身份 operator，不发放或恢复令牌 |
+| POST /api/users/setup、/api/users/login | 开发者沿用 admin、admin_token 兼容字段。首次初始化请在交付生产前完成 |
+| POST /api/users/supervisor/password | 开发者发送 admin_token、password 设置独立主管密码，8 到 128 位 |
+| POST /api/users/supervisor/login | password 验证通过返回 role=supervisor、access_token。重登撤销旧会话。POST /api/users/logout 以 admin_token 字段提交当前令牌并恢复生产员 |
+| POST /api/users/operations | 主管或开发者用 admin_token 字段传会话令牌，可选 before（不含该 ID）和 limit（1 到 100，默认 50），返回 rows 和 more。记录为 id、at（UTC）、role（操作发起时的工位岗位）、action、status（HTTP 状态） |
+| GET /api/waveform/algorithms | 返回 key、title、requires、default、decision_allowed。配置使用 v4 settings.algorithm_modes，按稳定 ID 选择 decide、observe 或 off。缺省使用目录默认值，未标定第七区的旧配置默认停用基线 |
+| POST /api/waveform/open | 开启检测用 detecting=true、start_time_s=0。主管只读。只预览或指定非零起点需开发者 admin_token |
+| POST /api/video/next、/api/video/seek、/api/video/detection/start、/api/video/detection/stop | 波形 session_id 以 wave- 开头，独立于旧视频。读帧不需岗位令牌，跳转和关闭会话需开发者，主管不能启停。更换来源或配置后重新打开 |
+
+检测结果 algorithms 以 ID 索引 mode、hits、invalid、scores、triggered 和 reason。triggered_algorithms 只含主判据的当帧命中，最终状态仍由质量检查与连续确认决定。可用原因包括 INPUT_UNAVAILABLE、ALGORITHM_ERROR 和 NO_DECISION_RULE。signal.trace_state 增加 disabled、error，这两种情况下其余 trace 字段可以缺省。原 CSV 列顺序保留。[使用及测试](phase-one-validation.md)
+
 ## 一张总览图
 
 ~~~text

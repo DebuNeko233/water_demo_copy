@@ -40,7 +40,7 @@ def save_profile(req: SaveProfile, request: Request):
     try:
         request.app.state.user_access.require_admin(req.admin_token)
         result = request.app.state.waveform_profile.save(req.profile)
-        request.app.state.video_stream.close()
+        request.app.state.wave_stream.close()
         return result
     except AccessDenied as exc:
         raise HTTPException(exc.status_code, detail=exc.code) from exc
@@ -52,10 +52,19 @@ def save_profile(req: SaveProfile, request: Request):
 def open_wave_video(req: WaveVideoOpenInput, request: Request):
     profile = request.app.state.waveform_profile.current()
     if profile.layout is None:
-        raise HTTPException(422, detail='请管理员先完成六区域标定')
+        raise HTTPException(422, detail='请开发者先完成七区域标定')
     try:
-        return request.app.state.video_stream.open(
+        access = request.app.state.user_access
+        if access.role == 'supervisor':
+            raise HTTPException(403, 'READ_ONLY')
+        if req.admin_token or not req.detecting or req.start_time_s != 0:
+            access.require_admin(req.admin_token)
+        if req.detecting:
+            request.state.action = '开启检测'
+        return request.app.state.wave_stream.open(
             req, request.app.state.video_source.current(), profile.layout, profile.settings)
+    except AccessDenied as exc:
+        raise HTTPException(exc.status_code, detail=exc.code) from exc
     except VideoDimensionsMismatch as exc:
         raise HTTPException(422, detail={
             'code': 'CALIBRATION_RESOLUTION_MISMATCH',
@@ -88,9 +97,16 @@ def archive_import(req: ArchiveInput, request: Request):
         request.app.state.user_access.require_admin(req.admin_token)
         profile = read_wave_profile(req.file_path)
         result = request.app.state.waveform_profile.save(profile)
-        request.app.state.video_stream.close()
+        request.app.state.wave_stream.close()
         return result
     except AccessDenied as exc:
         raise HTTPException(exc.status_code, detail=exc.code) from exc
     except (OSError, ValueError, RuntimeError, zipfile.BadZipFile) as exc:
         raise HTTPException(422, detail='波形配置导入失败，原配置未替换') from exc
+
+
+@router.get('/algorithms')
+def algorithms():
+    from sample_backend.services.waveform_algorithms import BUILTINS
+    return [{'key': a.key, 'title': a.title, 'default': a.default,
+             'requires': list(a.requires), 'decision_allowed': a.decision_allowed} for a in BUILTINS]

@@ -1,11 +1,12 @@
 """七区可见波形检测。自动标定仅跟踪纵向位置，固定横向和基线警戒区。"""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 
 import cv2
 import numpy as np
 from .waveform_alignment import locate_trace, follow_height
-from .waveform_roles import role_features, judge_roles, PROFILE_BINS
+from .waveform_roles import role_features, PROFILE_BINS
+from .waveform_algorithms import AlgorithmPlan
 
 PAIRS = ((1, 2), (3, 4), (5, 6))
 
@@ -70,6 +71,7 @@ class WaveLayout:
 class WaveSettings:
     # 新建配置直接采用区域分工；旧应用配置由 profile 入口统一迁移。
     role_detection: bool = True
+    algorithm_modes: dict[str, str] = field(default_factory=dict)
     role_reference: tuple[tuple[tuple[float, float] | None, ...], ...] = ()
     expansion_min_pixels: int = 96
     side_error_px: float = 1.5
@@ -97,6 +99,7 @@ class WaveSettings:
                 len(self.height_anchor) != 2 or any(type(v) is not int for v in self.height_anchor)
                 or not 0 <= self.height_anchor[0] < self.height_anchor[1] < 4096):
             raise ValueError('Invalid height anchor')
+        AlgorithmPlan(self.algorithm_modes)
         if (type(self.role_detection) is not bool or len(self.role_reference) not in (0, 4)
                 or any(len(p) != PROFILE_BINS or sum(r is not None for r in p) < .6*PROFILE_BINS
                        or any(r is not None and not (0 <= r[0] <= r[1] <= 4096) for r in p)
@@ -171,6 +174,11 @@ class WaveformDetector:
     def __init__(self, layout: WaveLayout, settings: WaveSettings | None = None):
         self.layout = layout
         self.settings = settings or WaveSettings()
+        modes = self.settings.algorithm_modes
+        # 旧版仅标定六区的方案不要求基线输入。显式启用则必须提供 ROI。
+        if layout.baseline is None and 'baseline' not in modes:
+            modes = {**modes, 'baseline': 'off'}
+        self.plan = AlgorithmPlan(modes)
         self.reset()
 
     def reset(self):
@@ -179,7 +187,7 @@ class WaveformDetector:
         self.bad_since = None
         self.good_since = None
 
-    def process(self, frame, time_s, *, trace_mask=None):
+    def process(self, frame, time_s, *, trace_mask=None, signal=None):
         size = self.layout.height, self.layout.width
         if trace_mask is not None:
             if trace_mask.shape != size or trace_mask.dtype != bool:
@@ -229,11 +237,7 @@ class WaveformDetector:
         # 侧框距 R7 上沿至少 8 px 时，框底本身已避开基线，不再暗中截掉 15%。
         exclude_bottom = layout.baseline is None or layout.bottom_y > layout.baseline.y-8
         features = role_features(masks, cfg.max_fill, exclude_bottom, aligned=cfg.height_anchor is not None)
-        scores, role_bad, role_invalid, role_reason = judge_roles(features, cfg)
-        if cfg.role_detection:
-            # 熵与整幅镜像对称性保留作辅助显示，不再代替各区的具体分工。
-            bad_regions, bad_pairs, invalid_regions = role_bad, [], role_invalid
-        roi = self.layout.baseline
+        roi = self.layout.baseline if not cfg.role_detection or "baseline" in self.plan.keys else None
         if roi is not None and trace_mask is not None:
             baseline_pixels = int(trace_mask[roi.y:roi.y+roi.height, roi.x:roi.x+roi.width].sum())
         else:
@@ -242,21 +246,38 @@ class WaveformDetector:
         # 当基线整个跳过窄警戒区时，仍然能确认下移。
         if bounds is not None and roi and bounds[1] >= roi.y + roi.height:
             baseline_bad = True
-        if baseline_bad:
-            bad_regions.append(7)
-        reason = ""
-        # A confirmed intrusion is evidence of a fault even if another region is invalid.
-        unknown = (role_reason if cfg.role_detection else
-                   'INVALID_TRACE' if invalid_regions else 'REFERENCE_REQUIRED' if not cfg.entropy_ranges else '')
-        if tracking_lost:
+        reports = {}
+        scores = [None]*6
+        reason = ''
+        if cfg.role_detection:
+            reports, bad_regions, invalid_regions, unknown = self.plan.run(
+                {'features': features, 'signal': signal, 'masks': masks,
+                 'baseline_bad': bool(baseline_bad) if roi is not None else None}, cfg)
+            bad_pairs = []
+            for key, offset in (('expansion', 0), ('contour', 2)):
+                values = reports.get(key, {}).get('scores', [])
+                scores[offset:offset+len(values)] = values
+            # 基线只有作为主判据时才能绕过正常参考缺失。
+            baseline_bad = (reports.get('baseline', {}).get('mode') == 'decide'
+                            and 7 in reports['baseline']['hits'])
+            if not any(m.any() for m in masks.values()) and not unknown:
+                unknown = 'INVALID_TRACE'
+        else:
+            if baseline_bad:
+                bad_regions.append(7)
+            unknown = ('INVALID_TRACE' if invalid_regions else
+                       'REFERENCE_REQUIRED' if not cfg.entropy_ranges else '')
+        triggered = [key for key, report in reports.items()
+                     if report['mode'] == 'decide' and report['triggered']]
+        if tracking_lost and unknown not in ('ALGORITHM_ERROR', 'NO_DECISION_RULE'):
             unknown = 'HEIGHT_UNAVAILABLE'
             features = None
             scores = [None]*6
-        if not baseline_bad and unknown:
+        if unknown and (not baseline_bad or unknown == 'ALGORITHM_ERROR'):
             self.status = "UNKNOWN"
             self.bad_since = self.good_since = None
             reason = unknown
-        elif bad_regions or bad_pairs:
+        elif triggered or bad_regions or bad_pairs:
             self.good_since = None
             if self.bad_since is None:
                 self.bad_since = time_s
@@ -272,7 +293,7 @@ class WaveformDetector:
                 self.status = "OK"
             elif self.status != "NG":
                 self.status = "WARMUP"
-        return {"status": self.status, "reason": reason, "time_s": time_s,
+        return {"status": self.status, "reason": reason, "algorithms": reports, "triggered_algorithms": triggered, "time_s": time_s,
                 "tracked_bounds": list(bounds[:2]) if bounds is not None else None,
                 "active_rows": [t, layout.split_y, b] if cfg.height_anchor and not tracking_lost else None,
                 "role_detection": cfg.role_detection, "role_features": features, "role_scores": scores,

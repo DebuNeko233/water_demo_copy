@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from sample_backend.core.config import data_directory
 from .waveform_detection import WaveLayout, WaveSettings
+from .waveform_algorithms import migrate_modes
 
 
 class WaveProfile(BaseModel):
@@ -47,6 +48,8 @@ class WaveProfile(BaseModel):
             settings = asdict(settings)
         if isinstance(settings, dict):
             settings = dict(settings)
+            if 'algorithm_modes' in settings:
+                settings['algorithm_modes'] = migrate_modes(settings['algorithm_modes'])
             settings.pop('baseline_down_px', None)
             if settings.get('role_detection') is False:
                 # 旧熵判定不能继续将空的扩展框视为无效。保留用户框、提取参数和

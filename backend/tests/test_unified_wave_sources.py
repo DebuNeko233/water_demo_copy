@@ -35,7 +35,7 @@ def test_same_workflow_normal_reference_alarm_recovery_and_source_change(monkeyp
         assert (snap['width'], snap['height'], snap['time_s'], snap['duration_s']) == (640, 480, 1.2, 6.)
         profile = {'layout': asdict(LAYOUT), 'settings': {}}
         post(c, '/api/waveform/profile/save', {'admin_token': token, 'profile': profile})
-        opened = post(c, '/api/waveform/open', {})
+        opened = post(c, '/api/waveform/open', {'admin_token': token})
         assert not opened['is_live'] and opened['source_kind'] == 'demo'
         sid = opened['session_id']
         assert opened['frame']['result']['status'] == 'PAUSED'
@@ -63,7 +63,7 @@ def test_same_workflow_normal_reference_alarm_recovery_and_source_change(monkeyp
         assert frames[75]['result']['baseline_bad']
         assert frames[140]['result']['status'] == 'OK'
         assert post(c, '/api/video/next', {'session_id': sid})['ended']
-        sought = post(c, '/api/video/seek', {'session_id': sid, 'time_s': 0})
+        sought = post(c, '/api/video/seek', {'admin_token':token,'session_id': sid, 'time_s': 0})
         assert sought['time_s'] == 0 and len(sought['result']['history']) == 1
         post(c, '/api/video/detection/stop', {'session_id': sid})
         assert post(c, '/api/video/next', {'session_id': sid})['result']['status'] == 'PAUSED'
@@ -90,7 +90,7 @@ def test_import_atomicity_restart_and_mapping(monkeypatch, tmp_path):
         assert c.post('/api/video/source/save', json={'admin_token': token, 'source': {**saved, 'beam_max': -.2}}).status_code == 422
         post(c, '/api/waveform/profile/save', {'admin_token': token, 'profile': {'layout': asdict(LAYOUT)}})
     with TestClient(create_app()) as c:
-        opened = post(c, '/api/waveform/open', {})
+        opened = post(c, '/api/waveform/open', {'detecting': True})
         assert opened['source_kind'] == 'csv' and opened['duration_s'] == 1
         assert opened['frame']['jpeg_base64']
 

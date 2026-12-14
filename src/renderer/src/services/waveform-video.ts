@@ -1,6 +1,12 @@
 /** Reuse the secure desktop HTTP bridge; no video pixels travel back into Python. */
 import type { WaveLayout } from '../utils/waveform-layout.mjs'
+export type AlgorithmMode = 'decide' | 'observe' | 'off'
+export interface Algorithm { key: string; title: string; default: AlgorithmMode; requires: string[]; decision_allowed: boolean }
+export function loadAlgorithms():Promise<Algorithm[]> {
+  return window.desktop.backend.request('GET','/api/waveform/algorithms')
+}
 export interface WaveSettings {
+  algorithm_modes: Record<string, AlgorithmMode>
   height_anchor: [number, number] | null
   role_detection: boolean
   role_reference: ([number, number] | null)[][]
@@ -55,21 +61,23 @@ export interface SignalSummary {
   geometry_samples: number
   peak_hits: number
   geometry_updated: boolean
-  trace_state: 'candidate' | 'no_evidence' | 'insufficient'
-  trace_begin_s: number
-  trace_end_s: number
-  trace_count: number
-  trace_gap: number | null
-  trace_fraction: number | null
-  trace_switches: number | null
-  trace_groups: number
-  trace_centers: number[]
-  trace_shares: number[]
-  trace_gaps: number[]
-  trace_repeats: number | null
-  trace_confidence: 'low' | 'medium' | 'high' | null
+  trace_state: 'disabled' | 'error' | 'candidate' | 'no_evidence' | 'insufficient'
+  trace_begin_s?: number
+  trace_end_s?: number
+  trace_count?: number
+  trace_gap?: number | null
+  trace_fraction?: number | null
+  trace_switches?: number | null
+  trace_groups?: number
+  trace_centers?: number[]
+  trace_shares?: number[]
+  trace_gaps?: number[]
+  trace_repeats?: number | null
+  trace_confidence?: 'low' | 'medium' | 'high' | null
 }
 export interface WaveResult extends WaveHistory {
+  triggered_algorithms?: string[]
+  algorithms?: Record<string,{triggered: boolean; mode: AlgorithmMode; hits: number[]; reason: string; scores: (number|null)[]}>
   signal?: SignalSummary
   tracked_bounds?: [number, number] | null
   active_rows?: [number, number, number] | null
@@ -124,14 +132,14 @@ export function saveWaveProfile(profile:WaveProfile,adminToken:string):Promise<W
     profile:JSON.parse(JSON.stringify(profile)),admin_token:adminToken
   })
 }
-export function openWaveVideo(time:number,detecting:boolean):Promise<WaveSession> {
-  return window.desktop.backend.request('POST','/api/waveform/open',{start_time_s:time,detecting})
+export function openWaveVideo(time:number,detecting:boolean,admin_token?:string):Promise<WaveSession> {
+  return window.desktop.backend.request('POST','/api/waveform/open',{start_time_s:time,detecting,admin_token})
 }
 export function readWaveFrame(id:string,batch=1):Promise<WaveFrame> {
   return window.desktop.backend.request('POST','/api/video/next',{session_id:id,batch_frames:batch})
 }
-export function seekWaveVideo(id:string,time:number):Promise<WaveFrame> {
-  return window.desktop.backend.request('POST','/api/video/seek',{session_id:id,time_s:time})
+export function seekWaveVideo(id:string,time:number,admin_token?:string):Promise<WaveFrame> {
+  return window.desktop.backend.request('POST','/api/video/seek',{session_id:id,time_s:time,admin_token})
 }
 export function setWaveDetection(id:string,enabled:boolean):Promise<{detecting:boolean}> {
   return window.desktop.backend.request('POST',enabled?'/api/video/detection/start':'/api/video/detection/stop',{session_id:id})

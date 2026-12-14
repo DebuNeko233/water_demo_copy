@@ -1,7 +1,6 @@
 # AI / 人类开发者交接指南（AGENTS.md）
 
-本仓库是一份轻量 **Electron + Vue 3 + TypeScript + Python FastAPI + uv**
-Windows x64 桌面软件样例，不是某个具体业务软件。
+本仓库为 ZeboVision 注入机波形监测桌面软件，采用 **Electron + Vue 3 + TypeScript + Python FastAPI + uv**，目标 Windows x64。先读[当前进度](docs/current-status.md)及[架构](docs/monitor-architecture.md)。旧样例仅供兼容维护。
 
 **目标：别人或 AI 不依赖以往聊天记录，也能读懂、扩展、测试与打包。**
 代码是当前行为的最终依据；文档与代码不一致时先检查实际实现并修正文档。
@@ -98,6 +97,6 @@ pnpm build
 
 ## 目前没有的东西
 
-模板没有用户账号体系、数据库、自动更新、业务权限、持久任务队列、
+已有本机岗位、SQLite 操作记录及受控算法目录。尚无个人账号、自动更新、持久任务队列、
 跨平台发行保证、任意厂商 SDK/DLL/GPU 的自动封装、项目名称初始化向导。
 业务提出明确需求并有测试标准后再逐步增加。

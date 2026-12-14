@@ -2,6 +2,7 @@
 
 import cv2
 import numpy as np
+from loguru import logger
 
 from .raw_signal_simulation import generate
 from .raw_signal_detection import validate
@@ -59,6 +60,8 @@ class RawWaveCapture:
                                          hi=getattr(self, 'recording_hi', None),
                                          unverified=self.continuity_unverified)
         self.fps, self.frame_count = self.pipeline.fps, self.pipeline.count
+        self.trace_enabled = True
+        self.trace_error_reported = False
         self.summary = None
         self.index = 0
         self.opened = True
@@ -89,7 +92,16 @@ class RawWaveCapture:
         window = self.pipeline.window(self.index)
         changed = self.pipeline.project(window)
         self.summary = self.pipeline.summarize(window)
-        self.summary.update(self.pipeline.dual_trace(self.index))
+        if self.trace_enabled:
+            try:
+                self.summary.update(self.pipeline.dual_trace(self.index))
+            except Exception:
+                if not self.trace_error_reported:
+                    logger.warning('Waveform diagnostic failed: multi_trace')
+                    self.trace_error_reported = True
+                self.summary['trace_state'] = 'error'
+        else:
+            self.summary['trace_state'] = 'disabled'
         self.summary['geometry_updated'] = changed
         self.index += 1
         return True

@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { monitorRequestAllowed } from './monitor-api'
 import { BackendManager } from './backend-manager'
 import { EventStream } from './event-stream'
 import { installLogging } from './logging'
@@ -68,6 +69,11 @@ function checkSender(event: Electron.IpcMainInvokeEvent): void {
 }
 
 // Renderer 只能调用这些预先批准的 IPC；不能直接使用 Node.js 或传任意命令。
+async function requireDeveloper(token: unknown): Promise<void> {
+  if (typeof token !== 'string' || !token) throw new Error('Developer access required')
+  await backend.request('POST', '/api/users/developer/check', { admin_token: token })
+}
+
 function registerIpc(): void {
   ipcMain.handle('backend:status', (event) => {
     checkSender(event)
@@ -83,18 +89,20 @@ function registerIpc(): void {
   })
   ipcMain.handle('backend:request', (event, method: unknown, apiPath: unknown, body?: unknown) => {
     checkSender(event)
-    if ((method !== 'GET' && method !== 'POST') || typeof apiPath !== 'string') {
+    if ((method !== 'GET' && method !== 'POST') || typeof apiPath !== 'string' || !monitorRequestAllowed(method, apiPath)) {
       throw new Error('Invalid API request')
     }
     return backend.request(method, apiPath, body)
   })
-  ipcMain.handle('system:select-file', async (event) => {
+  ipcMain.handle('system:select-file', async (event, token?: unknown) => {
     checkSender(event)
+    await requireDeveloper(token)
     const selection = await dialog.showOpenDialog(mainWindow!, { properties: ['openFile'] })
     return selection.canceled ? null : selection.filePaths[0]
   })
-  ipcMain.handle('system:select-video-file', async (event) => {
+  ipcMain.handle('system:select-video-file', async (event, token?: unknown) => {
     checkSender(event)
+    await requireDeveloper(token)
     const selection = await dialog.showOpenDialog(mainWindow!, {
       title: '选择本地视频',
       properties: ['openFile'],
@@ -102,8 +110,9 @@ function registerIpc(): void {
     })
     return selection.canceled ? null : selection.filePaths[0]
   })
-  ipcMain.handle('system:choose-profile-archive', async (event) => {
+  ipcMain.handle('system:choose-profile-archive', async (event, token?: unknown) => {
     checkSender(event)
+    await requireDeveloper(token)
     const choice = await dialog.showOpenDialog(mainWindow!, {
       title: '导入设备配置',
       filters: [{ name: '设备配置 ZIP', extensions: ['zip'] }],
@@ -111,8 +120,9 @@ function registerIpc(): void {
     })
     return choice.canceled ? null : choice.filePaths[0]
   })
-  ipcMain.handle('system:save-profile-archive', async (event) => {
+  ipcMain.handle('system:save-profile-archive', async (event, token?: unknown) => {
     checkSender(event)
+    await requireDeveloper(token)
     const date = new Date().toISOString().slice(0, 10)
     const choice = await dialog.showSaveDialog(mainWindow!, {
       title: '导出设备配置',
@@ -133,8 +143,9 @@ function registerIpc(): void {
     }
     console[level]('[renderer:' + source + ']', message)
   })
-  ipcMain.handle('system:open-logs', async (event, target: unknown = 'python') => {
+  ipcMain.handle('system:open-logs', async (event, target: unknown = 'python', token?: unknown) => {
     checkSender(event)
+    await requireDeveloper(token)
     if (target !== 'python' && target !== 'electron') {
       throw new Error('Invalid log target')
     }
@@ -265,8 +276,8 @@ async function runPackagedSmokeTest(): Promise<void> {
         // Every launch is an operator session, including when the device has
         // a previously configured administrator. Gear must not be rendered.
         if (title !== '注入机波形检测系统' ||
-            monitor !== '检测画面' || role !== '操作员' ||
-            !openVideo || gear || fileInput) {
+            monitor !== '检测画面' || role !== '晶圆生产员' ||
+            openVideo || gear || fileInput || document.querySelector('.video-footer')) {
           throw new Error('Operator-by-default monitor entry not rendered correctly')
         }
         return 'ZeboVision operator monitor entry OK'

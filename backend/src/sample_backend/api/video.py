@@ -42,10 +42,25 @@ def video_open(req: VideoOpenInput, request: Request) -> dict:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+def stream_for(request, req, action='read'):
+    # 波形会话独占检测器。切换旧工位与旧视频不会释放波形会话。
+    if not req.session_id.startswith('wave-'):
+        return request.app.state.video_stream
+    access = request.app.state.user_access
+    if action == 'admin' or (action == 'detect' and req.admin_token):
+        try:
+            access.require_admin(req.admin_token)
+        except AccessDenied as exc:
+            raise HTTPException(exc.status_code, detail=exc.code) from exc
+    if action == 'detect' and access.role == 'supervisor':
+        raise HTTPException(403, 'READ_ONLY')
+    return request.app.state.wave_stream
+
+
 @router.post('/next')
 def video_next(req: VideoNextInput, request: Request) -> dict:
     try:
-        return request.app.state.video_stream.next(req)
+        return stream_for(request, req, 'read').next(req)
     except SessionExpired as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except InvalidFrame as exc:
@@ -55,7 +70,7 @@ def video_next(req: VideoNextInput, request: Request) -> dict:
 @router.post('/seek')
 def video_seek(req: VideoSeekInput, request: Request) -> dict:
     try:
-        return request.app.state.video_stream.seek(req)
+        return stream_for(request, req, 'admin').seek(req)
     except SessionExpired as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except InvalidFrame as exc:
@@ -65,7 +80,7 @@ def video_seek(req: VideoSeekInput, request: Request) -> dict:
 @router.post('/detection/start')
 def start_detection(req: VideoStopInput, request: Request) -> dict:
     try:
-        return request.app.state.video_stream.set_detection(req.session_id, True)
+        return stream_for(request, req, 'detect').set_detection(req.session_id, True)
     except SessionExpired as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -73,7 +88,7 @@ def start_detection(req: VideoStopInput, request: Request) -> dict:
 @router.post('/detection/stop')
 def stop_detection(req: VideoStopInput, request: Request) -> dict:
     try:
-        return request.app.state.video_stream.set_detection(req.session_id, False)
+        return stream_for(request, req, 'detect').set_detection(req.session_id, False)
     except SessionExpired as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -81,7 +96,7 @@ def stop_detection(req: VideoStopInput, request: Request) -> dict:
 @router.post('/stop')
 def video_stop(req: VideoStopInput, request: Request) -> dict:
     try:
-        request.app.state.video_stream.stop(req.session_id)
+        stream_for(request, req, 'admin').stop(req.session_id)
         return {'stopped': True}
     except SessionExpired as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -157,6 +172,7 @@ def save_video_source(req: SaveVideoSourceInput, request: Request) -> dict:
             profile = request.app.state.waveform_profile.current()
             request.app.state.waveform_profile.save(profile.model_copy(update={
                 'settings': replace(profile.settings, entropy_ranges=(), role_reference=())}))
+        request.app.state.wave_stream.close()
         request.app.state.video_stream.close()
         store.cleanup_previous(before.raw_id)
         return {'source': result.model_dump(), 'reference_invalidated': invalidated}
@@ -177,6 +193,8 @@ def camera_snapshot(req: VideoSnapshotInput, request: Request) -> dict:
         if source.kind not in ('rtsp', 'usb'):
             cap = open_capture(source)
             try:
+                if hasattr(cap, 'trace_enabled'):
+                    cap.trace_enabled = False  # 标定快照只读取画面和轨迹。
                 fps = float(cap.get(cv2.CAP_PROP_FPS))
                 frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
                 if not math.isfinite(fps) or fps <= 0 or frames <= 0:
@@ -194,7 +212,7 @@ def camera_snapshot(req: VideoSnapshotInput, request: Request) -> dict:
             finally:
                 cap.release()
         else:
-            frame = request.app.state.video_stream.snapshot_raw(source)
+            frame = request.app.state.wave_stream.snapshot_raw(source)
         height, width = frame.shape[:2]
         if width * height > 4_194_304 or width < 1 or height < 1:
             raise InvalidFrame('摄像头分辨率超过支持范围')

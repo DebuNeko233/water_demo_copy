@@ -52,7 +52,7 @@ def test_waveform_video_and_persistence(monkeypatch, tmp_path):
         assert client.post('/api/video/detection/stop',json={'session_id':sid}).status_code==200
         assert client.post('/api/video/next',json={'session_id':sid}).json()['result']['status']=='PAUSED'
         assert client.post('/api/video/detection/start',json={'session_id':sid}).status_code==200
-        assert client.post('/api/video/seek',json={'session_id':sid,'time_s':0}).json()['result']['status']=='WARMUP'
+        assert client.post('/api/video/seek',json={'admin_token':token,'session_id':sid,'time_s':0}).json()['result']['status']=='WARMUP'
         backup=tmp_path/'wave.zip'
         assert client.post('/api/waveform/archive/export',json={'admin_token':token,'file_path':str(backup)}).status_code==200
         assert client.post('/api/waveform/archive/import',json={'admin_token':token,'file_path':str(backup)}).status_code==200

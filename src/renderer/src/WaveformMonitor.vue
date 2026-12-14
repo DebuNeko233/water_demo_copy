@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { REGION_COLORS as colors } from './utils/waveform-colors.mjs'
+import OperationHistory from './components/OperationHistory.vue'
+import { loginSupervisor, saveSupervisorPassword } from './services/user-management'
+import { loadAlgorithms, type Algorithm } from './services/waveform-video'
 import AdminAccessDialog from './components/AdminAccessDialog.vue'
 import ConfirmLogoutDialog from './components/ConfirmLogoutDialog.vue'
 import WaveformCalibrationOverlay from './components/WaveformCalibrationOverlay.vue'
@@ -12,7 +15,12 @@ import { loadUserStatus, setupAdministrator, loginAdministrator, logoutAdministr
 import { publicVideoSource, adminVideoSource, saveVideoSource, inspectRecording, type RecordingInfo, cameraSnapshot, DEFAULT_VIDEO_SOURCE, type VideoSourceSettings, type VideoSourceStatus, type AutoCalibration } from './services/video-source'
 import brandIconUrl from './assets/brand-icon.ico?url'
 
-const d=useWaveformVideoStream()
+const token=ref('')
+const supervisor=ref(false), canLoginSupervisor=ref(false), operationsOpen=ref(false)
+const supervisorPassword=ref(''), supervisorRepeat=ref('')
+const algorithms=ref<Algorithm[]>([])
+const isAdmin=computed(()=>!!token.value && !supervisor.value)
+const d=useWaveformVideoStream(()=>isAdmin.value?token.value:undefined)
 const scenarios=ref<RawScenario[]>([])
 const csvFile=ref<File|null>(null)
 const recordingInfo=ref<RecordingInfo|null>(null)
@@ -34,13 +42,12 @@ const defaults=ref<WaveDefaults|null>(null)
 const usingDefaults=ref(false)
 const source=ref<VideoSourceStatus>({kind:'file',usb_index:0})
 const sourceDraft=ref<VideoSourceSettings>({...DEFAULT_VIDEO_SOURCE})
-const token=ref('')
 const configured=ref(false)
 const loginOpen=ref(false), loginBusy=ref(false), loginError=ref('')
 const logoutConfirmOpen=ref(false)
 const busy=ref(false), message=ref('')
 const modal=ref<'calibration'|'settings'|null>(null)
-const tab=ref<'source'|'detector'>('source')
+const tab=ref<'source'|'detector'|'access'>('source')
 const snapshot=ref('')
 const snapshotTime=ref(0), snapshotDuration=ref(0)
 const layout=ref<WaveLayout|null>(null)
@@ -91,7 +98,6 @@ const resumeSeek=ref(false)
 let resumeModal=false
 let snapshotVersion=0
 let off: (()=>void)|undefined
-const isAdmin=computed(()=>!!token.value)
 const sourceLabel=computed(()=>({file:'本地视频',rtsp:'RTSP 摄像头',usb:'USB 摄像头',demo:'模拟数据',csv:'SCAN/BEAM 数据'}[source.value.kind]))
 const sourceIsLive=computed(()=>source.value.kind==='rtsp'||source.value.kind==='usb')
 const openSourceLabel=computed(()=>sourceIsLive.value?'连接摄像头':source.value.kind==='file'?'打开视频':'打开数据')
@@ -99,13 +105,20 @@ const rawSourceDraft=computed(()=>sourceDraft.value.kind==='demo'||sourceDraft.v
 const state=computed(()=>status.value==='error'?'ERROR':status.value==='connecting'?'连接中':result.value?.status??'--')
 const reason=computed(()=>{
   const r=result.value
-  if(!r) return profile.value?.layout?'等待检测':'请管理员完成七区域标定'
+  if(!r) return profile.value?.layout?'等待检测':'请开发者完成七区域标定'
   const parts=[]
+  if(r.reason==='NO_DECISION_RULE') parts.push('未启用参与判定的算法')
+  if(r.reason==='ALGORITHM_ERROR') parts.push('检测算法执行失败，结果不可用')
+  if(r.reason==='INPUT_UNAVAILABLE') parts.push('判定所需输入缺失')
+  if(r.reason==='INVALID_TRACE') parts.push('未识别到完整波形')
   if(r.reason==='ACQUISITION_CONTINUITY_UNVERIFIED') parts.push('采集窗口连续性未验证，仅显示分区指标')
   if(r.baseline_bad) parts.push('基线越过区域7警戒线')
   if(r.reason==='HEIGHT_UNAVAILABLE') parts.push('无法稳定定位顶部或基线，请检查波形和显示量程')
   if(r.reason==='REFERENCE_REQUIRED') parts.push(r.role_detection?'未建立正常轮廓参考':'未标定正常熵值范围')
   if(r.invalid_regions.length) parts.push('无有效波形：'+r.invalid_regions.map(n=>`区域${n}`).join('、'))
+  for(const key of r.triggered_algorithms??[]){
+    if(!r.algorithms?.[key]?.hits.length) parts.push((algorithms.value.find(a=>a.key===key)?.title??key)+'异常')
+  }
   const entropyBad=r.bad_regions.filter(n=>n!==7)
   if(r.role_detection){
     if(entropyBad.some(n=>n===1||n===2))parts.push('向两侧扩展：'+entropyBad.filter(n=>n<=2).map(n=>`区域${n}`).join('、'))
@@ -145,7 +158,8 @@ const chartPaths=computed(()=>{
 })
 async function refresh(){
   try{
-    const [p,s,u]=await Promise.all([loadWaveProfile(),publicVideoSource(),loadUserStatus()])
+    const [p,s,u,items]=await Promise.all([loadWaveProfile(),publicVideoSource(),loadUserStatus(),loadAlgorithms()])
+    algorithms.value=items
     profile.value=p;source.value=s;configured.value=u.admin_configured
     message.value=''
   }catch{message.value='Python 后端尚未就绪，请重试连接'}
@@ -159,42 +173,74 @@ async function switchRole(){
     logoutConfirmOpen.value=true
   }else{
     loginError.value='';loginOpen.value=true
-    try{configured.value=(await loadUserStatus()).admin_configured}catch{}
+    try{
+      const u=await loadUserStatus()
+      configured.value=u.admin_configured
+      canLoginSupervisor.value=u.supervisor_configured
+    }catch{}
   }
 }
 async function confirmLogout(){
   if(!logoutConfirmOpen.value||!token.value)return
   logoutConfirmOpen.value=false
-  const old=token.value;token.value='';loginOpen.value=false;closeModal()
-  sourceDraft.value={...DEFAULT_VIDEO_SOURCE};csvFile.value=null
-  await logoutAdministrator(old).catch(()=>undefined)
-}
-async function authorize(password:string){
-  loginBusy.value=true;loginError.value=''
+  loginBusy.value=true
   try{
-    const r=configured.value?await loginAdministrator(password):await setupAdministrator(password)
-    token.value=r.admin_token;configured.value=true;loginOpen.value=false
-  }catch{loginError.value='管理员登录失败，请检查密码或后端连接'}
+    await logoutAdministrator(token.value)
+    clearIdentity()
+    closeModal()
+    if(isDetecting.value&&!isPlaying.value)d.play()
+  }catch{message.value='退出失败，请检查连接并重试'}
   finally{loginBusy.value=false}
 }
+function clearIdentity(){
+  token.value='';supervisor.value=false;operationsOpen.value=false
+  loginOpen.value=false;logoutConfirmOpen.value=false
+  sourceDraft.value={...DEFAULT_VIDEO_SOURCE};csvFile.value=null
+}
+async function authorize(password:string,asSupervisor=false){
+  loginBusy.value=true;loginError.value=''
+  try{
+    if(asSupervisor){
+      token.value=(await loginSupervisor(password)).access_token
+    }else{
+      const r=configured.value?await loginAdministrator(password):await setupAdministrator(password)
+      token.value=r.admin_token
+    }
+    supervisor.value=asSupervisor;configured.value=true;loginOpen.value=false
+  }catch{loginError.value='登录失败，请检查岗位、密码或后端连接'}
+  finally{loginBusy.value=false}
+}
+async function saveAccess(){
+  if(!isAdmin.value||busy.value)return
+  if(supervisorPassword.value.length<8||supervisorPassword.value!==supervisorRepeat.value){
+    message.value='请两次输入相同的主管密码，至少 8 位';return
+  }
+  busy.value=true
+  try{
+    await saveSupervisorPassword(token.value,supervisorPassword.value)
+    canLoginSupervisor.value=true;closeModal();message.value='主管密码已保存'
+  }catch{message.value='主管密码保存失败，请确保与开发者密码不同'}
+  finally{busy.value=false}
+}
 async function openVideo(detect=false){
-  if(busy.value)return
+  if(busy.value||supervisor.value||(!detect&&!isAdmin.value))return
   message.value=''
   if(!profile.value?.layout){
     if(isAdmin.value) await openCalibration()
-    else message.value='请管理员先完成七区域标定'
+    else message.value='请开发者先完成七区域标定'
     return
   }
   await d.open(0,true,detect)
 }
 async function runDetection(){
-  if(busy.value)return
+  if(busy.value||supervisor.value)return
   if(!hasSession.value){await openVideo(true);return}
   busy.value=true
   try{await d.startDetection();if(!isPlaying.value)d.play()}catch{message.value='启动检测失败'}
   finally{busy.value=false}
 }
 async function stopDetection(){
+  if(supervisor.value||busy.value)return
   busy.value=true
   try{await d.stopDetection()}catch{message.value='停止检测失败'}
   finally{busy.value=false}
@@ -216,6 +262,7 @@ function closeModal(resume=true){
   snapshotVersion++;modal.value=null;draft.value=null;layout.value=null;snapshot.value=''
   suggestion.value=null;heightAnchor.value=null
   csvFile.value=null;recordingInfo.value=null;previewError.value='';beforeRecording=null
+  supervisorPassword.value='';supervisorRepeat.value=''
   defaults.value=null;usingDefaults.value=false
   if(resume&&resumeModal)d.play()
   resumeModal=false
@@ -288,24 +335,27 @@ async function applyCalibration(){
     profile.value=await saveWaveProfile(p,token.value)
     closeModal(false);d.invalidate()
     await d.open(sourceIsLive.value?0:t,true,false)
-    message.value=(p.settings.role_detection?p.settings.role_reference.length:p.settings.entropy_ranges.length)?'标定已保存':'标定已保存，请用已确认正常的数据建立正常参考'
+    message.value=result.value?.reason==='ACQUISITION_CONTINUITY_UNVERIFIED'||source.value.notice?.includes('连续性')?'标定已保存，当前采集数据仅供复核':(p.settings.role_detection?p.settings.role_reference.length:p.settings.entropy_ranges.length)?'标定已保存':'标定已保存，请用已确认正常的数据建立正常参考'
   }catch{message.value='标定保存失败'}
   finally{busy.value=false}
 }
 async function openSettings(){
-  if(!token.value||busy.value||modal.value)return
+  if(!isAdmin.value||busy.value||modal.value)return
   beginModal('settings')
   tab.value='source'
   try{
-    const [p,s,preset]=await Promise.all([loadWaveProfile(),adminVideoSource(token.value),loadWaveDefaults()])
+    const [p,s,preset,catalog]=await Promise.all([loadWaveProfile(),adminVideoSource(token.value),loadWaveDefaults(),loadAlgorithms()])
     if(modal.value!=='settings'||!token.value)return
-    draft.value=copy(p);sourceDraft.value=s;csvFile.value=null
+    algorithms.value=catalog
+    draft.value=copy(p)
+    for(const a of catalog) draft.value.settings.algorithm_modes[a.key]??=(a.key==='baseline'&&!draft.value.layout?.baseline?'off':a.default)
+    sourceDraft.value=s;csvFile.value=null
     defaults.value=preset;usingDefaults.value=false
     scenarios.value=await rawScenarios()
   }catch{message.value='读取设置失败'}
 }
 async function browse(){
-  const path=await window.desktop.system.selectVideoFile()
+  const path=await window.desktop.system.selectVideoFile(token.value)
   if(path&&isAdmin.value)sourceDraft.value.file_path=path
 }
 function displayRanges(s:VideoSourceSettings){
@@ -398,6 +448,7 @@ function useSimulationDefaults(){
   }
   if(sourceDraft.value.raw_collector){message.value='采集片段连续性未验证，请先核实，不能直接套用模拟正常参考';return}
   draft.value=copy(defaults.value.profile)
+  for(const a of algorithms.value) draft.value.settings.algorithm_modes[a.key]??=(a.key==='baseline'&&!draft.value.layout?.baseline?'off':a.default)
   usingDefaults.value=true
   message.value=defaults.value.notice+' 点击保存后生效。'
 }
@@ -467,7 +518,7 @@ async function archive(action:'import'|'export'){
   if(!token.value||busy.value)return
   busy.value=true
   try{
-    const path=action==='import'?await window.desktop.system.chooseProfileArchive():await window.desktop.system.saveProfileArchive()
+    const path=action==='import'?await window.desktop.system.chooseProfileArchive(token.value):await window.desktop.system.saveProfileArchive(token.value)
     if(!path||!token.value)return
     if(action==='import'){
       if(!window.confirm('导入将替换七区域标定和检测参数，确定继续？'))return
@@ -481,7 +532,7 @@ async function archive(action:'import'|'export'){
   finally{busy.value=false}
 }
 function windowAction(a:'minimize'|'toggleMaximize'|'closeWindow'){void window.desktop.system[a]()}
-function esc(e:KeyboardEvent){if(e.key==='Escape'&&!busy.value){if(logoutConfirmOpen.value)logoutConfirmOpen.value=false;else if(loginOpen.value)loginOpen.value=false;else if(modal.value)closeModal()}}
+function esc(e:KeyboardEvent){if(e.key==='Escape'&&!busy.value){if(operationsOpen.value)operationsOpen.value=false;else if(logoutConfirmOpen.value)logoutConfirmOpen.value=false;else if(loginOpen.value)loginOpen.value=false;else if(modal.value)closeModal()}}
 const advanced: {key:keyof Pick<WaveSettings,'min_pixels'|'max_fill'|'grid_size'|'hue_min'|'hue_max'|'saturation_min'|'value_min'|'green_margin'>;label:string;min:number;max:number;step:number}[]=[
   {key:'min_pixels',label:'最少波形像素',min:1,max:100000,step:1},
   {key:'max_fill',label:'最大前景占比',min:.01,max:.99,step:.01},
@@ -497,8 +548,8 @@ onMounted(()=>{
   if(workspace.value)workspaceObserver.observe(workspace.value)
   void refresh()
   off=window.desktop.backend.onStatus(s=>{
-    if(s==='ready'){token.value='';logoutConfirmOpen.value=false;closeModal(false);d.invalidate();void refresh()}
-    if(s==='offline'||s==='failed'){token.value='';logoutConfirmOpen.value=false;closeModal(false);d.invalidate();message.value='Python 后端已断开'}
+    if(s==='ready'){clearIdentity();closeModal(false);d.invalidate();void refresh()}
+    if(s==='offline'||s==='failed'){clearIdentity();closeModal(false);d.invalidate();message.value='Python 后端已断开'}
   })
   window.addEventListener('keydown',esc)
 })
@@ -511,7 +562,8 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
       <div class="brand"><div class="brand-icon"><img :src="brandIconUrl" alt=""/></div><div class="brand-name">ZeboVision</div></div>
       <div class="app-title">注入机波形检测系统</div>
       <div class="header-actions">
-        <button class="role-switch" :disabled="busy||loginBusy" @click="switchRole" :aria-label="isAdmin?'退出管理员':'切换管理员'"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>{{isAdmin?'管理员':'操作员'}}</span></button>
+        <button v-if="token" class="btn btn-muted" @click="operationsOpen=true">操作记录</button>
+        <button class="role-switch" :disabled="busy||loginBusy" @click="switchRole" :aria-label="token?'退出当前岗位':'切换岗位'"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>{{isAdmin?'开发者':supervisor?'主管':'晶圆生产员'}}</span></button>
         <button v-if="isAdmin" class="algorithm-gear" title="系统设置" aria-label="系统设置" :disabled="busy" @click="openSettings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4.2 4.2l2.1 2.1m11.4 11.4 2.1 2.1M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></button>
         <div class="window-controls">
           <button title="最小化" @click="windowAction('minimize')">—</button>
@@ -524,14 +576,14 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
       <section class="panel video-panel">
         <div class="panel-heading"><span class="panel-title">检测画面</span><div class="heading-actions">
           <button v-if="isAdmin" class="btn btn-muted" :disabled="busy" @click="openCalibration">区域标定</button>
-          <button class="btn btn-muted video-open-icon" :title="openSourceLabel" :aria-label="openSourceLabel" :disabled="busy||status==='connecting'" @click="openVideo()"><svg v-if="!sourceIsLive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 8V6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v3"/><path d="M3 9h19l-3 11H5Z"/></svg><svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M5.7 9a7 7 0 0 1 12.1-2L20 12M4 12l2.2 5a7 7 0 0 0 12.1-2"/></svg></button>
+          <button v-if="isAdmin" class="btn btn-muted video-open-icon" :title="openSourceLabel" :aria-label="openSourceLabel" :disabled="busy||status==='connecting'" @click="openVideo()"><svg v-if="!sourceIsLive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 8V6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v3"/><path d="M3 9h19l-3 11H5Z"/></svg><svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M5.7 9a7 7 0 0 1 12.1-2L20 12M4 12l2.2 5a7 7 0 0 0 12.1-2"/></svg></button>
         </div></div>
         <div class="video-stage">
           <img v-if="renderedFrame" class="video-element" :src="renderedFrame" alt="波形检测画面"/>
           <div v-if="error" class="video-error"><span>{{error}}</span><button class="btn btn-muted" @click="reconnect">重试后端连接</button></div>
           <span v-else-if="!renderedFrame" class="data-label">{{profile?.layout?'打开数据或连接摄像头':'请先完成七区域标定'}}</span>
         </div>
-        <div class="video-footer">
+        <div v-if="isAdmin" class="video-footer">
           <input v-if="!isLive" class="progress-range" type="range" min="0" :max="duration||1" step=".01" :value="seekDraft??currentTime" :style="{'--progress':progress+'%'}" :disabled="!hasSession||!duration" @input="inputSeek" @change="commitSeek"/>
           <div class="playback"><div class="playback-left">
             <button v-if="!isLive" :disabled="!hasSession" title="后退 5 秒" @click="jump(-5)">↶</button>
@@ -567,11 +619,18 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
           <div class="panel-heading"><span class="panel-title">区域7</span></div>
           <div class="wave-metric-grid">
             <div class="wave-metric" style="grid-column:span 2" :class="{bad:result?.baseline_bad,invalid:result?.invalid_regions.includes(7)}">
-              <span>{{!profile?.layout?.baseline?'未标定':result?.baseline_pixels==null?'未检测':result.baseline_bad?'基线越界':'未越界'}}</span>
+              <span>{{!profile?.layout?.baseline?'未标定':result?.algorithms&&!result.algorithms.baseline?'已停用':result?.algorithms?.baseline?.mode==='observe'?'仅观察':result?.baseline_pixels==null?'未检测':result.baseline_bad?'基线越界':'未越界'}}</span>
               <b>{{result?.baseline_pixels ?? '--'}} px</b>
             </div>
           </div>
-          <div v-if="result?.signal" class="trace-diagnostic" :class="{candidate: result.signal.trace_state==='candidate'}">
+          <div v-if="result?.algorithms" class="algorithm-note">
+            <template v-for="a in algorithms" :key="a.key">
+              <div v-if="(!a.requires.includes('signal')||result.signal)&&(result.algorithms[a.key]?.mode!=='decide'||result.algorithms[a.key]?.reason==='ALGORITHM_ERROR')">
+                {{a.title}} · {{!result.algorithms[a.key]?'已停用':result.algorithms[a.key].reason==='ALGORITHM_ERROR'?'执行失败':result.algorithms[a.key].triggered?'观察命中':'仅观察'}}
+              </div>
+            </template>
+          </div>
+          <div v-if="result?.signal&&!['disabled','error'].includes(result.signal.trace_state)" class="trace-diagnostic" :class="{candidate: result.signal.trace_state==='candidate'}">
             <div class="trace-label">
               <span>多轨迹辅助诊断</span>
               <strong v-if="result.signal.trace_state==='candidate'">
@@ -587,8 +646,8 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
                 <span>占比</span><span>与前组间距</span>
               </div>
               <div v-for="(center,i) in result.signal.trace_centers" :key="i" class="trace-row">
-                <span>{{fmt(center)}}</span><span>{{percent(result.signal.trace_shares[i])}}</span>
-                <span>{{i ? fmt(result.signal.trace_gaps[i-1]) : '—'}}</span>
+                <span>{{fmt(center)}}</span><span>{{percent(result.signal.trace_shares?.[i])}}</span>
+                <span>{{i ? fmt(result.signal.trace_gaps?.[i-1]) : '—'}}</span>
               </div>
               <div>仅反映分组稳定性，待复核，不触发报警</div>
             </template>
@@ -626,13 +685,14 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
     <footer class="bottom-bar">
       <div class="file-info"><strong>{{sourceLabel}}</strong><span v-if="source.notice">{{source.notice}}</span><span v-if="videoWidth">{{videoWidth}} × {{videoHeight}} · {{sourceFrameRate.toFixed(1)}} FPS</span><span v-if="message" class="wave-message" role="status">{{message}}</span></div>
       <div class="footer-actions">
-        <button class="btn btn-primary" :disabled="busy||isDetecting||status==='connecting'" @click="runDetection">开始检测</button>
-        <button class="btn btn-danger" :disabled="busy||!isDetecting" @click="stopDetection">停止检测</button>
-        <button class="btn btn-muted" :disabled="!records.length" @click="d.exportCSV">导出结果</button>
+        <button v-if="!supervisor" class="btn btn-primary" :disabled="busy||isDetecting||status==='connecting'" @click="runDetection">开始检测</button>
+        <button v-if="!supervisor" class="btn btn-danger" :disabled="busy||!isDetecting" @click="stopDetection">停止检测</button>
+        <button v-if="isAdmin" class="btn btn-muted" :disabled="!records.length" @click="d.exportCSV">导出结果</button>
       </div>
     </footer>
-    <ConfirmLogoutDialog v-if="logoutConfirmOpen&&isAdmin" @cancel="logoutConfirmOpen=false" @confirm="confirmLogout"/>
-    <AdminAccessDialog v-if="loginOpen" :configured="configured" :busy="loginBusy" :error="loginError" @cancel="loginOpen=false" @submit="authorize"/>
+    <OperationHistory v-if="operationsOpen&&token" :token="token" @close="operationsOpen=false"/>
+    <ConfirmLogoutDialog v-if="logoutConfirmOpen&&token" @cancel="logoutConfirmOpen=false" @confirm="confirmLogout"/>
+    <AdminAccessDialog v-if="loginOpen" :supervisor="canLoginSupervisor" :configured="configured" :busy="loginBusy" :error="loginError" @cancel="loginOpen=false" @submit="authorize"/>
     <div v-if="modal==='calibration'&&isAdmin" class="modal-mask">
       <section class="calibration-modal wave-calibration" role="dialog" aria-modal="true" aria-label="七区域标定">
         <div class="modal-header"><h2>七区域标定</h2><button class="modal-close" :disabled="busy" @click="closeModal()">×</button></div>
@@ -662,7 +722,7 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
     <div v-if="modal==='settings'&&isAdmin" class="modal-mask">
       <section class="calibration-modal wave-settings" role="dialog" aria-modal="true" aria-label="系统设置">
         <div class="modal-header"><h2>系统设置</h2><button class="modal-close" :disabled="busy" @click="closeModal()">×</button></div>
-        <div class="wave-settings-tabs"><button class="btn" :class="{'btn-primary':tab==='source'}" @click="tab='source'">数据来源</button><button class="btn" :class="{'btn-primary':tab==='detector'}" @click="tab='detector'">检测参数</button><span class="wave-spacer"/><button class="btn btn-muted" :disabled="busy" @click="archive('import')">导入配置</button><button class="btn btn-muted" :disabled="busy" @click="archive('export')">导出配置</button></div>
+        <div class="wave-settings-tabs"><button class="btn" :class="{'btn-primary':tab==='source'}" @click="tab='source'">数据来源</button><button class="btn" :class="{'btn-primary':tab==='detector'}" @click="tab='detector'">检测参数</button><button class="btn" :class="{'btn-primary':tab==='access'}" @click="tab='access'">岗位管理</button><span class="wave-spacer"/><button class="btn btn-muted" :disabled="busy" @click="archive('import')">导入配置</button><button class="btn btn-muted" :disabled="busy" @click="archive('export')">导出配置</button></div>
         <div v-if="tab==='source'" class="wave-settings-body">
           <label>数据来源<select v-model="sourceDraft.kind" :disabled="busy"><option value="demo">模拟 SCAN/BEAM</option><option value="csv">导入数据（CSV / ZWRAW）</option><option value="file">本地视频</option><option value="rtsp">RTSP</option><option value="usb">USB 摄像头</option></select></label>
           <label v-if="sourceDraft.kind==='file'">视频文件<div class="wave-inline"><input v-model="sourceDraft.file_path" readonly/><button class="btn" @click="browse">浏览…</button></div></label>
@@ -723,9 +783,22 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
             <p class="data-label">横轴 SCAN，纵轴 BEAM。量程在回放中固定；超出范围的点不显示。修改量程或窗口后请核对区域并重建正常参考。</p>
           </details>
         </div>
+        <div v-else-if="tab==='access'" class="wave-settings-body">
+          <p>主管可查看现场和操作记录，不能启停检测或修改配置。</p>
+          <label>主管新密码<input v-model="supervisorPassword" type="password" autocomplete="new-password" maxlength="128"/></label>
+          <label>再次输入<input v-model="supervisorRepeat" type="password" autocomplete="new-password" maxlength="128"/></label>
+        </div>
         <div v-else-if="draft" class="wave-settings-body">
+          <div class="wave-setting-grid">
+            <label v-for="a in algorithms" :key="a.key">{{a.title}}
+              <select v-model="draft.settings.algorithm_modes[a.key]">
+                <option v-if="a.decision_allowed" value="decide">参与判定</option><option value="observe">仅观察</option><option value="off">停用</option>
+              </select>
+            </label>
+          </div>
+          <p v-if="!Object.values(draft.settings.algorithm_modes).includes('decide')">当前只显示证据，总状态将为 UNKNOWN。</p>
           <div v-if="source.kind==='csv'" class="wave-inline"><button class="btn btn-muted" :disabled="busy||!defaults" @click="useSimulationDefaults">使用模拟测试默认值</button><span class="data-label">中央隆起模拟数据 · 同时应用显示窗、量程和七区域位置</span></div>
-          <div class="wave-inline"><span v-if="draft.settings.role_detection" class="data-label">{{draft.settings.role_reference.length?'已建立两侧及顶端正常参考':'尚未建立正常轮廓参考'}}</span><label v-else class="wave-check"><input type="checkbox" :checked="draft.settings.entropy_ranges.length===6" @change="enableRanges"/>已设定正常熵值范围</label><button class="btn btn-muted" @click="useNormalSamples">使用最近正常样本</button></div>
+          <div class="wave-inline"><span v-if="draft.settings.role_detection" class="data-label">{{draft.settings.role_reference.length?'已建立两侧及顶端正常参考':'尚未建立正常轮廓参考'}}</span><label v-else class="wave-check"><input type="checkbox" :checked="draft.settings.entropy_ranges.length===6" @change="enableRanges"/>已设定正常熵值范围</label><span v-if="sourceDraft.raw_collector" class="wave-message">采集连续性未验证，不能学习参考</span><button v-else class="btn btn-muted" @click="useNormalSamples">使用最近正常样本</button></div>
           <div v-if="!draft.settings.role_detection&&draft.settings.entropy_ranges.length===6" class="wave-thresholds">
             <span>区域</span><span>熵值下限</span><span>熵值上限</span>
             <template v-for="(r,i) in draft.settings.entropy_ranges" :key="i"><b>区域{{i+1}}</b><input v-model.number="r[0]" type="number" min="0" max="1" step=".01"/><input v-model.number="r[1]" type="number" min="0" max="1" step=".01"/></template>
@@ -747,7 +820,7 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
           <details><summary>波形提取参数</summary><div class="wave-setting-grid"><label v-for="a in advanced" :key="a.key">{{a.label}}<input v-model.number="draft.settings[a.key]" type="number" :min="a.min" :max="a.max" :step="a.step"/></label></div></details>
         </div>
         <div v-if="message" class="wave-modal-message">{{message}}</div>
-        <div class="modal-footer"><span>参数仅由管理员保存</span><div><button class="btn btn-muted" :disabled="busy" @click="closeModal()">取消</button><button class="btn btn-primary" :disabled="busy||(tab==='detector'&&!draft)||(tab==='source'&&sourceDraft.kind==='csv'&&!!previewError)" @click="tab==='source'?applySource():applyDetector()">保存</button></div></div>
+        <div class="modal-footer"><span>仅保存当前页</span><div><button class="btn btn-muted" :disabled="busy" @click="closeModal()">取消</button><button class="btn btn-primary" :disabled="busy||(tab==='detector'&&!draft)||(tab==='source'&&sourceDraft.kind==='csv'&&!!previewError)" @click="tab==='source'?applySource():tab==='access'?saveAccess():applyDetector()">保存</button></div></div>
       </section>
     </div>
   </div>
@@ -764,6 +837,7 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
 .wave-panel-splitter:focus-visible{outline:1px solid #56caff;outline-offset:-2px;border-radius:4px}
 .wave-resizing,.wave-resizing *{cursor:col-resize!important;user-select:none!important}
 .wave-right{overflow:auto}
+.algorithm-note{font-size:12px;color:#f5ca83;margin:0 12px}
 .trace-diagnostic{margin:8px 12px 0;padding:8px 10px;border:1px solid #8294af44;border-radius:6px;font-size:12px;line-height:1.65;font-variant-numeric:tabular-nums}
 .trace-row{display:grid;grid-template-columns:1.2fr .8fr 1fr;text-align:right;border-bottom:1px solid #8294af33}
 .trace-row span:first-child{text-align:left}

@@ -1,0 +1,17 @@
+/** 仅开放正式监控入口。旧水流、工位和实验台不应借桌面桥访问设备。 */
+const reads = new Set([
+  '/api/users/status', '/api/video/source', '/api/waveform/profile',
+  '/api/waveform/profile/defaults', '/api/waveform/algorithms', '/api/raw-signal/scenarios',
+])
+const writes = new Set([
+  '/api/users/setup', '/api/users/login', '/api/users/logout', '/api/users/operations',
+  '/api/users/supervisor/login', '/api/users/supervisor/password',
+  '/api/video/source/config', '/api/video/source/save', '/api/video/source/recording-info',
+  '/api/video/snapshot', '/api/waveform/profile/save', '/api/waveform/archive/export',
+  '/api/waveform/archive/import', '/api/waveform/open', '/api/video/next',
+  '/api/video/seek', '/api/video/detection/start', '/api/video/detection/stop',
+])
+
+export function monitorRequestAllowed(method: string, path: string): boolean {
+  return method === 'GET' ? reads.has(path) : method === 'POST' && writes.has(path)
+}

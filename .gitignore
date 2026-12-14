@@ -18,3 +18,5 @@ backend/.pytest_cache/
 pnpm-lock.yaml
 backend/uv.lock
 samples/raw-scan-beam/
+backend/src/sample_backend/services/zv_project.dll
+backend/src/sample_backend/services/zv_project.so

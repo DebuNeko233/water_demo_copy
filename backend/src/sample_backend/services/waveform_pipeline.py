@@ -8,6 +8,7 @@ import numpy as np
 from .collector_recording import BLOCK_FRAMES
 from .recording_session import SampleBlock
 from .dual_trace import diagnose
+from .waveform_projection import accumulate
 
 
 @dataclass(frozen=True)
@@ -98,10 +99,8 @@ class WaveformPipeline:
         for block in self.blocks(first, stop):
             x, y, valid = self.gated(block)
             inside = self._visible(x, y, valid)
-            x = np.rint(24 + (x[inside].astype(float)-s.scan_min)*592/(s.scan_max-s.scan_min))
-            y = np.rint(456 - (y[inside].astype(float)-s.beam_min)*432/(s.beam_max-s.beam_min))
-            # 相同坐标也逐次累加，不能用高级索引 += 替代。
-            np.add.at(self.density.ravel(), (y*self.width+x).astype(np.intp), sign)
+            accumulate(block.samples, self.columns, inside,
+                       (s.scan_min, s.scan_max, s.beam_min, s.beam_max), sign, self.density)
 
     def project(self, window):
         old = self.previous

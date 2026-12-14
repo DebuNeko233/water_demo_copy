@@ -27,13 +27,13 @@ export interface DesktopBridge {
     write(level: LogLevel, source: string, message: string): Promise<void>
   }
   system: {
-    selectFile(): Promise<string | null>
-    selectVideoFile(): Promise<string | null>
-    chooseProfileArchive(): Promise<string | null>
-    saveProfileArchive(): Promise<string | null>
+    selectFile(token?: string): Promise<string | null>
+    selectVideoFile(token?: string): Promise<string | null>
+    chooseProfileArchive(token?: string): Promise<string | null>
+    saveProfileArchive(token?: string): Promise<string | null>
     /** Native path of the user-picked File; Electron 32+ removes File.path. */
     getPathForFile(file: File): string
-    openLogs(target?: LogTarget): Promise<void>
+    openLogs(target?: LogTarget, token?: string): Promise<void>
     minimize(): Promise<void>
     toggleMaximize(): Promise<void>
     closeWindow(): Promise<void>

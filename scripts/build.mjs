@@ -127,6 +127,12 @@ try {
   // 第三方依赖已同步，这一步只安装自己的 sample_backend 包。
   run('uv', ['pip', 'install', '--python', python, '--system', '--break-system-packages', '--no-deps', backend], { env })
   ensureRuntimeDll(source, runtime, 'after dependency install')
+  if (process.env.ZEBO_BUILD_NATIVE === '1') {
+    run(python, [path.join(backend, 'native', 'build.py')])
+    const services = path.join('sample_backend', 'services', 'zv_project.dll')
+    fs.copyFileSync(path.join(backend, 'src', services), path.join(runtime, 'Lib', 'site-packages', services))
+    run(python, ['-I', '-c', 'from sample_backend.services.waveform_projection import native_kernel; assert native_kernel() is not None'])
+  }
   // 隔离模式验证发行环境可以独立导入，避免开发机路径掩盖缺包问题。
   run(python, ['-I', '-c', 'import fastapi, uvicorn, loguru, sample_backend; print("Backend import passed")'])
 

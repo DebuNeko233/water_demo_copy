@@ -65,6 +65,7 @@ class VideoOpenInput(BaseModel):
 
 
 class WaveVideoOpenInput(BaseModel):
+    admin_token: str | None = Field(default=None, max_length=128)
     start_time_s: float = Field(default=0.0, ge=0.0, le=86400, allow_inf_nan=False)
     detecting: bool = False
 
@@ -77,10 +78,12 @@ class VideoNextInput(BaseModel):
 
 
 class VideoSeekInput(VideoNextInput):
+    admin_token: str | None = Field(default=None, max_length=128)
     time_s: float = Field(ge=0.0, le=86400, allow_inf_nan=False)
 
 
 class VideoStopInput(BaseModel):
+    admin_token: str | None = Field(default=None, max_length=128)
     session_id: str = Field(min_length=1, max_length=64)
 
 
@@ -190,7 +193,7 @@ class PythonVideoStream:
         settings = source_settings or VideoSourceSettings()
         if isinstance(req, WaveVideoOpenInput):
             if waveform_layout is None or waveform_settings is None:
-                raise InvalidFrame('请先完成六区域标定')
+                raise InvalidFrame('请先完成七区域标定')
             if settings.kind == 'file' and not settings.file_path:
                 raise InvalidFrame('请选择本地视频文件')
             file_path = ''
@@ -247,6 +250,8 @@ class PythonVideoStream:
             if isinstance(req, WaveVideoOpenInput):
                 assert isinstance(cal, WaveLayout)
                 detector = WaveformDetector(cal, waveform_settings)
+                if hasattr(cap, 'trace_enabled'):
+                    cap.trace_enabled = 'multi_trace' in detector.plan.keys
                 initial_calibration = None
             else:
                 assert isinstance(cal, CalibrationInput)
@@ -258,7 +263,7 @@ class PythonVideoStream:
                 self._detector = detector
                 self._initial_calibration = initial_calibration
                 self._detecting = req.detecting
-                self._id = uuid4().hex
+                self._id = ('wave-' if mode == 'waveform' else '') + uuid4().hex
                 self._width, self._height = width, height
                 self._fps = fps
                 self._frame_count = frame_count
@@ -614,7 +619,7 @@ class PythonVideoStream:
             else:
                 try:
                     if summary:
-                        data = self._detector.process(frame, t, trace_mask=self._cap.pipeline.trace)
+                        data = self._detector.process(frame, t, trace_mask=self._cap.pipeline.trace, signal=summary)
                         summary['geometry_updated'] = True
                     else:
                         data = self._detector.process(frame, t)
