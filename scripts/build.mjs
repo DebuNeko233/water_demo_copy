@@ -127,6 +127,10 @@ try {
   // 第三方依赖已同步，这一步只安装自己的 sample_backend 包。
   run('uv', ['pip', 'install', '--python', python, '--system', '--break-system-packages', '--no-deps', backend], { env })
   ensureRuntimeDll(source, runtime, 'after dependency install')
+  if (process.env.ZEBO_COLLECTOR_ROOT) {
+    const driver = path.join(runtime, 'Lib', 'site-packages', 'sample_backend', 'services', 'hantek')
+    run(python, [path.join(backend, 'native', 'build_capture.py'), driver])
+  }
   if (process.env.ZEBO_BUILD_NATIVE === '1') {
     run(python, [path.join(backend, 'native', 'build.py')])
     const services = path.join('sample_backend', 'services', 'zv_project.dll')

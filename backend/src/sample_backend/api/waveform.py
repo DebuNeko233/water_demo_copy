@@ -110,3 +110,18 @@ def algorithms():
     from sample_backend.services.waveform_algorithms import BUILTINS
     return [{'key': a.key, 'title': a.title, 'default': a.default,
              'requires': list(a.requires), 'decision_allowed': a.decision_allowed} for a in BUILTINS]
+
+
+class AcquisitionQuery(BaseModel):
+    session_id: str = Field(min_length=1, max_length=64)
+
+
+@router.post('/acquisition/status')
+def acquisition_status(req: AcquisitionQuery, request: Request):
+    from sample_backend.services.water_session import SessionExpired
+    try:
+        return request.app.state.wave_stream.acquisition_status(req.session_id)
+    except SessionExpired as exc:
+        raise HTTPException(409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc)) from exc

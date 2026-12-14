@@ -1,0 +1,268 @@
+"""实时时钟、故障恢复和输入边界。测试不需要 USB 和 Windows 驱动。"""
+from dataclasses import asdict
+from io import BytesIO
+from pathlib import Path
+import shutil
+import subprocess
+import threading
+import time
+
+from fastapi.testclient import TestClient
+import numpy as np
+import pytest
+
+from sample_backend.main import create_app
+from sample_backend.services import acquisition
+from sample_backend.services.acquisition import Acquisition, Chunk, HEADER, decode
+from sample_backend.services.live_wave_capture import LiveWaveCapture
+from sample_backend.services.video_source import VideoSourceSettings
+from sample_backend.services.water_session import InvalidFrame
+from sample_backend.services.waveform_detection import WaveLayout, BaselineROI
+
+
+def signal(seq, n=400, start=None, rate=10000):
+    values = np.zeros((n,2),dtype='<f4')
+    values[:,0] = np.linspace(-1,1,n)
+    values[:,1] = 1.55
+    values.flags.writeable = False
+    return Chunk(seq, seq*n if start is None else start, rate, values, 42, time.monotonic())
+
+
+def test_queue_drops_oldest_and_rejects_expired():
+    reader = Acquisition(VideoSourceSettings(kind='live_demo'), capacity=3)
+    for i in range(25):
+        reader.publish(signal(i))
+    first, stats = reader.take(0)
+    assert first.sequence==22 and stats['queued']==2 and stats['dropped']==22
+    reader.take(0)
+    reader.take(0)
+    from dataclasses import replace
+    reader.publish(replace(signal(25),received=time.monotonic()-1))
+    missing, stats = reader.take(0)
+    assert missing is None and stats['dropped']==23
+    reader.close()
+
+
+def test_history_reset_on_loss_and_clock_changes():
+    cap = LiveWaveCapture(VideoSourceSettings(kind='live_demo',raw_window_s=.08),start=False)
+    stats = cap.reader.stats()
+    cap.accept(signal(0),stats)
+    assert cap.quality=='ACQUISITION_FILLING'
+    cap.accept(signal(1),stats)
+    assert cap.quality=='' and cap.summary['geometry_samples']==800
+    cap.accept(signal(2),stats)
+    assert cap.summary['geometry_start']==400 and cap.summary['start_index']==800
+    for chunk in (signal(4),signal(5,start=5000),signal(6,start=5400,rate=20000)):
+        cap.accept(chunk,stats)
+        assert cap.quality=='ACQUISITION_GAP' and cap.summary['geometry_samples']==400
+    frame = cap.accept(None,{**stats,'offline':True,'restarts':1})
+    assert not frame.any() and cap.summary is None and cap.quality=='ACQUISITION_OFFLINE'
+    cap.accept(signal(0),{**stats,'restarts':1})
+    assert cap.summary['geometry_samples']==400 and cap.quality=='ACQUISITION_FILLING'
+    cap.release()
+
+
+def test_producer_recovers_without_replaying_buffer(monkeypatch):
+    called = []
+    ready = threading.Event()
+    def source(settings, stop):
+        called.append(1)
+        if len(called)==1:
+            yield signal(90)
+            raise OSError()
+        yield signal(0)
+        ready.set()
+        stop.wait(2)
+    monkeypatch.setattr(acquisition,'simulated',source)
+    reader = Acquisition(VideoSourceSettings(kind='live_demo'))
+    reader.start()
+    try:
+        assert ready.wait(3)
+        block, stats = reader.take()
+        assert block.sequence==0 and stats['restarts']==1 and stats['dropped']==1
+        assert not stats['offline']
+    finally:
+        reader.close()
+    assert not reader.worker.is_alive()
+
+
+@pytest.mark.parametrize('change',[{'version':2},{'mask':1},{'n':0},{'n':4097},
+                                    {'rate':float('nan')},{'magic':b'FAKE'}])
+def test_invalid_packet(change):
+    header = dict(magic=b'ZVB1',version=1,mask=3,n=1,seq=1,start=0,host=1,rate=1250000)
+    header.update(change)
+    with pytest.raises(ValueError):
+        decode(BytesIO(HEADER.pack(*header.values())),3)
+
+
+def test_incomplete_and_nonfinite_packet():
+    header = HEADER.pack(b'ZVB1',1,3,1,0,0,1000,1250000)
+    for data in (header[:12],header+b'abc'):
+        with pytest.raises(EOFError):
+            decode(BytesIO(data),3)
+    with pytest.raises(ValueError):
+        decode(BytesIO(header+np.array([0,np.inf],dtype='<f4').tobytes()),3)
+
+
+def test_native_protocol_fixture(tmp_path):
+    compiler=shutil.which('c++')
+    if not compiler:
+        pytest.skip('C++ compiler unavailable')
+    program = tmp_path/'protocol'
+    cpp = Path(__file__).resolve().parents[1]/'native/capture.cpp'
+    subprocess.run([compiler,'-std=c++20','-DZV_PROTOCOL_TEST',str(cpp),'-o',str(program)],check=True)
+    data = subprocess.check_output([str(program),'7','1250000','8','8','8','8'])
+    pipe=BytesIO(data)
+    for i in range(3):
+        block=decode(pipe,7)
+        assert block.sequence==i and block.start==i*4096 and block.rate==1250000
+        assert block.samples.shape==(4096,3) and not block.samples.flags.writeable
+        assert np.all(block.samples==i)
+    assert not pipe.read()
+
+
+def test_hardware_mask_ttl_and_independent_triggers(monkeypatch,tmp_path):
+    source = VideoSourceSettings(kind='hantek',scan_channel='Y2',beam_channel='Y1',ttlb_channel='X1')
+    exe = tmp_path/'missing'
+    monkeypatch.setattr(acquisition,'DRIVER',exe)
+    with pytest.raises(InvalidFrame):
+        Acquisition(source).start()
+    cap = LiveWaveCapture(source,start=False)
+    assert cap.reader.mask==11
+    for i in range(2):
+        samples = np.array([[0.,1.,-1.],[.2,1.,1.],[1.,1.,1.]],dtype='f4')
+        cap.accept(Chunk(i,i*3,1250000,samples,1000+i,time.monotonic()),cap.reader.stats())
+        assert cap.quality=='ACQUISITION_CONTINUITY_UNVERIFIED'
+        assert cap.summary['valid']==1 and cap.summary['mean_scan']==-1.
+        assert cap.summary['geometry_samples']==3 and cap.summary['triggers']==1
+        assert cap.summary['host_first_ms']==1000+i
+    cap.release()
+
+
+@pytest.mark.parametrize('params', [
+    {'ttlb_channel':'Y1'}, {'device_ranges':[0,1,2,12]}, {'device_rate':123},
+    {'kind':'live_demo','raw_window_s':2,'demo_duration':1}])
+def test_source_settings(params):
+    with pytest.raises(ValueError):
+        VideoSourceSettings(**{'kind':'hantek',**params})
+
+
+def configure(client,kind='live_demo'):
+    def post(route, **data):
+        r=client.post('/api/'+route,json=data)
+        assert r.status_code==200, r.text[:140]
+        return r.json()
+    dev=post('users/setup',password='phase-two-test')['admin_token']
+    post('video/source/save',admin_token=dev,source={'kind':kind,'raw_window_s':.08})
+    layout=WaveLayout(640,480,320,72,192,408,256,196,140,BaselineROI(64,412,512,32))
+    profile={'layout':asdict(layout),'settings':{'algorithm_modes':{'contour':'off'},'recover_hold_s':0}}
+    post('waveform/profile/save',admin_token=dev,profile=profile)
+    return dev,post
+
+
+def test_background_detection_without_pull_and_reopen(tmp_path,monkeypatch):
+    monkeypatch.setenv('APP_DATA_DIR',str(tmp_path))
+    with TestClient(create_app()) as c:
+        dev, post = configure(c)
+        shot=post('video/snapshot',admin_token=dev,time_s=0)
+        assert shot['width']==640 and shot['height']==480
+        data=post('waveform/open',detecting=True)
+        sid=data['session_id']
+        assert data['is_live'] and not data['duration_s']
+        assert data['frame']['result']['reason']=='ACQUISITION_FILLING'
+        stream=c.app.state.wave_stream
+        reader=stream._cap.reader
+        # 仅查询状态，不消费检测结果。
+        deadline=time.monotonic()+4
+        while time.monotonic()<deadline:
+            status=post('waveform/acquisition/status',session_id=sid)
+            if status['frame_index']>=5:
+                break
+            time.sleep(.05)
+        assert status['frame_index']>=5 and not status['failed']
+        assert status['detecting'] and status['sample_rate']==20000
+        packet=post('video/next',session_id=sid)
+        assert packet['jpeg_base64'] and packet['result']['signal']['samples']==800
+        assert packet['result']['acquisition']['analyzed_ms']>=status['received_ms']
+        post('video/snapshot',admin_token=dev)
+        assert stream._cap.reader is reader
+        assert c.post('/api/video/seek',json={'admin_token':dev,'session_id':sid,'time_s':0}).status_code==422
+        post('video/detection/stop',session_id=sid)
+        assert post('video/next',session_id=sid)['result']['status']=='PAUSED'
+        post('video/detection/start',session_id=sid)
+        assert post('video/next',session_id=sid)['detecting']
+        second=post('waveform/open',detecting=True)['session_id']
+        assert sid!=second and not reader.worker.is_alive()
+        assert c.post('/api/waveform/acquisition/status',json={'session_id':sid}).status_code==409
+        reader=stream._cap.reader
+    assert not reader.worker.is_alive()
+
+
+def test_disconnect_clears_live_verdict(tmp_path,monkeypatch):
+    monkeypatch.setenv('APP_DATA_DIR',str(tmp_path))
+    release=threading.Event()
+    def unstable(cfg,stop):
+        for i in range(5):
+            yield signal(i)
+            stop.wait(.03)
+        release.wait(2)
+        raise OSError()
+    monkeypatch.setattr(acquisition,'simulated',unstable)
+    with TestClient(create_app()) as c:
+        _,post=configure(c)
+        sid=post('waveform/open',detecting=True)['session_id']
+        deadline=time.monotonic()+3
+        while True:
+            r=post('video/next',session_id=sid)['result']
+            if r['status'] in ('OK','NG'):
+                break
+            assert time.monotonic()<deadline
+        release.set()
+        while True:
+            r=post('video/next',session_id=sid)['result']
+            if r['reason'] in ('ACQUISITION_OFFLINE','ACQUISITION_GAP','ACQUISITION_WAITING'):
+                break
+            assert time.monotonic()<deadline
+        assert r['status']=='UNKNOWN' and r['abnormal_run_s']==0
+
+
+def test_hardware_never_confirms_and_releases_on_close(monkeypatch,tmp_path):
+    monkeypatch.setenv('APP_DATA_DIR',str(tmp_path))
+    driver = tmp_path/'fixture'
+    driver.touch()
+    monkeypatch.setattr(acquisition,'DRIVER',driver)
+    stopped = threading.Event()
+    def packets(reader):
+        try:
+            i=0
+            while not reader.stop.is_set():
+                yield signal(i)
+                i+=1
+                reader.stop.wait(.04)
+        finally:
+            stopped.set()
+    monkeypatch.setattr(Acquisition,'_device',packets)
+    with TestClient(create_app()) as c:
+        dev,post=configure(c,'hantek')
+        first=post('waveform/open',detecting=True)
+        sid=first['session_id']
+        for packet in [first['frame'], post('video/next',session_id=sid)]:
+            r=packet['result']
+            assert r['status']=='UNKNOWN' and r['abnormal_run_s']==0.
+            assert r['reason']=='ACQUISITION_CONTINUITY_UNVERIFIED'
+            assert r['signal']['geometry_samples']==400
+        post('video/stop',session_id=sid,admin_token=dev)
+        assert stopped.wait(1)
+        driver.unlink()
+        assert c.post('/api/waveform/open',json={'detecting':True}).status_code==422
+
+
+def test_reference_invalidated_by_device_range_change(monkeypatch,tmp_path):
+    monkeypatch.setenv('APP_DATA_DIR',str(tmp_path))
+    with TestClient(create_app()) as c:
+        dev,post=configure(c,'hantek')
+        changed=post('video/source/save',admin_token=dev,
+                     source={'kind':'hantek','raw_window_s':.08,'device_ranges':[7,7,7,7]})
+        assert changed['reference_invalidated']
+        assert not post('video/source/save',admin_token=dev,
+                        source=changed['source'])['reference_invalidated']

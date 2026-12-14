@@ -1,10 +1,12 @@
 /** Backend-owned video selection. Only admins may edit camera endpoints. */
 import type { WaveLayout } from '../utils/waveform-layout.mjs'
 
-export type VideoSourceKind = 'file' | 'rtsp' | 'usb' | 'demo' | 'csv'
+export type VideoSourceKind = 'file' | 'rtsp' | 'usb' | 'demo' | 'csv' | 'live_demo' | 'hantek'
 
 export interface VideoSourceSettings {
   kind: VideoSourceKind
+  device_rate: number
+  device_ranges: [number, number, number, number]
   demo_case: string
   demo_seed: number
   demo_duration: number
@@ -33,6 +35,7 @@ export interface VideoSourceStatus {
 }
 
 export const DEFAULT_VIDEO_SOURCE: VideoSourceSettings = {
+  device_rate: 1250000, device_ranges: [8, 8, 8, 8],
   demo_case: 'normal', demo_seed: 42, demo_duration: 6, demo_sample_rate: 20000,
   recording_start_s: 0, recording_duration_s: 0,
   raw_window_s: .5, scan_min: -3, scan_max: 3, beam_min: -.2, beam_max: 2.2,
@@ -71,7 +74,8 @@ export function inspectRecording(adminToken: string, path: string, part?: string
 export function saveVideoSource(source: VideoSourceSettings, adminToken: string, csvText?: string, csvPath?: string,
   recordingPart?: string, manualChannels = false): Promise<{ source: VideoSourceSettings; reference_invalidated: boolean }> {
   return window.desktop.backend.request('POST', '/api/video/source/save', {
-    source, admin_token: adminToken, csv_text: csvText, csv_path: csvPath,
+    // 通道量程是 Vue 响应式数组，跨 Electron 隔离边界前转成普通数组。
+    source: JSON.parse(JSON.stringify(source)), admin_token: adminToken, csv_text: csvText, csv_path: csvPath,
     recording_part: recordingPart, manual_channels: manualChannels,
   })
 }

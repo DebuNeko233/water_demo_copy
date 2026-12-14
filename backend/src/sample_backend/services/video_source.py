@@ -20,8 +20,14 @@ from .water_session import InvalidFrame
 from .recording_session import RecordingSession, save_recording, discard_recording
 
 
+LIVE_WAVES = ('live_demo', 'hantek')
+LIVE_SOURCES = ('rtsp', 'usb', *LIVE_WAVES)
+
+
 class VideoSourceSettings(BaseModel):
-    kind: Literal['file', 'rtsp', 'usb', 'demo', 'csv'] = 'file'
+    kind: Literal['file', 'rtsp', 'usb', 'demo', 'csv', 'live_demo', 'hantek'] = 'file'
+    device_rate: Literal[50000, 125000, 250000, 500000, 1250000, 2500000, 5000000, 12500000] = 1250000
+    device_ranges: tuple[int, int, int, int] = (8, 8, 8, 8)
     demo_case: str = 'normal'
     demo_seed: int = Field(default=42, ge=0, le=2147483647)
     demo_duration: float = Field(default=6, ge=1, le=12, allow_inf_nan=False)
@@ -35,7 +41,7 @@ class VideoSourceSettings(BaseModel):
     beam_max: float = Field(default=2.2, ge=-1e6, le=1e6, allow_inf_nan=False)
     scan_channel: Literal['X1', 'Y1', 'X2', 'Y2'] = 'X1'
     beam_channel: Literal['X1', 'Y1', 'X2', 'Y2'] = 'Y1'
-    # 只有原生录制保留同步第三路。两通道和旧配置默认不做消隐。
+    # 硬件和原生录制可保留同步第三路。两通道和旧配置默认不做消隐。
     ttlb_channel: Literal['', 'X1', 'Y1', 'X2', 'Y2'] = ''
     raw_id: str = Field(default='', pattern=r'^(?:[a-f0-9]{32})?$')
     raw_collector: bool = False
@@ -54,6 +60,12 @@ class VideoSourceSettings(BaseModel):
             raise ValueError('坐标下限必须小于上限')
         if self.scan_channel == self.beam_channel:
             raise ValueError('SCAN 和 BEAM 必须使用不同通道')
+        if any(not 0 <= n <= 11 for n in self.device_ranges):
+            raise ValueError('无效的硬件量程')
+        if self.kind == 'hantek' and self.ttlb_channel in (self.scan_channel, self.beam_channel):
+            raise ValueError('消隐通道须与两个信号通道分开')
+        if self.kind == 'live_demo' and self.raw_window_s > self.demo_duration:
+            raise ValueError('模拟周期不能短于形态统计窗口')
         if self.kind == 'file' and self.file_path:
             from .video_stream import VIDEO_SUFFIXES
             target = Path(self.file_path)
@@ -93,6 +105,10 @@ class VideoSourceStore:
             if source.kind in ('demo', 'csv'):
                 result['notice'] = ('模拟数据 · 非实测' if source.kind == 'demo' else
                                     '采集窗口连续性未验证，仅显示分区指标' if source.raw_collector else '导入 SCAN/BEAM 数据')
+            if source.kind == 'live_demo':
+                result['notice'] = '实时模拟 · 非实测'
+            if source.kind == 'hantek':
+                result['notice'] = 'HT6004BX 独立触发 · 连续性未验证，仅供复核'
             return result
 
     def save(self, settings: VideoSourceSettings, csv_text: str | None = None, csv_path: str | None = None,
@@ -201,6 +217,8 @@ class VideoSourceStore:
 
 def open_capture(source: VideoSourceSettings, file_path: str = '') -> cv2.VideoCapture:
     """Use only the configured capture class; no arbitrary filesystem/device URL."""
+    if source.kind in LIVE_WAVES:
+        raise InvalidFrame('实时采集只允许通过波形监控会话访问')
     if source.kind in ('demo', 'csv'):
         from .raw_wave_capture import RawWaveCapture
         return RawWaveCapture(source)

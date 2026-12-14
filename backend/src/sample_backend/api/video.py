@@ -13,7 +13,7 @@ from sample_backend.services.video_stream import (
     VideoOpenInput, VideoNextInput, VideoSeekInput, VideoStopInput,
     VideoDimensionsMismatch, VideoDimensionsTooLarge,
 )
-from sample_backend.services.video_source import VideoSourceSettings, open_capture
+from sample_backend.services.video_source import VideoSourceSettings, open_capture, LIVE_SOURCES, LIVE_WAVES
 
 router = APIRouter(prefix='/api/video')
 
@@ -164,8 +164,8 @@ def save_video_source(req: SaveVideoSourceInput, request: Request) -> dict:
                             manual_channels=req.manual_channels)
         # 换坐标、窗口、通道或输入类型后，旧熵值参考不再可比；七个框仍保留。
         keys = ('kind', 'raw_window_s', 'scan_min', 'scan_max', 'beam_min', 'beam_max',
-                'scan_channel', 'beam_channel', 'ttlb_channel', 'raw_collector', 'demo_sample_rate')
-        invalidated = (before.kind in ('demo', 'csv') or result.kind in ('demo', 'csv')) and any(
+                'scan_channel', 'beam_channel', 'ttlb_channel', 'raw_collector', 'demo_sample_rate', 'device_rate', 'device_ranges')
+        invalidated = (before.kind in ('demo', 'csv', *LIVE_WAVES) or result.kind in ('demo', 'csv', *LIVE_WAVES)) and any(
             getattr(before, k) != getattr(result, k) for k in keys)
         if invalidated:
             from dataclasses import replace
@@ -190,7 +190,7 @@ def camera_snapshot(req: VideoSnapshotInput, request: Request) -> dict:
         trace = None
         duration_s = 0.0
         time_s = 0.0
-        if source.kind not in ('rtsp', 'usb'):
+        if source.kind not in LIVE_SOURCES:
             cap = open_capture(source)
             try:
                 if hasattr(cap, 'trace_enabled'):

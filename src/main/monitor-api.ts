@@ -8,7 +8,7 @@ const writes = new Set([
   '/api/users/supervisor/login', '/api/users/supervisor/password',
   '/api/video/source/config', '/api/video/source/save', '/api/video/source/recording-info',
   '/api/video/snapshot', '/api/waveform/profile/save', '/api/waveform/archive/export',
-  '/api/waveform/archive/import', '/api/waveform/open', '/api/video/next',
+  '/api/waveform/archive/import', '/api/waveform/open', '/api/waveform/acquisition/status', '/api/video/next',
   '/api/video/seek', '/api/video/detection/start', '/api/video/detection/stop',
 ])
 

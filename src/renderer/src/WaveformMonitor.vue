@@ -35,7 +35,7 @@ const mappingChanged=computed(()=>{
   return !mapping||mapping.scan_channel!==draft.scan_channel||mapping.beam_channel!==draft.beam_channel
     ||mapping.ttlb_channel!==draft.ttlb_channel
 })
-const {status,result,error,records,renderedFrame,sourceFrameRate,currentTime,duration,isLive,videoWidth,videoHeight,isPlaying,hasSession,isDetecting}=d
+const {status,result,acquisition,error,records,renderedFrame,sourceFrameRate,currentTime,duration,isLive,videoWidth,videoHeight,isPlaying,hasSession,isDetecting}=d
 const profile=ref<WaveProfile|null>(null)
 const draft=ref<WaveProfile|null>(null)
 const defaults=ref<WaveDefaults|null>(null)
@@ -98,15 +98,24 @@ const resumeSeek=ref(false)
 let resumeModal=false
 let snapshotVersion=0
 let off: (()=>void)|undefined
-const sourceLabel=computed(()=>({file:'本地视频',rtsp:'RTSP 摄像头',usb:'USB 摄像头',demo:'模拟数据',csv:'SCAN/BEAM 数据'}[source.value.kind]))
-const sourceIsLive=computed(()=>source.value.kind==='rtsp'||source.value.kind==='usb')
-const openSourceLabel=computed(()=>sourceIsLive.value?'连接摄像头':source.value.kind==='file'?'打开视频':'打开数据')
-const rawSourceDraft=computed(()=>sourceDraft.value.kind==='demo'||sourceDraft.value.kind==='csv')
-const state=computed(()=>status.value==='error'?'ERROR':status.value==='connecting'?'连接中':result.value?.status??'--')
+const deviceChannels=['X1','Y1','X2','Y2'] as const
+const hardwareRanges=[.002,.005,.01,.02,.05,.1,.2,.5,1,2,5,10]
+const isWaveLive=computed(()=>['live_demo','hantek'].includes(source.value.kind))
+const sourceLabel=computed(()=>({live_demo:'实时模拟',hantek:'HT6004BX',file:'本地视频',rtsp:'RTSP 摄像头',usb:'USB 摄像头',demo:'模拟数据',csv:'SCAN/BEAM 数据'}[source.value.kind]))
+const sourceIsLive=computed(()=>isWaveLive.value||source.value.kind==='rtsp'||source.value.kind==='usb')
+const openSourceLabel=computed(()=>isWaveLive.value?'连接采集源':sourceIsLive.value?'连接摄像头':source.value.kind==='file'?'打开视频':'打开数据')
+const rawSourceDraft=computed(()=>['demo','csv','live_demo','hantek'].includes(sourceDraft.value.kind))
+const frozen=computed(()=>isWaveLive.value&&hasSession.value&&!isPlaying.value&&isDetecting.value)
+const state=computed(()=>status.value==='error'?'ERROR':status.value==='connecting'?'连接中':frozen.value?'已冻结':result.value?.status??'--')
 const reason=computed(()=>{
   const r=result.value
+  if(frozen.value)return acquisition.value?.offline?'采集断开，正在重连':'仅冻结画面，后台检测继续'
   if(!r) return profile.value?.layout?'等待检测':'请开发者完成七区域标定'
   const parts=[]
+  if(r.reason==='ACQUISITION_OFFLINE') return '采集断开，正在重连'
+  if(r.reason==='ACQUISITION_WAITING') return '等待新的采集块'
+  if(r.reason==='ACQUISITION_FILLING') return '正在填充形态窗口'
+  if(r.reason==='ACQUISITION_GAP') return '采样中断，已重置连续计时'
   if(r.reason==='NO_DECISION_RULE') parts.push('未启用参与判定的算法')
   if(r.reason==='ALGORITHM_ERROR') parts.push('检测算法执行失败，结果不可用')
   if(r.reason==='INPUT_UNAVAILABLE') parts.push('判定所需输入缺失')
@@ -462,7 +471,9 @@ function useNormalSamples(){
   const last=observations.at(-1)
   if(last?.reason==='ACQUISITION_CONTINUITY_UNVERIFIED'){message.value='该采集片段连续性未验证，暂不用于建立正常参考';return}
   if(!last||!isDetecting.value){message.value='请先播放已确认正常的数据并开始检测';return}
-  const recent=observations.filter(x=>x.time_s>=last.time_s-5&&x.time_s<=last.time_s)
+  if(source.value.kind==='hantek'||last.acquisition?.quality){message.value='当前采集质量不支持建立参考';return}
+  const recent=observations.filter(x=>x.time_s>=last.time_s-5&&x.time_s<=last.time_s
+    && !x.acquisition?.quality && x.acquisition?.gaps===last.acquisition?.gaps)
   if(recent.length<20||last.time_s-(recent[0]?.time_s??last.time_s)<1||recent.some(x=>!x.role_features||x.role_features.coverage.some(v=>v<.6))){
     message.value='需要最近至少 20 帧且跨越 1 秒的有效波形数据';return
   }
@@ -623,6 +634,10 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
               <b>{{result?.baseline_pixels ?? '--'}} px</b>
             </div>
           </div>
+          <div v-if="acquisition&&isAdmin" class="algorithm-note">
+            <div>实际采样 {{acquisition.sample_rate?.toLocaleString()??'—'}} Sa/s · 排队 {{acquisition.queued}}/{{acquisition.capacity}}</div>
+            <div>接收到判定 {{fmt(acquisition.processing_ms,1)}} ms · 丢块 {{acquisition.dropped}} · 重连 {{acquisition.restarts}}</div>
+          </div>
           <div v-if="result?.algorithms" class="algorithm-note">
             <template v-for="a in algorithms" :key="a.key">
               <div v-if="(!a.requires.includes('signal')||result.signal)&&(result.algorithms[a.key]?.mode!=='decide'||result.algorithms[a.key]?.reason==='ALGORITHM_ERROR')">
@@ -683,7 +698,7 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
       </div>
     </main>
     <footer class="bottom-bar">
-      <div class="file-info"><strong>{{sourceLabel}}</strong><span v-if="source.notice">{{source.notice}}</span><span v-if="videoWidth">{{videoWidth}} × {{videoHeight}} · {{sourceFrameRate.toFixed(1)}} FPS</span><span v-if="message" class="wave-message" role="status">{{message}}</span></div>
+      <div class="file-info"><strong>{{sourceLabel}}</strong><span v-if="source.notice">{{source.notice}}</span><span v-if="acquisition?.offline" role="alert">采集断开，正在重连</span><span v-if="videoWidth">{{videoWidth}} × {{videoHeight}} · {{sourceFrameRate.toFixed(1)}} FPS</span><span v-if="message" class="wave-message" role="status">{{message}}</span></div>
       <div class="footer-actions">
         <button v-if="!supervisor" class="btn btn-primary" :disabled="busy||isDetecting||status==='connecting'" @click="runDetection">开始检测</button>
         <button v-if="!supervisor" class="btn btn-danger" :disabled="busy||!isDetecting" @click="stopDetection">停止检测</button>
@@ -724,11 +739,31 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
         <div class="modal-header"><h2>系统设置</h2><button class="modal-close" :disabled="busy" @click="closeModal()">×</button></div>
         <div class="wave-settings-tabs"><button class="btn" :class="{'btn-primary':tab==='source'}" @click="tab='source'">数据来源</button><button class="btn" :class="{'btn-primary':tab==='detector'}" @click="tab='detector'">检测参数</button><button class="btn" :class="{'btn-primary':tab==='access'}" @click="tab='access'">岗位管理</button><span class="wave-spacer"/><button class="btn btn-muted" :disabled="busy" @click="archive('import')">导入配置</button><button class="btn btn-muted" :disabled="busy" @click="archive('export')">导出配置</button></div>
         <div v-if="tab==='source'" class="wave-settings-body">
-          <label>数据来源<select v-model="sourceDraft.kind" :disabled="busy"><option value="demo">模拟 SCAN/BEAM</option><option value="csv">导入数据（CSV / ZWRAW）</option><option value="file">本地视频</option><option value="rtsp">RTSP</option><option value="usb">USB 摄像头</option></select></label>
+          <label>数据来源<select v-model="sourceDraft.kind" :disabled="busy"><option value="demo">模拟 SCAN/BEAM</option><option value="live_demo">实时模拟 SCAN/BEAM</option><option value="hantek">HT6004BX 实时采集</option><option value="csv">导入数据（CSV / ZWRAW）</option><option value="file">本地视频</option><option value="rtsp">RTSP</option><option value="usb">USB 摄像头</option></select></label>
           <label v-if="sourceDraft.kind==='file'">视频文件<div class="wave-inline"><input v-model="sourceDraft.file_path" readonly/><button class="btn" @click="browse">浏览…</button></div></label>
           <label v-if="sourceDraft.kind==='rtsp'">RTSP 地址<input v-model="sourceDraft.rtsp_url" type="password" autocomplete="off"/></label>
           <label v-if="sourceDraft.kind==='usb'">设备编号<input v-model.number="sourceDraft.usb_index" type="number" min="0" max="15"/></label>
-          <template v-if="sourceDraft.kind==='demo'">
+          <template v-if="sourceDraft.kind==='hantek'">
+            <div class="wave-setting-grid">
+              <label>采样档位 (Sa/s)<select v-model.number="sourceDraft.device_rate">
+                <option v-for="rate in [50000,125000,250000,500000,1250000,2500000,5000000,12500000]" :key="rate" :value="rate">{{rate.toLocaleString()}}</option>
+              </select></label>
+              <label v-for="axis in (['scan_channel','beam_channel','ttlb_channel'] as const)" :key="axis">
+                {{axis==='scan_channel'?'SCAN':axis==='beam_channel'?'BEAM':'TTLB 低电平有效'}}
+                <select v-model="sourceDraft[axis]">
+                  <option v-if="axis==='ttlb_channel'" value="">不使用</option>
+                  <option v-for="(ch,i) in deviceChannels" :key="ch" :value="ch">CH{{i+1}} · {{ch}}</option>
+                </select>
+              </label>
+              <label v-for="(ch,i) in deviceChannels" :key="ch">CH{{i+1}} (V/div)
+                <select v-model.number="sourceDraft.device_ranges[i]">
+                  <option v-for="(v,j) in hardwareRanges" :key="j" :value="j">{{v}}</option>
+                </select>
+              </label>
+            </div>
+            <p class="data-label">独立触发采集。每次触发单独分析，连续性未验证，总状态保持 UNKNOWN。请核对硬件量程和显示范围。</p>
+          </template>
+          <template v-if="sourceDraft.kind==='demo'||sourceDraft.kind==='live_demo'">
             <label>模拟场景<select v-model="sourceDraft.demo_case"><option v-for="item in scenarios" :key="item.key" :value="item.key">{{item.label}}</option></select></label>
             <div class="wave-setting-grid">
               <label>随机种子<input v-model.number="sourceDraft.demo_seed" type="number" min="0" max="2147483647"/></label>
@@ -773,7 +808,7 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
           </details>
           <details v-if="rawSourceDraft"><summary>波形显示设置</summary>
             <div class="wave-setting-grid">
-              <label>形态统计窗口 (s)<input v-model.number="sourceDraft.raw_window_s" type="number" min=".02" max="2" step=".02"/></label>
+              <label v-if="sourceDraft.kind!=='hantek'">形态统计窗口 (s)<input v-model.number="sourceDraft.raw_window_s" type="number" min=".02" max="2" step=".02"/></label>
               <label>SCAN 下限<input v-model.number="sourceDraft.scan_min" type="number" step=".1"/></label>
               <label>SCAN 上限<input v-model.number="sourceDraft.scan_max" type="number" step=".1"/></label>
               <label>BEAM 下限<input v-model.number="sourceDraft.beam_min" type="number" step=".1"/></label>
@@ -798,7 +833,7 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
           </div>
           <p v-if="!Object.values(draft.settings.algorithm_modes).includes('decide')">当前只显示证据，总状态将为 UNKNOWN。</p>
           <div v-if="source.kind==='csv'" class="wave-inline"><button class="btn btn-muted" :disabled="busy||!defaults" @click="useSimulationDefaults">使用模拟测试默认值</button><span class="data-label">中央隆起模拟数据 · 同时应用显示窗、量程和七区域位置</span></div>
-          <div class="wave-inline"><span v-if="draft.settings.role_detection" class="data-label">{{draft.settings.role_reference.length?'已建立两侧及顶端正常参考':'尚未建立正常轮廓参考'}}</span><label v-else class="wave-check"><input type="checkbox" :checked="draft.settings.entropy_ranges.length===6" @change="enableRanges"/>已设定正常熵值范围</label><span v-if="sourceDraft.raw_collector" class="wave-message">采集连续性未验证，不能学习参考</span><button v-else class="btn btn-muted" @click="useNormalSamples">使用最近正常样本</button></div>
+          <div class="wave-inline"><span v-if="draft.settings.role_detection" class="data-label">{{draft.settings.role_reference.length?'已建立两侧及顶端正常参考':'尚未建立正常轮廓参考'}}</span><label v-else class="wave-check"><input type="checkbox" :checked="draft.settings.entropy_ranges.length===6" @change="enableRanges"/>已设定正常熵值范围</label><span v-if="sourceDraft.kind==='hantek'||(sourceDraft.kind==='csv'&&sourceDraft.raw_collector)" class="wave-message">采集连续性未验证，不能学习参考</span><button v-else class="btn btn-muted" @click="useNormalSamples">使用最近正常样本</button></div>
           <div v-if="!draft.settings.role_detection&&draft.settings.entropy_ranges.length===6" class="wave-thresholds">
             <span>区域</span><span>熵值下限</span><span>熵值上限</span>
             <template v-for="(r,i) in draft.settings.entropy_ranges" :key="i"><b>区域{{i+1}}</b><input v-model.number="r[0]" type="number" min="0" max="1" step=".01"/><input v-model.number="r[1]" type="number" min="0" max="1" step=".01"/></template>

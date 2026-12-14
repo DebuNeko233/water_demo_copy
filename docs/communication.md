@@ -230,3 +230,19 @@ Vue 组件
 ```json
 {"admin_token":"<token>","source":{"kind":"demo","demo_case":"dual_trace"}}
 ```
+
+## 第二阶段实时波形接口
+
+数据来源增加 live_demo、hantek。设备采样请求使用 device_rate（Sa/s），device_ranges 为对应 CH1 至 CH4 的四个 0 至 11 档位。scan_channel、beam_channel 和 ttlb_channel 延用现有物理通道编号，空字符串关闭 TTLB。打开、下帧和检测启停沿用现有接口，实时源 is_live=true，禁止 seek。仅开发者可配置来源。
+
+POST /api/waveform/acquisition/status 请求体为 {"session_id":"wave-…"}。只读，不消耗显示帧。旧会话返回 409，非实时波形源返回 422。返回 frame_index、detecting、failed 和以下健康字段。帧结果通过 result.acquisition 附带同一组健康字段。
+
+| 字段 | 含义 |
+|---|---|
+| sequence、sample_start、sample_rate | 块序号、全局样点起点、采样率。重连后可重新起算 |
+| host_ms、received_ms、analyzed_ms | 主机完成 Unix 毫秒，接收与分析完成为本会话单调时钟毫秒。不同时间基准不能直接相减 |
+| queue_ms、processing_ms | 从接收到开始消费、从接收到分析完成的毫秒数。显示端另记帧请求与解码耗时，两者不代表采样到屏幕的端到端测量 |
+| queued、capacity、dropped、gaps、restarts、offline | 排队块数、容量、丢块、断点、重试次数、断线状态 |
+| quality | 正常可用时为空。等待为 ACQUISITION_WAITING，离线为 ACQUISITION_OFFLINE，缺口为 ACQUISITION_GAP，窗口未满为 ACQUISITION_FILLING，触发连续性未证实为 ACQUISITION_CONTINUITY_UNVERIFIED。停检显示 PAUSED |
+
+采集程序到后端的私有管道使用小端 48 字节头（Python struct 格式 <4sIIIQQQd）。依次为 ZVB1、版本 1、物理通道位掩码、行数、序号、起始样点、主机完成 Unix 毫秒、实际 Sa/s，随后按通道位从低到高交错排列 float32 伏特。详见[实施与验证](realtime-acquisition.md)。

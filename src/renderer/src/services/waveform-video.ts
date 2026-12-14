@@ -75,7 +75,25 @@ export interface SignalSummary {
   trace_repeats?: number | null
   trace_confidence?: 'low' | 'medium' | 'high' | null
 }
+export interface AcquisitionStatus {
+  sequence: number | null
+  sample_start: number | null
+  sample_rate: number | null
+  host_ms: number | null
+  received_ms: number | null
+  analyzed_ms: number
+  queue_ms: number | null
+  processing_ms: number | null
+  queued: number
+  capacity: number
+  dropped: number
+  gaps: number
+  restarts: number
+  offline: boolean
+  quality: string
+}
 export interface WaveResult extends WaveHistory {
+  acquisition?: AcquisitionStatus
   triggered_algorithms?: string[]
   algorithms?: Record<string,{triggered: boolean; mode: AlgorithmMode; hits: number[]; reason: string; scores: (number|null)[]}>
   signal?: SignalSummary
@@ -116,7 +134,7 @@ export interface WaveSession {
   height:number
   duration_s:number
   is_live:boolean
-  source_kind:'file'|'rtsp'|'usb'|'demo'|'csv'
+  source_kind: import('./video-source').VideoSourceKind
   detecting:boolean
   frame:WaveFrame
 }
@@ -149,4 +167,10 @@ export function exportWaveArchive(filePath:string,adminToken:string):Promise<{sa
 }
 export function importWaveArchive(filePath:string,adminToken:string):Promise<WaveProfile> {
   return window.desktop.backend.request('POST','/api/waveform/archive/import',{file_path:filePath,admin_token:adminToken})
+}
+
+export function acquisitionStatus(session_id:string): Promise<AcquisitionStatus & {
+  frame_index:number; detecting:boolean; failed:boolean
+}> {
+  return window.desktop.backend.request('POST','/api/waveform/acquisition/status',{session_id})
 }

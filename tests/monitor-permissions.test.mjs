@@ -29,3 +29,15 @@ test('privileged desktop dialogs check the sender and developer role', () => {
     assert.match(block, /checkSender\(event\)\s+await requireDeveloper\(token\)/)
   }
 })
+
+test('live waveforms share the monitor, with status read over the existing bridge', () => {
+  const view = read('src/renderer/src/WaveformMonitor.vue')
+  assert.match(view, /option value="live_demo"/)
+  assert.match(view, /option value="hantek"/)
+  assert.match(view, /v-if="!isLive" class="progress-range"/)
+  assert.match(view, /acquisition\.dropped/)
+  assert.match(view, /ACQUISITION_OFFLINE/)
+  assert.match(view, /x\.acquisition\?\.gaps===last\.acquisition\?\.gaps/)
+  assert.equal(allowed('POST','/api/waveform/acquisition/status'), true)
+  assert.equal(allowed('POST','/api/waveform/acquisition/execute'), false)
+})

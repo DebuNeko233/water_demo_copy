@@ -6,12 +6,12 @@
  * UI requests one annotated frame at a time (backpressure) and paces display
  * to source FPS. Pausing stops requests; seeking requests a new detector state.
  */
-import { onBeforeUnmount, ref } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 import { waveformCSV } from '../services/waveform-csv'
 import { describeVideoOpenError } from '../utils/video-open-error.mjs'
 import type { WaveResult as DetectionResult } from '../services/waveform-video'
 import {
-  openWaveVideo, readWaveFrame, seekWaveVideo,
+  openWaveVideo, readWaveFrame, seekWaveVideo, acquisitionStatus,
   setWaveDetection,
   type WaveFrame as AnnotatedFrame,
 } from '../services/waveform-video'
@@ -20,6 +20,7 @@ export type StreamStatus = 'idle' | 'connecting' | 'warming' | 'running' | 'erro
 
 export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>undefined) {
   const status = ref<StreamStatus>('idle')
+  const acquisition = ref<DetectionResult['acquisition']>()
   const result = ref<DetectionResult | null>(null)
   const error = ref('')
   const openIssue = ref<'mismatch' | 'oversize' | null>(null)
@@ -30,7 +31,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
   const currentTime = ref(0)
   const duration = ref(0)
   const isLive = ref(false)
-  const sourceKind = ref<'file' | 'rtsp' | 'usb' | 'demo' | 'csv'>('file')
+  const sourceKind = ref<import('../services/video-source').VideoSourceKind>('file')
   const videoWidth = ref(0)
   const videoHeight = ref(0)
   const isPlaying = ref(false)
@@ -64,6 +65,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     records.value = []
     isLive.value = false
     sourceKind.value = 'file'
+    acquisition.value = undefined
     sourceFrameRate.value = 0
     currentTime.value = 0
     duration.value = 0
@@ -91,6 +93,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     if (expectedVersion !== version) return
     renderedFrame.value = uri
     currentTime.value = packet.time_s
+    acquisition.value = packet.result.acquisition
     // Display continues when algorithm is disabled. No false verdicts or CSV.
     if (isDetecting.value && packet.detecting !== false) {
       result.value = packet.result
@@ -299,9 +302,30 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     URL.revokeObjectURL(href)
   }
 
+  // 画面暂停时只读健康状态，不推进帧序列。旧会话返回值不得覆盖新会话。
+  watch([isPlaying, hasSession, sourceKind], (_values, _previous, cleanup) => {
+    const sid = sessionId
+    if (!sid || isPlaying.value || !['live_demo','hantek'].includes(sourceKind.value)) return
+    let cancelled = false
+    let poll: ReturnType<typeof setTimeout>
+    const check = async () => {
+      try {
+        const health = await acquisitionStatus(sid)
+        if (cancelled || sessionId !== sid) return
+        acquisition.value = health
+        if (health.failed) {status.value='error'; return}
+      } catch {
+        if (!cancelled && sessionId === sid) status.value='error'
+        return
+      }
+      poll = setTimeout(check, 1000)
+    }
+    poll = setTimeout(check, 1000)
+    cleanup(() => { cancelled = true; clearTimeout(poll) })
+  })
   onBeforeUnmount(invalidate)
   return {
-    status, result, error, openIssue, records, renderedFrame, sourceFrameRate,
+    status, result, acquisition, error, openIssue, records, renderedFrame, sourceFrameRate,
     currentTime, duration, isLive, sourceKind, videoWidth, videoHeight,
     actualFrameRate, isPlaying, hasSession, isDetecting,
     open, seek, play, pause, startDetection, stopDetection, invalidate, exportCSV,
