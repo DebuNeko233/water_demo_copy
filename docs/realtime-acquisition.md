@@ -29,9 +29,15 @@
 - 250 ms 未取得新块时输出等待或断开状态，清空旧结论与连续计时。采集进程退出或报文错误后清队列，按 0.25 秒至 4 秒退避重试。子进程超过 10 秒未返回时终止并重建。退出时先关闭标准输入，逾期终止子进程。只有操作指令和聚合状态通过桌面桥，未开放进程路径、命令或任意脚本。
 - 实时界面可以跳过旧帧，当前 CSV 导出仅含界面收到的有限结果。完整录制和异常证据分别在第三、四阶段落实。
 
+## 记录时长占比
+
+NORMAL 仍保留 4096 点独立窗口。更新两个仓库后，按下方步骤重建 zv_capture.exe 才能使用新的 0.5 ms 高精度等待。单次触发等待超过 20 ms 后降低轮询频率，计时器不可用时沿用普通 2 ms 休眠。原有驱动 DLL 和协议不变。
+
+硬件录制在 metadata.json 中增加 host_span_ms 与 recorded_time_pct。使用与 capture_index.bin 相同的主机时间，取第一块至最后一块的完成时间差。分子为首块之后写入的帧数除以设备回报采样率。预录窗口计入录制，时间间隙保留。只有一块、时间倒退或时间跨度为零时不输出估算。该值受主机时钟、调度和批量交付影响，不改变实时判定、连续性标记或参考学习规则。
+
 ## Windows 开发与打包
 
-使用 x64 MSVC 开发者终端。匹配的采集依赖为 [Wave Collector f8ac7f8](https://github.com/DebuNeko233/wave_collector/tree/f8ac7f8f00301c4656d2fe50a0e25ff154855756) 下的 native/src/hantek_device.h 和 vendor/hantek。构建时从本机检出目录引用，仓库不重复分发 SDK。只有厂商适配器和运行库进入可选组件，未引入第二个 Electron 窗口。以下示例假设两份仓库同级。
+使用 x64 MSVC 开发者终端。匹配的采集依赖为 [Wave Collector 2fad4c6](https://github.com/DebuNeko233/wave_collector/tree/2fad4c67187a3e7ef5d45fa91eec97d3c449fc75) 下的 native/src/hantek_device.h、native/src/capture_wait.h 和 vendor/hantek。构建时从本机检出目录引用，仓库不重复分发 SDK。只有厂商适配器和运行库进入可选组件，未引入第二个 Electron 窗口。以下示例假设两份仓库同级。
 
 ~~~powershell
 $env:ZEBO_COLLECTOR_ROOT = (Resolve-Path ..\wave_collector).Path

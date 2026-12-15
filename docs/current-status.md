@@ -5,6 +5,8 @@
 
 ## Active task
 
+2026-12-15 已更新[实时采集组件构建指引](realtime-acquisition.md)，使用 Wave Collector 2fad4c6 的高精度等待。硬件录制清单增加首末完成时间跨度与记录时长占比。原时基、块协议、硬件连续性状态和界面流程保持原样。更新依赖后需重编译 zv_capture.exe。Linux 后端 332 项通过，已交叉编译 Windows x64 采集组件。完整 Windows 打包和真机持续录制待验证。
+
 2026-12-15 第五阶段已接入[原始波形判定](raw-window-detection.md)。新增 services/sample_check、会话消费与确认窗归档、开发者检测参数和多窗 CSV。新建配置默认原始主判定，升级保留既有七区主判定并开启观察。独立触发仅供复核。没有改变视频、权限、设备控制或采样格式。
 
 Linux 编译可选原生组件，后端 328 项通过，Node 141 项通过、3 项 Windows 专项跳过。类型检查、Electron Vite 构建、12 份 CSV 和 6 份实测录制对照完成。待独立标注、Windows 打包和设备长时验证。下一步按工况核对短时掉束、基线等待和轻微内轨偏移。

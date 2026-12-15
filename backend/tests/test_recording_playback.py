@@ -5,6 +5,7 @@ import errno
 import json
 import threading
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import cv2
@@ -52,6 +53,28 @@ def finished(hub):
             lambda: hub.status()['state'] not in ('recording', 'stopping'), 5
         )
     return hub.status()
+
+
+@pytest.mark.parametrize(
+    'timestamps, expected',
+    [([0, 8, 16], 40.96), ([0], None), ([0, 0], None), ([0, 10, 8], None)],
+)
+def test_recorded_time_uses_complete_host_intervals(tmp_path, timestamps, expected):
+    source = VideoSourceSettings(kind='hantek', scan_channel='X2', beam_channel='X1')
+    root = tmp_path / 'recorded'
+    with writer.ArchiveWriter(root, source, 3) as archive:
+        for i, ms in enumerate(timestamps):
+            rows = 4096 if i else 2048
+            block = chunk(i, n=rows, rate=1250000)
+            archive.append(replace(block, start=archive.frames, host_ms=1760000000000 + ms), 0)
+        archive.commit('', 1)
+    data = json.loads((root / 'metadata.json').read_text())
+    assert data['continuity'] == 'UNVERIFIED'
+    if expected is None:
+        assert 'recorded_time_pct' not in data and 'host_span_ms' not in data
+    else:
+        assert data['host_span_ms'] == 16
+        assert data['recorded_time_pct'] == pytest.approx(expected)
 
 
 @pytest.mark.parametrize('hardware', [True, False])

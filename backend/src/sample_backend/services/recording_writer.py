@@ -39,6 +39,8 @@ class ArchiveWriter:
         self.frames = self.part_rows = self.written = self.blocks = 0
         self.next_check = 0
         self.rate = self.start_ms = None
+        self.first_rows = self.last_host_ms = 0
+        self.host_clock_valid = True
         self.previous = self.part = self.proc = None
         self.last_received = None
         self.breaks = []
@@ -170,6 +172,10 @@ class ArchiveWriter:
             self.next_check = self.written + 1024**2
         if self.rate is None:
             self.rate, self.start_ms = chunk.rate, chunk.host_ms
+            self.first_rows = len(data)
+        elif chunk.host_ms < self.last_host_ms:
+            self.host_clock_valid = False
+        self.last_host_ms = chunk.host_ms
         if self.rate != chunk.rate:
             raise ValueError('Sample rate changed')
         # 保留原始块起点和序号。文件内偏移单调，不表示跨触发物理连续。
@@ -244,6 +250,17 @@ class ArchiveWriter:
             'bounds': [s.scan_min, s.scan_max, s.beam_min, s.beam_max],
         }
         if hardware:
+            # Use the same first-to-last completion interval as zw_probe --index.
+            # Initial samples arrived before the first timestamp. Include pre-roll
+            # and elapsed gaps, never the final disk flush.
+            span_ms = self.last_host_ms - self.start_ms
+            if self.host_clock_valid and self.blocks > 1 and span_ms > 0:
+                info.update(
+                    host_span_ms=span_ms,
+                    recorded_time_pct=100_000 * (self.frames - self.first_rows)
+                    / self.rate
+                    / span_ms,
+                )
             info.update(
                 hardware_range_indices=s.device_ranges,
                 hardware_volts_per_div=[VOLTS[n] for n in s.device_ranges],
