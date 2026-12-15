@@ -78,3 +78,28 @@ test('monitor four data cells scale typography while retaining the responsive gr
   assert.match(css, /@media\(max-height:760px\)/)
   assert.match(css, /\.video-panel \.heading-actions \.video-open-icon/)
 })
+
+const renderer = file => readFileSync(path.join(root, 'src/renderer/src', file), 'utf8')
+
+test('live monitoring keeps actionable warnings outside collapsed diagnostics', () => {
+  const monitor = renderer('WaveformMonitor.vue')
+  const details = monitor.match(/<details[^>]*class="signal-summary"[\s\S]*?<\/details>/)?.[0]
+  assert.ok(details)
+  assert.match(details, /诊断明细/)
+  assert.match(details, /acquisition\.queued/)
+  assert.match(details, /acquisition\.processing_ms/)
+  const visible = monitor.replace(details, '')
+  assert.match(visible, /role="alert">采集断开/)
+  assert.match(visible, /丢块 {{acquisition\.dropped}}/)
+  assert.match(visible, /多轨迹 · 待复核/)
+  assert.doesNotMatch(visible, /波形正常|acquisition\.queued/)
+})
+
+test('playback reserves its footer for feedback and retains recording integrity warnings', () => {
+  const playback = renderer('components/RecordingTools.vue')
+  assert.match(playback, /<footer v-if="problem \|\| notice" role="status">/)
+  assert.doesNotMatch(playback, /回看不影响现场检测|只读回放 ·|选择左侧录制/)
+  for (const issue of ['部分录制', '无触发索引', '处断点', '写入失败', '采集离线']) {
+    assert.ok(playback.includes(issue), issue)
+  }
+})

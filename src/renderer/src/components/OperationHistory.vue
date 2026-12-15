@@ -36,7 +36,7 @@ onMounted(()=>load())
         <p v-if="error" role="alert">读取失败，请检查连接和登录状态。</p>
         <p v-else-if="!busy&&!rows.length">暂无记录</p>
       </div>
-      <footer class="modal-footer"><span>按工位岗位记录，查看期间监测继续运行</span><div>
+      <footer class="modal-footer"><div>
         <button class="btn" :disabled="busy" @click="load()">刷新</button>
         <button v-if="more" class="btn" :disabled="busy" @click="load(true)">更早记录</button>
       </div></footer>
@@ -45,6 +45,7 @@ onMounted(()=>load())
 </template>
 
 <style scoped>
+.history .modal-footer{justify-content:flex-end}
 .history{width:min(810px,94vw)}.scroll{overflow:auto;max-height:60vh;padding:0 20px}
 table{width:100%;text-align:left;border-collapse:collapse;font-size:14px}
 th,td{padding:10px;border-bottom:1px solid #29455a}th{position:sticky;top:0;background:#142b40}

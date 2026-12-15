@@ -42,10 +42,10 @@
 .monitor-settings header{border-bottom:1px solid var(--edge);min-height:70px}
 .monitor-settings header button{background:none;border-color:transparent;color:#abbfd1;margin-left:auto;padding:6px;width:34px}
 .monitor-settings header span{font-size:12px}
-.monitor-settings .settings-scroll{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#36536c transparent;padding:22px 26px}
+.monitor-settings .settings-scroll{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#36536c transparent;padding:18px 26px}
 .monitor-settings .stack{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
 .monitor-settings section,.monitor-settings details{background:#122537;border:1px solid var(--edge);border-radius:10px;padding:18px 20px}
-.monitor-settings section{display:flex;flex-direction:column;align-items:stretch;gap:16px}
+.monitor-settings section{display:flex;flex-direction:column;align-items:stretch;gap:12px}
 .monitor-settings section>button{align-self:flex-start}
 .monitor-settings h3,.monitor-settings summary{display:flex;align-items:center;gap:12px;color:#e8f3fc;font-size:15px;font-weight:600}
 .monitor-settings h3 small,.monitor-settings summary small{margin-left:auto}
@@ -70,7 +70,6 @@
 .monitor-settings .role-line strong{flex:0 0 96px;font-weight:500;color:#ceeaff}
 .monitor-settings .role-line span{color:#acc3d5}
 .monitor-settings .role-line+.role-line,.monitor-settings .algorithm-line+.algorithm-line{border-top:1px solid var(--edge);padding-top:12px}
-.monitor-settings .algorithm-line small{display:block}
 .monitor-settings .segment{display:flex;background:#0b1927;padding:3px;border-radius:7px;border:1px solid #294259}
 .monitor-settings .segment button{background:none;border-color:transparent;color:var(--muted);min-height:30px;padding:3px 12px}
 .monitor-settings .segment button[aria-pressed=true]{background:#1e4662;color:#97dfff}
@@ -79,13 +78,16 @@
 .monitor-settings .subtabs{display:flex;align-items:center;gap:20px;border-bottom:1px solid var(--edge)}
 .monitor-settings .subtabs button{background:none;border:none;border-radius:0;border-bottom:2px solid transparent;color:#a7bed1;padding:0 3px 12px;font-size:14px}
 .monitor-settings .subtabs button[aria-pressed=true]{color:var(--accent);border-bottom-color:var(--accent)}
-.monitor-settings .source-options button{position:relative;align-items:flex-start;flex-direction:column;padding:14px 15px;gap:2px;background:#122537;border-color:#31485e;text-align:left;white-space:normal}
-.monitor-settings .source-options svg{width:22px;height:22px;margin-bottom:6px;color:#94b3ca}
+.monitor-settings .source-options button{position:relative;min-height:54px;padding:10px;gap:8px;background:#122537;border-color:#31485e;text-align:left;white-space:normal}
+.monitor-settings .source-options svg{width:20px;height:20px;color:#94b3ca}
 .monitor-settings .source-options strong{font-size:15px;font-weight:600}
-.monitor-settings .source-options small{font-size:12px}
+.monitor-settings .axis-grid{display:grid;grid-template-columns:94px repeat(2,minmax(0,1fr));align-items:center;gap:8px 14px;color:#bbd0e0}
+.monitor-settings .archive-actions{display:flex;gap:12px}
+.monitor-settings details[open] summary small{display:none}
+.monitor-settings details[open] summary::after{margin-left:auto}
 .monitor-settings .source-options button[aria-pressed=true]{background:#103650;border-color:#37b6ef;color:#8fddff}
 .monitor-settings .source-options button[aria-pressed=true] svg{color:var(--accent)}
-.monitor-settings .source-options .tick{position:absolute;top:13px;right:13px;width:18px;height:18px;border-radius:50%;stroke:#062239;background:var(--accent);stroke-width:2.2}
+.monitor-settings .source-options .tick{position:absolute;top:4px;right:4px;width:13px;height:13px;border-radius:50%;stroke:#062239;background:var(--accent);stroke-width:2.2}
 .monitor-settings .file-pick{display:flex;align-items:center;position:relative;border:1px dashed #45728c;padding:14px 15px;border-radius:7px;gap:16px;background:#0c1f30;overflow-wrap:anywhere}
 .monitor-settings .file-pick input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}
 .monitor-settings .file-pick:focus-within{outline:2px solid var(--accent)}
@@ -103,5 +105,5 @@
   .monitor-settings .stack{gap:12px}
   .monitor-settings section,.monitor-settings details{padding:14px;gap:12px}
   .monitor-settings .source-options button{padding:10px}
-  .monitor-settings .source-options svg{margin-bottom:2px}
+  .monitor-settings .source-options strong{font-size:14px}
 }

@@ -105,13 +105,19 @@ const sourceLabel=computed(()=>({live_demo:'实时模拟',hantek:'HT6004BX',file
 const sourceIsLive=computed(()=>isWaveLive.value||source.value.kind==='rtsp'||source.value.kind==='usb')
 const openSourceLabel=computed(()=>isWaveLive.value?'连接采集源':sourceIsLive.value?'连接摄像头':source.value.kind==='file'?'打开视频':'打开数据')
 const frozen=computed(()=>isWaveLive.value&&hasSession.value&&!isPlaying.value&&isDetecting.value)
-const state=computed(()=>status.value==='error'?'ERROR':status.value==='connecting'?'连接中':frozen.value?'已冻结':result.value?.status??'--')
+const offline=computed(()=>acquisition.value?.offline ?? (result.value?.reason==='ACQUISITION_OFFLINE'))
+const state=computed(()=>{
+  if(status.value==='error')return 'ERROR'
+  if(offline.value)return '离线'
+  if(status.value==='connecting')return '连接中'
+  return frozen.value?'已冻结':result.value?.status??'--'
+})
 const reason=computed(()=>{
   const r=result.value
-  if(frozen.value)return acquisition.value?.offline?'采集断开，正在重连':'仅冻结画面，后台检测继续'
-  if(!r) return profile.value?.layout?'等待检测':'请开发者完成七区域标定'
+  if(offline.value)return ''
+  if(frozen.value)return '画面已冻结，后台检测继续'
+  if(!r) return profile.value?.layout?'等待检测':''
   const parts=[]
-  if(r.reason==='ACQUISITION_OFFLINE') return '采集断开，正在重连'
   if(r.reason==='ACQUISITION_WAITING') return '等待新的采集块'
   if(r.reason==='ACQUISITION_FILLING') return '正在填充形态窗口'
   if(r.reason==='ACQUISITION_GAP') return '采样中断，已重置连续计时'
@@ -134,7 +140,33 @@ const reason=computed(()=>{
     if(entropyBad.some(n=>n===5||n===6))parts.push('顶端异常：'+entropyBad.filter(n=>n===5||n===6).map(n=>`区域${n}`).join('、'))
   }else if(entropyBad.length) parts.push('熵异常：'+entropyBad.map(n=>`区域${n}`).join('、'))
   if(r.bad_pairs.length) parts.push('对称异常：'+r.bad_pairs.map(pairLabel).join('、'))
-  return parts.join('；') || (r.status==='WARMUP'?'正在确认连续状态':r.status==='OK'?'波形正常':r.status==='NG'?'等待恢复':'')
+  return parts.join('；') || (r.status==='WARMUP'?'正在确认连续状态':r.status==='NG'?'等待恢复':'')
+})
+// 现场结论保留异常与停用项，普通观察结果可在诊断明细中查看。
+const auxiliary = computed(()=>{
+  const r=result.value
+  if(!r?.algorithms)return []
+  return algorithms.value.flatMap(a=>{
+    if(a.requires.includes('signal')&&!r.signal)return []
+    const item=r.algorithms?.[a.key]
+    if(!item || item.mode==='off')return [{key:a.key,title:a.title,status:'已停用'}]
+    if(item.reason==='ALGORITHM_ERROR')return [{key:a.key,title:a.title,status:'执行失败'}]
+    if(item.mode!=='observe')return []
+    // 多轨迹已有分组卡片和证据摘要，避免重复显示同一条观察结果。
+    if(a.key==='multi_trace' && r.signal){
+      const trace=r.signal.trace_state
+      if(trace==='candidate' || (!item.triggered && ['insufficient','no_evidence'].includes(trace)))return []
+    }
+    return [{key:a.key,title:a.title,status:item.triggered?'观察命中':'仅观察'}]
+  })
+})
+const alerts=computed(()=>auxiliary.value.filter(row=>row.status!=='仅观察'))
+const observing=computed(()=>auxiliary.value.filter(row=>row.status==='仅观察'))
+const sourceNotice=computed(()=>{
+  if(source.value.kind==='live_demo'||source.value.kind==='demo')return '非实测'
+  if(source.value.kind==='csv' && source.value.notice==='导入 SCAN/BEAM 数据')return ''
+  if(source.value.notice===reason.value)return ''
+  return source.value.notice
 })
 const pairs=['1–2','3–4','5–6']
 const pairLabel=(pair:string)=>'区域'+pair.replace(/[–-]/g,'–区域')
@@ -156,8 +188,8 @@ const chartPaths=computed(()=>{
     for(const p of h){
       const v=p[chartMode.value][i]
       if(v==null){last=false;continue}
-      const x=32+470*Math.max(0,Math.min(1,(p.time_s-end+5)/5))
-      const y=90-78*v
+      const x=470*Math.max(0,Math.min(1,(p.time_s-end+5)/5))
+      const y=78*(1-v)
       path+=(last?'L':'M')+x.toFixed(1)+' '+y.toFixed(1)+' '
       last=true
     }
@@ -608,7 +640,7 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
         <div class="video-stage">
           <img v-if="renderedFrame" class="video-element" :src="renderedFrame" alt="波形检测画面"/>
           <div v-if="error" class="video-error"><span>{{error}}</span><button class="btn btn-muted" @click="reconnect">重试后端连接</button></div>
-          <span v-else-if="!renderedFrame" class="data-label">{{profile?.layout?'打开数据或连接摄像头':'请先完成七区域标定'}}</span>
+          <span v-else-if="!renderedFrame" class="data-label">{{!profile?.layout?(isAdmin?'请先完成七区域标定':'等待开发者标定'):isAdmin?openSourceLabel:supervisor?'等待现场画面':'等待启动检测'}}</span>
         </div>
         <div v-if="isAdmin" class="video-footer">
           <input v-if="!isLive" class="progress-range" type="range" min="0" :max="duration||1" step=".01" :value="seekDraft??currentTime" :style="{'--progress':progress+'%'}" :disabled="!hasSession||!duration" @input="inputSeek" @change="commitSeek"/>
@@ -627,8 +659,9 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
            @keydown="keyPanelResize" @dblclick="videoRatio=defaultVideoRatio"><span aria-hidden="true"></span></div>
       <div class="right-column wave-right">
         <section class="panel wave-verdict">
-          <div><div class="data-label">检测结果</div><div class="status-unavailable" :class="{'status-good':state==='OK','status-bad':state==='NG','status-error':state==='ERROR'}">{{state}}</div></div>
-          <div><div class="data-label">异常持续时间</div><strong>{{fmt(result?.abnormal_run_s,2)}} s</strong><p class="status-description">{{reason}}</p></div>
+          <div><div class="data-label">检测结果</div><div class="status-unavailable" :class="{'status-good':state==='OK','status-bad':state==='NG','status-error':state==='ERROR'||offline}">{{state}}</div></div>
+          <div><div class="data-label">异常持续时间</div><strong>{{fmt(result?.abnormal_run_s,2)}} s</strong></div>
+          <p v-if="reason" class="status-description" role="status">{{reason}}</p>
         </section>
         <section class="panel wave-metrics">
           <div class="panel-heading"><span class="panel-title">{{profile?.settings.role_detection?'分区检测指标':'分区熵值'}}</span></div>
@@ -640,55 +673,52 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
           <div class="panel-heading"><span class="panel-title">镜像对称性</span></div>
           <div class="wave-metric-grid symmetry">
             <div v-for="(p,i) in pairs" :key="p" class="wave-metric" :class="{bad:result?.bad_pairs.includes(p.replace('–','-'))}">
-              <span>{{pairLabel(p)}}</span><b>{{percent(result?.symmetry[i])}}</b>
+              <span :aria-label="pairLabel(p)">{{p}}</span><b>{{percent(result?.symmetry[i])}}</b>
             </div>
           </div>
-          <div class="panel-heading"><span class="panel-title">区域7</span></div>
-          <div class="wave-metric-grid">
-            <div class="wave-metric" style="grid-column:span 2" :class="{bad:result?.baseline_bad,invalid:result?.invalid_regions.includes(7)}">
+          <div class="wave-baseline">
+            <div class="wave-metric" :class="{bad:result?.baseline_bad,invalid:result?.invalid_regions.includes(7)}">
+              <strong>区域 7 · 基线</strong>
               <span>{{!profile?.layout?.baseline?'未标定':result?.algorithms&&!result.algorithms.baseline?'已停用':result?.algorithms?.baseline?.mode==='observe'?'仅观察':result?.baseline_pixels==null?'未检测':result.baseline_bad?'基线越界':'未越界'}}</span>
               <b>{{result?.baseline_pixels ?? '--'}} px</b>
             </div>
           </div>
-          <div v-if="acquisition&&isAdmin" class="algorithm-note">
-            <div>实际采样 {{acquisition.sample_rate?.toLocaleString()??'—'}} Sa/s · 排队 {{acquisition.queued}}/{{acquisition.capacity}}</div>
-            <div>接收到判定 {{fmt(acquisition.processing_ms,1)}} ms · 丢块 {{acquisition.dropped}} · 重连 {{acquisition.restarts}}</div>
-          </div>
-          <div v-if="result?.algorithms" class="algorithm-note">
-            <template v-for="a in algorithms" :key="a.key">
-              <div v-if="(!a.requires.includes('signal')||result.signal)&&(result.algorithms[a.key]?.mode!=='decide'||result.algorithms[a.key]?.reason==='ALGORITHM_ERROR')">
-                {{a.title}} · {{!result.algorithms[a.key]?'已停用':result.algorithms[a.key].reason==='ALGORITHM_ERROR'?'执行失败':result.algorithms[a.key].triggered?'观察命中':'仅观察'}}
-              </div>
-            </template>
-          </div>
-          <div v-if="result?.signal&&!['disabled','error'].includes(result.signal.trace_state)" class="trace-diagnostic" :class="{candidate: result.signal.trace_state==='candidate'}">
+          <div v-for="a in alerts" :key="a.key" class="algorithm-note">{{a.title}} · {{a.status}}</div>
+          <div v-if="isAdmin && acquisition?.dropped" class="algorithm-note">丢块 {{acquisition.dropped}}</div>
+          <div v-if="result?.signal?.trace_state==='candidate'" class="trace-diagnostic">
             <div class="trace-label">
-              <span>多轨迹辅助诊断</span>
-              <strong v-if="result.signal.trace_state==='candidate'">
-                {{result.signal.trace_groups}} 组中心 · 分组置信度{{result.signal.trace_confidence && traceGrades[result.signal.trace_confidence]}}
-              </strong>
-              <strong v-else>{{result.signal.trace_state==='insufficient'?'证据不足':'未见多轨迹特征'}}</strong>
+              <span>多轨迹 · 待复核，不报警</span>
+              <strong>{{result.signal.trace_groups}} 组 · 分组置信度{{result.signal.trace_confidence && traceGrades[result.signal.trace_confidence]}}</strong>
             </div>
             <div>{{fmt(result.signal.trace_begin_s,2)}}–{{fmt(result.signal.trace_end_s,2)}} s · {{result.signal.trace_count}} 条可比轮廓</div>
-            <template v-if="result.signal.trace_state==='candidate'">
-              <div>切换 {{result.signal.trace_switches}} 次 · 全部分组在 {{result.signal.trace_repeats}}/3 段中复现</div>
-              <div class="trace-row">
-                <span>中心 {{result.reason==='ACQUISITION_CONTINUITY_UNVERIFIED'?'V':source.kind==='demo'?'a.u.':'（原单位）'}}</span>
-                <span>占比</span><span>与前组间距</span>
-              </div>
-              <div v-for="(center,i) in result.signal.trace_centers" :key="i" class="trace-row">
-                <span>{{fmt(center)}}</span><span>{{percent(result.signal.trace_shares?.[i])}}</span>
-                <span>{{i ? fmt(result.signal.trace_gaps?.[i-1]) : '—'}}</span>
-              </div>
-              <div>仅反映分组稳定性，待复核，不触发报警</div>
-            </template>
+            <div>切换 {{result.signal.trace_switches}} 次 · 全部分组在 {{result.signal.trace_repeats}}/3 段中复现</div>
+            <div class="trace-row">
+              <span>中心 {{result.reason==='ACQUISITION_CONTINUITY_UNVERIFIED'?'V':source.kind==='demo'?'a.u.':'（原单位）'}}</span>
+              <span>占比</span><span>与前组间距</span>
+            </div>
+            <div v-for="(center,i) in result.signal.trace_centers" :key="i" class="trace-row">
+              <span>{{fmt(center)}}</span><span>{{percent(result.signal.trace_shares?.[i])}}</span>
+              <span>{{i ? fmt(result.signal.trace_gaps?.[i-1]) : '—'}}</span>
+            </div>
           </div>
-          <details v-if="result?.signal" class="signal-summary">
-            <summary>原始采样 · 有效 {{result.signal.valid.toLocaleString()}} / {{result.signal.samples.toLocaleString()}}</summary>
-            <div>起始序号 {{result.signal.start_index.toLocaleString()}} · 视野外 {{result.signal.outside.toLocaleString()}}</div>
-            <div>涉及触发窗 {{result.signal.triggers ?? '无索引'}} · 触及量程 {{result.signal.rail_samples ?? '未知'}}</div>
-            <div>SCAN 周期估计 {{result.signal.period_s == null ? '证据不足' : fmt(result.signal.period_s*1000,4)+' ms'}}</div>
-            <div>形态窗峰值命中 {{result.signal.peak_hits.toLocaleString()}} 次{{result.signal.geometry_updated?'':' · 末窗保持'}}</div>
+          <details v-if="result?.signal || (isAdmin && acquisition) || observing.length" class="signal-summary">
+            <summary>诊断明细</summary>
+            <template v-if="acquisition && isAdmin">
+              <div>采样 {{acquisition.sample_rate?.toLocaleString()??'—'}} Sa/s · 排队 {{acquisition.queued}}/{{acquisition.capacity}}</div>
+              <div>判定延迟 {{fmt(acquisition.processing_ms,1)}} ms · 重连 {{acquisition.restarts}}</div>
+            </template>
+            <div v-for="a in observing" :key="a.key">{{a.title}} · {{a.status}}</div>
+            <template v-if="result?.signal">
+              <template v-if="['insufficient','no_evidence'].includes(result.signal.trace_state)">
+                <div>多轨迹 · {{result.signal.trace_state==='insufficient'?'证据不足':'未见多轨迹特征'}}</div>
+                <div>{{fmt(result.signal.trace_begin_s,2)}}–{{fmt(result.signal.trace_end_s,2)}} s · {{result.signal.trace_count}} 条可比轮廓</div>
+              </template>
+              <div>有效采样 {{result.signal.valid.toLocaleString()}} / {{result.signal.samples.toLocaleString()}}</div>
+              <div>起始序号 {{result.signal.start_index.toLocaleString()}} · 视野外 {{result.signal.outside.toLocaleString()}}</div>
+              <div>涉及触发窗 {{result.signal.triggers ?? '无索引'}} · 触及量程 {{result.signal.rail_samples ?? '未知'}}</div>
+              <div>SCAN 周期估计 {{result.signal.period_s == null ? '证据不足' : fmt(result.signal.period_s*1000,4)+' ms'}}</div>
+              <div>形态窗峰值命中 {{result.signal.peak_hits.toLocaleString()}} 次{{result.signal.geometry_updated?'':' · 末窗保持'}}</div>
+            </template>
           </details>
         </section>
         <section class="panel chart-panel wave-chart">
@@ -697,12 +727,14 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
             <button class="btn" :class="{'btn-primary':chartMode==='symmetry'}" @click="chartMode='symmetry'">对称性</button>
           </div></div>
           <div class="chart-body">
-            <svg viewBox="0 0 520 110" preserveAspectRatio="none" role="img" aria-label="最近五秒的指标趋势">
-              <path d="M32 12H502 M32 51H502 M32 90H502" class="chart-grid"/>
-              <text x="6" y="15">1.0</text><text x="6" y="54">0.5</text><text x="6" y="93">0.0</text>
-              <text x="32" y="105">-5 s</text><text x="475" y="105">当前</text>
-              <path v-for="(p,i) in chartPaths" :key="i" :d="p" fill="none" :stroke="chartSeries[i].color" stroke-width="1.6" vector-effect="non-scaling-stroke"/>
-            </svg>
+            <div class="trend-plot">
+              <div class="trend-scale"><span>1.0</span><span>0.5</span><span>0.0</span></div>
+              <svg viewBox="0 0 470 78" preserveAspectRatio="none" role="img" aria-label="最近五秒的指标趋势">
+                <path d="M0 0H470 M0 39H470 M0 78H470" class="chart-grid" vector-effect="non-scaling-stroke"/>
+                <path v-for="(p,i) in chartPaths" :key="i" :d="p" fill="none" :stroke="chartSeries[i].color" stroke-width="1.6" vector-effect="non-scaling-stroke"/>
+              </svg>
+              <div class="trend-time"><span>-5 s</span><span>当前</span></div>
+            </div>
             <ul class="wave-chart-legend" :aria-label="chartMode==='entropy'?'熵值曲线图例':'对称性曲线图例'">
               <li v-for="series in chartSeries" :key="series.label">
                 <span class="wave-chart-swatch" :style="{backgroundColor:series.color}" aria-hidden="true"></span>
@@ -714,7 +746,13 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
       </div>
     </main>
     <footer class="bottom-bar">
-      <div class="file-info"><strong>{{sourceLabel}}</strong><span v-if="source.notice">{{source.notice}}</span><span v-if="acquisition?.offline" role="alert">采集断开，正在重连</span><span v-if="videoWidth">{{videoWidth}} × {{videoHeight}} · {{sourceFrameRate.toFixed(1)}} FPS</span><span v-if="message" class="wave-message" role="status">{{message}}</span></div>
+      <div class="file-info">
+        <strong>{{sourceLabel}}</strong>
+        <span v-if="offline" class="offline" role="alert">采集断开，正在重连</span>
+        <span v-else-if="sourceNotice">{{sourceNotice}}</span>
+        <span v-if="videoWidth && isAdmin && !message && !offline">{{videoWidth}} × {{videoHeight}} · {{sourceFrameRate.toFixed(1)}} FPS</span>
+        <span v-if="message" class="wave-message" role="status">{{message}}</span>
+      </div>
       <div class="footer-actions">
         <button v-if="!supervisor" class="btn btn-primary" :disabled="busy||isDetecting||status==='connecting'" @click="runDetection">开始检测</button>
         <button v-if="!supervisor" class="btn btn-danger" :disabled="busy||!isDetecting" @click="stopDetection">停止检测</button>
@@ -735,13 +773,13 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
           <div v-else class="wave-empty">尚未获取标定画面</div>
         </div>
         <div class="wave-calibration-tools">
-          <span class="data-label">1–6 联动拖拽；7 独立拖动和缩放，框的上边缘紧贴正常基线下方</span>
+          <span class="data-label">1–6 联动 · 7 独立，框顶贴近正常基线下方</span>
           <input v-if="!sourceIsLive" v-model.number="snapshotTime" type="range" min="0" :max="snapshotDuration||1" step=".01" :disabled="busy||!snapshotDuration" @change="getSnapshot"/>
           <button class="btn btn-muted" :disabled="busy" @click="getSnapshot">刷新画面</button>
         </div>
         <div v-if="message" class="wave-modal-message">{{message}}</div>
         <div class="modal-footer">
-          <span>{{heightAnchor?'高度跟随 · 区域7固定':'固定标定'}} · 可手动微调</span>
+          <span>{{heightAnchor?'高度跟随 · 区域7固定':'固定标定'}}</span>
           <div>
             <button class="btn btn-muted" :disabled="busy||!snapshot" @click="useAutoLayout">自动标定</button>
             <button class="btn btn-muted" :disabled="busy||!layout" @click="resetLayout">重置</button>
@@ -783,15 +821,19 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
 .wave-resizing,.wave-resizing *{cursor:col-resize!important;user-select:none!important}
 .wave-right{overflow:auto}
 .algorithm-note{font-size:12px;color:#f5ca83;margin:0 12px}
-.trace-diagnostic{margin:8px 12px 0;padding:8px 10px;border:1px solid #8294af44;border-radius:6px;font-size:12px;line-height:1.65;font-variant-numeric:tabular-nums}
+.trace-diagnostic{margin:8px 12px 0;padding:8px 10px;border:1px solid #d69a34;background:#d69a3414;border-radius:6px;font-size:12px;line-height:1.65;font-variant-numeric:tabular-nums}
 .trace-row{display:grid;grid-template-columns:1.2fr .8fr 1fr;text-align:right;border-bottom:1px solid #8294af33}
 .trace-row span:first-child{text-align:left}
 .trace-label{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap}
-.trace-diagnostic.candidate{border-color:#d69a34;background:#d69a3414}
-.trace-diagnostic.candidate strong{color:#cf851c}
+.trace-diagnostic strong{color:#ffca74}
 .signal-summary{padding:8px 12px;font-size:12px;line-height:1.7;font-variant-numeric:tabular-nums}
 .signal-summary summary{cursor:pointer}
-.wave-verdict{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:14px 16px;align-items:center;min-height:110px;flex-shrink:0}
+.wave-verdict{display:grid;grid-template-columns:1fr 1fr;gap:6px 16px;padding:12px 16px;align-items:center;flex-shrink:0}
+.wave-verdict .status-description{grid-column:1/-1;max-width:none;white-space:normal;overflow-wrap:anywhere;margin:0}
+.wave-baseline{padding:0 12px 10px}
+.wave-baseline .wave-metric{flex-direction:row;align-items:center;gap:12px}
+.wave-baseline b{margin-left:auto}
+.wave-baseline strong{font-size:13px;font-weight:500}
 .wave-verdict strong{display:block;font-size:20px;margin-top:6px}
 .wave-verdict .status-unavailable{font-size:33px}
 .wave-metrics{flex-shrink:0}
@@ -804,10 +846,18 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
 .wave-metric.invalid{border-color:#b78b4a;color:#f2c271}
 .wave-chart{min-height:180px;flex:1}
 .wave-chart .btn{padding:5px 8px}
-.wave-chart .chart-body{position:relative}
-.wave-chart-legend{position:absolute;right:14px;top:8px;z-index:1;display:flex;flex-direction:column;gap:3px;list-style:none;margin:0;padding:6px 8px;max-height:calc(100% - 12px);overflow-y:auto;box-sizing:border-box;background:rgba(9,24,38,.86);border:1px solid #294357;border-radius:5px;color:#b7ccdc;font-size:11px;line-height:14px}
+.wave-chart .chart-body{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:minmax(0,1fr);gap:10px}
+.trend-plot{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;gap:8px;padding-top:7px;font-size:11px;color:#91acbf}
+.trend-plot svg{overflow:visible}
+.trend-scale,.trend-time{display:flex;justify-content:space-between}
+.trend-scale{flex-direction:column;margin:-7px 0;line-height:14px}
+.trend-time{grid-column:2}
+.wave-chart-legend{align-self:start;display:flex;flex-direction:column;gap:3px;list-style:none;margin:0;padding:6px 8px;max-height:100%;overflow-y:auto;box-sizing:border-box;background:rgba(9,24,38,.86);border:1px solid #294357;border-radius:5px;color:#b7ccdc;font-size:11px;line-height:14px}
 .wave-chart-legend li{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .wave-chart-swatch{width:16px;height:2px;border-radius:1px;flex-shrink:0}
+.wave-app .file-info{flex-wrap:wrap;row-gap:2px;white-space:normal}
+.wave-app .footer-actions{flex-shrink:0}
+.file-info .offline{color:#ffb278}
 .wave-message{white-space:normal;color:#b7d6e9;overflow-wrap:anywhere}
 .wave-calibration{width:min(1050px,95vw)}
 .wave-calibration-body{display:flex;align-items:center;justify-content:center;min-height:120px;padding:10px 16px;background:#040c13;overflow:auto}
@@ -817,4 +867,28 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
 .wave-calibration-tools{padding:10px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .wave-calibration-tools input{flex:1;min-width:100px}
 .wave-modal-message{padding:8px 20px;color:#ffc67c;font-size:12px}
+/* 矮屏将数值与标签并排，让七区和趋势图共用一屏。展开诊断时仍可滚动。 */
+@media(max-height:880px){
+  .wave-right{gap:8px;container-type:inline-size}
+  .wave-verdict{padding:8px 12px}
+  .wave-metrics .panel-heading{min-height:30px}
+  .wave-metric-grid{padding:6px 10px;gap:6px}
+  .wave-metric-grid .wave-metric{flex-direction:row;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:2px;padding:6px 7px}
+  .wave-metric-grid b{font-size:16px}
+  .wave-baseline{padding:0 10px 6px}
+  .signal-summary{padding:4px 12px}
+  .wave-chart .panel-heading{min-height:38px;padding:0 10px}
+  .wave-chart-legend{gap:2px;padding:4px 6px}
+}
+@container (max-width:395px){
+  .wave-metric-grid .wave-metric{padding:5px;display:grid;justify-content:start}
+  .wave-metric-grid b{font-size:15px}
+}
+@media(max-width:980px){
+  .wave-app .app-title{font-size:16px}
+  .wave-app .header-actions{gap:4px}
+  .wave-app .header-actions .btn,.wave-app .heading-actions .btn{padding:6px 8px}
+  .video-panel .panel-heading{padding-inline:8px;gap:6px}
+  .video-panel .heading-actions{gap:5px}
+}
 </style>

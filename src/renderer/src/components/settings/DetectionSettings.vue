@@ -14,6 +14,7 @@ const emit = defineEmits<{ preset: [], learn: [], ranges:[e:Event] }>()
 const s = computed(()=>props.settings)
 const pages = ['算法与时序','七区阈值','波形提取']
 const page = ref(0)
+const modeHints = {decide:'参与总判定',observe:'只显示结果，不影响总判定',off:'停止计算该项'}
 const modes = [['decide','参与判定'],['observe','仅观察'],['off','停用']] as const
 const deciding = computed(()=>props.algorithms.filter(a=>s.value.algorithm_modes[a.key]==='decide').length)
 </script>
@@ -26,14 +27,14 @@ const deciding = computed(()=>props.algorithms.filter(a=>s.value.algorithm_modes
     <section>
       <h3>检测算法 <small>{{deciding}} / {{algorithms.length}} 参与判定</small></h3>
       <div class="algorithm-line" v-for="a in algorithms" :key="a.key">
-        <span>{{a.title}}<small v-if="!a.decision_allowed">仅供复核</small></span>
+        <span>{{a.title}}</span>
         <div class="segment" role="group" :aria-label="a.title">
           <button v-for="[key,title] in modes" :key="key" :disabled="key==='decide'&&!a.decision_allowed"
+             :title="key==='decide'&&!a.decision_allowed?'仅供复核':modeHints[key]"
             :aria-pressed="s.algorithm_modes[a.key]===key" @click="s.algorithm_modes[a.key]=key">{{title}}</button>
         </div>
       </div>
-      <p v-if="!deciding" class="warn">没有算法参与判定，总状态将为 UNKNOWN。</p>
-      <p v-else>仅观察的算法会显示结果，不影响总判定。停用后不再计算该项。</p>
+      <p v-if="!deciding" class="warn">无判定算法 · 总状态为 UNKNOWN</p>
     </section>
     <section>
       <h3>状态切换</h3>
@@ -51,7 +52,7 @@ const deciding = computed(()=>props.algorithms.filter(a=>s.value.algorithm_modes
         <label v-else class="row"><input type="checkbox" :checked="s.entropy_ranges.length===6" @change="emit('ranges',$event)"/>设置正常熵值范围</label>
         <button v-if="!unverified" @click="emit('learn')">使用最近正常样本</button>
       </div>
-      <p v-if="unverified" class="warn">当前来源的采集连续性未验证，不能学习正常参考。</p>
+      <p v-if="unverified" class="warn">采集连续性未验证，无法学习参考</p>
       <div v-if="csv&&!unverified" class="row"><small>模拟预设会一并调整显示窗、量程和七区位置</small><button :disabled="!canPreset" @click="emit('preset')">使用模拟测试默认值</button></div>
       <div v-if="!s.role_detection&&s.entropy_ranges.length" class="entropy">
         <small>区域</small><small>熵值下限</small><small>熵值上限</small>
@@ -61,7 +62,7 @@ const deciding = computed(()=>props.algorithms.filter(a=>s.value.algorithm_modes
           <input v-model.number="r[1]" :aria-label="'区域'+(i+1)+'熵值上限'" type="number" min="0" max="1" step=".01"/>
         </template>
       </div>
-      <p v-else-if="!s.role_detection" class="warn">未设置正常范围时只输出指标，不判定 OK。</p>
+      <p v-else-if="!s.role_detection" class="warn">未设正常范围，无法判定 OK</p>
     </section>
     <section>
       <h3>区域阈值</h3>
@@ -78,12 +79,11 @@ const deciding = computed(()=>props.algorithms.filter(a=>s.value.algorithm_modes
     </section>
   </template>
   <section v-else>
-    <h3>波形提取参数</h3>
     <div class="form-grid">
       <label v-for="[key,title,min,max,step] in extraction" :key="key">{{title}}
         <input v-model.number="s[key]" type="number" :min="min" :max="max" :step="step"/>
       </label>
     </div>
-    <p class="warn">修改熵网格或颜色提取参数会清除原有正常参考，保存后需重新采样。</p>
+    <p class="warn">更改网格或颜色会清除正常参考，需重新采样。</p>
   </section>
 </template>

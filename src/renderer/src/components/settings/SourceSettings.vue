@@ -35,23 +35,26 @@ function choose(key:typeof groups[number]['key']) {
   if (group.value==='file') video.value=kind.value
   props.source.kind = key==='demo' ? demo.value : key==='file' ? video.value : key
 }
+const displayKeys = ['scan_min','scan_max','beam_min','beam_max','raw_window_s'] as const
+const initialRanges = displayKeys.map(key=>props.source[key])
+const displayChanged = computed(()=>displayKeys.some((key,i)=>
+  (kind.value!=='hantek'||key!=='raw_window_s') && props.source[key]!==initialRanges[i]))
 const points = computed(()=>Math.round(props.source.demo_sample_rate*props.source.demo_duration))
-const axes = [['scan_channel','SCAN'],['beam_channel','BEAM'],['ttlb_channel','TTLB · 低有效']] as const
+const axes = [['scan_channel','SCAN'],['beam_channel','BEAM'],['ttlb_channel','TTLB < 0.2 V']] as const
 const volts = [.002,.005,.01,.02,.05,.1,.2,.5,1,2,5,10]
 const rates = [50000,125000,250000,500000,1250000,2500000,5000000,12500000]
 </script>
 
 <template>
   <div class="source-options" role="group" aria-label="输入类型">
-    <button v-for="item in groups" :key="item.key" :aria-pressed="group===item.key" @click="choose(item.key)">
+    <button v-for="item in groups" :key="item.key" :title="item.note" :aria-pressed="group===item.key" @click="choose(item.key)">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="item.icon"/></svg>
-      <strong>{{item.title}}</strong><small>{{item.note}}</small>
+      <strong>{{item.title}}</strong>
       <svg v-if="group===item.key" class="tick" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 10 3 3 7-7"/></svg>
     </button>
   </div>
 
   <section v-if="group==='file'">
-    <h3>视频连接</h3>
     <div class="form-grid two">
       <label>连接方式<select v-model="source.kind">
         <option value="file">本地视频</option><option value="rtsp">RTSP 网络视频</option><option value="usb">USB 摄像头</option>
@@ -65,9 +68,9 @@ const rates = [50000,125000,250000,500000,1250000,2500000,5000000,12500000]
     </div>
   </section>
   <section v-else-if="group==='demo'">
-    <h3>模拟参数 <small :class="{warn:points>240000}">{{points.toLocaleString()}} / 240,000 点</small></h3>
+    <h3>模拟参数 · a.u. <small :class="{warn:points>240000}">{{points.toLocaleString()}} / 240,000 点</small></h3>
     <div class="form-grid two">
-      <label>运行方式<select v-model="source.kind"><option value="demo">离线模拟</option><option value="live_demo">实时模拟 SCAN/BEAM</option></select></label>
+      <label>运行方式<select v-model="source.kind"><option value="demo">离线模拟</option><option value="live_demo">实时模拟</option></select></label>
       <label>模拟场景<select v-model="source.demo_case"><option v-for="item in scenarios" :key="item.key" :value="item.key">{{item.label}}</option></select></label>
     </div>
     <div class="form-grid">
@@ -75,22 +78,19 @@ const rates = [50000,125000,250000,500000,1250000,2500000,5000000,12500000]
       <label>数据时长 (s)<input v-model.number="source.demo_duration" type="number" min="1" max="12" step="1"/></label>
       <label>随机种子<input v-model.number="source.demo_seed" type="number" min="0" max="2147483647"/></label>
     </div>
-    <p>{{kind==='live_demo'?'循环生成模拟数据，可测试实时检测和录制。':'生成固定时长的模拟数据，可重复播放。'}}模拟幅度单位为 a.u.。</p>
   </section>
   <section v-else>
     <template v-if="kind==='hantek'">
-      <h3>采集与通道 <small>HT6004BX</small></h3>
+      <h3>HT6004BX <small class="warn">独立触发连续性未验证 · 仅供复核 · UNKNOWN</small></h3>
       <label>采样档位 (Sa/s)<select v-model.number="source.device_rate">
         <option v-for="rate in rates" :key="rate" :value="rate">{{rate.toLocaleString()}}</option>
       </select></label>
     </template>
     <template v-else>
-      <h3>录制文件与通道</h3>
-      <label class="file-pick">
+      <label class="file-pick" title="导入整次录制请选择 metadata.json">
         <input aria-label="选择数据文件" type="file" accept=".csv,.zwraw,.json,text/csv" @change="emit('select',$event)"/>
-        <strong>选择数据文件</strong><span>{{file?.name || (source.raw_id?'沿用已导入的数据':'支持 CSV、ZWRAW 或 metadata.json')}}</span>
+        <strong>选择数据文件</strong><span>{{file?.name || (source.raw_id?'沿用已导入的数据':'CSV / ZWRAW / metadata.json')}}</span>
       </label>
-      <p v-if="!file">选择 metadata.json 可导入整次录制或单段。修改 SCAN、BEAM 映射需重选文件。</p>
       <label v-if="info?.parts.length">录制分段
         <select :value="part" @change="emit('preview',($event.target as HTMLSelectElement).value)">
           <option value="*">整次录制（{{info.parts.length}} 段）</option>
@@ -100,11 +100,11 @@ const rates = [50000,125000,250000,500000,1250000,2500000,5000000,12500000]
       <div v-if="previewError" class="notice warn">{{previewError}}
         <button v-if="recording" @click="emit('preview',part,true)">手动匹配通道</button>
       </div>
-      <p v-else-if="info">{{info.rate_hz.toLocaleString()}} Sa/s · {{info.duration_s.toFixed(4)}} s · {{!info.mapping?'请核对通道':manual?'已手动修改通道':'已根据元数据匹配通道'}}</p>
+      <p v-else-if="info">{{info.rate_hz.toLocaleString()}} Sa/s · {{info.duration_s.toFixed(4)}} s · {{!info.mapping?'请核对通道':manual?'已手动修改通道':'通道已匹配'}}</p>
     </template>
     <div class="form-grid">
       <label v-for="[key,title] in axes" :key="key">{{title}}
-        <select v-model="source[key]">
+        <select v-model="source[key]" :aria-label="title">
           <option v-if="key==='ttlb_channel'" value="">不使用</option>
           <option v-for="(ch,i) in channels" :key="ch" :value="ch"
             :disabled="kind==='csv' && !!info && (!info.channels.includes(ch) || (key==='ttlb_channel'&&info.channels.length===2))">CH{{i+1}} · {{ch}}</option>
@@ -118,28 +118,29 @@ const rates = [50000,125000,250000,500000,1250000,2500000,5000000,12500000]
           <option v-for="(v,j) in volts" :key="j" :value="j">{{v}}</option>
         </select></label>
       </div>
-      <p class="warn">独立触发间连续性未验证，仅供复核，总状态保持 UNKNOWN。</p>
     </template>
-    <p v-else>ZWRAW 消隐使用低于 0.2 V 的 TTLB 样点。三列 CSV 保留输入单位。</p>
   </section>
   <details v-if="kind==='csv' && (!file || recording)">
-    <summary>ZWRAW 查看区间<small>按样点折算时间</small></summary>
+    <summary title="相对所选录制或分段，超出末尾时截取剩余部分">ZWRAW 查看区间<small>样点时间</small></summary>
     <div class="form-grid two">
-      <label>起始时间 (s)<input v-model.number="source.recording_start_s" type="number" min="0" max="86400" step=".1"/></label>
-      <label>查看时长 (s，0 为剩余全部)<input v-model.number="source.recording_duration_s" type="number" min="0" max="86400" step=".1"/></label>
+      <label>相对起点 (s)<input v-model.number="source.recording_start_s" type="number" min="0" max="86400" step=".1"/></label>
+      <label>时长 (s，0 表示读到末尾)<input v-model.number="source.recording_duration_s" type="number" min="0" max="86400" step=".1"/></label>
     </div>
-    <p>时间从所选录制或分段的起点算起，超出文件末尾时取剩余部分。</p>
   </details>
   <details v-if="group!=='file'">
-    <summary>波形显示范围<small>SCAN {{source.scan_min}} ~ {{source.scan_max}}　BEAM {{source.beam_min}} ~ {{source.beam_max}}</small></summary>
-    <div class="form-grid two">
-      <label>SCAN 下限<input v-model.number="source.scan_min" type="number" step=".1"/></label>
-      <label>SCAN 上限<input v-model.number="source.scan_max" type="number" step=".1"/></label>
-      <label>BEAM 下限<input v-model.number="source.beam_min" type="number" step=".1"/></label>
-      <label>BEAM 上限<input v-model.number="source.beam_max" type="number" step=".1"/></label>
-      <label v-if="kind!=='hantek'">形态统计窗口 (s)<input v-model.number="source.raw_window_s" type="number" min=".02" max="2" step=".02"/></label>
+    <summary title="视野外的样点不显示">波形显示范围<small>SCAN {{source.scan_min}} ~ {{source.scan_max}}　BEAM {{source.beam_min}} ~ {{source.beam_max}}</small></summary>
+    <div class="axis-grid">
+      <span></span><small>下限</small><small>上限</small>
+      <template v-for="axis in (['scan','beam'] as const)" :key="axis">
+        <span>{{axis==='scan'?'横轴 SCAN':'纵轴 BEAM'}}</span>
+        <input v-model.number="source[`${axis}_min`]" :aria-label="axis.toUpperCase()+' 下限'" type="number" step=".1"/>
+        <input v-model.number="source[`${axis}_max`]" :aria-label="axis.toUpperCase()+' 上限'" type="number" step=".1"/>
+      </template>
+    </div>
+    <div v-if="kind!=='hantek'" class="form-grid two">
+      <label>形态统计窗口 (s)<input v-model.number="source.raw_window_s" type="number" min=".02" max="2" step=".02"/></label>
       <button v-if="kind==='csv'" @click="emit('reset')">恢复默认量程</button>
     </div>
-    <p>横轴 SCAN，纵轴 BEAM。超出范围的点不显示。修改后请核对七区并重建正常参考。</p>
   </details>
+  <p v-if="group!=='file' && displayChanged" class="warn">显示参数已修改，保存后请核对七区并重建正常参考。</p>
 </template>

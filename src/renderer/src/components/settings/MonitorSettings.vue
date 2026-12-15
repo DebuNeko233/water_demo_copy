@@ -85,9 +85,9 @@ onBeforeUnmount(()=>dialog.value?.close())
       <h2>系统设置</h2>
       <nav aria-label="设置分类">
         <button v-for="(item,key) in pages" :key="key" :disabled="busy"
-          :aria-current="page===key?'page':undefined" @click="navigate(key)">
+          :aria-description="dirty[key]?'未保存':undefined" :aria-current="page===key?'page':undefined" @click="navigate(key)">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="item.icon"/></svg>{{item.title}}
-          <i v-if="dirty[key]" aria-label="未保存" title="未保存"/>
+          <i v-if="dirty[key] && key!==page" aria-hidden="true" title="未保存"/>
         </button>
       </nav>
       <div class="saved-source"><small>当前来源</small><strong>{{sourceLabel}}</strong></div>
@@ -103,35 +103,40 @@ onBeforeUnmount(()=>dialog.value?.close())
           <div v-show="page==='detector'" class="stack"><slot name="detector"/></div>
           <div v-if="page==='access'" class="stack">
             <section>
-              <h3>岗位权限</h3>
-              <div class="role-line"><strong>晶圆生产员</strong><span>查看现场画面，开启或停止检测</span></div>
-              <div class="role-line"><strong>主管</strong><span>只读查看现场画面和操作记录</span></div>
-              <div class="role-line"><strong>开发者</strong><span>全部权限，包括标定、录制与系统设置</span></div>
+              <div class="role-line"><strong>晶圆生产员</strong><span>查看现场 · 启停检测</span></div>
+              <div class="role-line"><strong>主管</strong><span>只读 · 现场画面与操作记录</span></div>
+              <div class="role-line"><strong>开发者</strong><span>全部权限</span></div>
             </section>
             <section>
               <h3>主管密码 <small>{{supervisor?'已设置':'尚未设置'}}</small></h3>
               <div class="form-grid two">
                 <label>主管新密码<input v-model="password" type="password" autocomplete="new-password" maxlength="128" placeholder="至少 8 位"/></label>
-                <label>确认密码<input v-model="repeat" type="password" autocomplete="new-password" maxlength="128" placeholder="再次输入主管密码"/></label>
+                <label>确认密码<input v-model="repeat" type="password" autocomplete="new-password" maxlength="128"/></label>
               </div>
-              <p>请使用与开发者不同的密码。</p>
             </section>
           </div>
           <div v-if="page==='archive'" class="stack">
             <section>
-              <h3>导出配置</h3><p>备份当前已保存的七区域标定和检测参数。未保存的修改不会写入备份。</p>
-              <button @click="emit('archive','export')">导出配置</button>
-            </section>
-            <section>
-              <h3>导入配置</h3><p>选择本机 ZIP 文件，确认后替换当前标定和检测参数。建议先导出备份。</p>
-              <button @click="discard() && emit('archive','import')">导入配置</button>
+              <h3>七区域标定与检测参数 <small>ZIP</small></h3>
+              <div class="archive-actions">
+                <button @click="emit('archive','export')">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>
+                  导出配置
+                </button>
+                <button @click="discard() && emit('archive','import')">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v13m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+                  导入配置
+                </button>
+              </div>
+              <p v-if="dirty.detector" class="warn">导出不包含未保存的检测参数</p>
             </section>
           </div>
         </fieldset>
       </div>
       <footer>
-        <div role="status" :class="{warn:issue||message}">
-          {{message || issue || (page==='archive'?'仅迁移标定和检测参数':liveSession && page!=='access'?'保存将关闭当前采集会话':'仅保存当前分类')}}
+        <div role="status">
+          <span v-if="issue || message" class="warn">{{issue || message}}</span>
+          <span v-else-if="liveSession && dirty[page] && page!=='access'" class="warn">保存将关闭当前采集会话</span>
         </div>
         <button @click="close" :disabled="busy">{{edits.length?'取消':'关闭'}}</button>
         <button v-if="page!=='archive'" class="save" @click="save" :disabled="busy||!!issue||!dirty[page]">{{busy?'处理中…':pages[page].action}}</button>

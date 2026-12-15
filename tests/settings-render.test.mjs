@@ -1,0 +1,57 @@
+import test, { before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'vite'
+import vue from '@vitejs/plugin-vue'
+import { h } from 'vue'
+import { renderToString } from 'vue/server-renderer'
+
+let vite, Source, Detection, defaults
+before(async () => {
+  vite = await createServer({
+    configFile: false, plugins: [vue()], appType: 'custom',
+    server: { middlewareMode: true, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  const base = '/src/renderer/src/'
+  Source = (await vite.ssrLoadModule(base+'components/settings/SourceSettings.vue')).default
+  Detection = (await vite.ssrLoadModule(base+'components/settings/DetectionSettings.vue')).default
+  defaults = (await vite.ssrLoadModule(base+'services/video-source.ts')).DEFAULT_VIDEO_SOURCE
+})
+after(async () => { await vite?.close() })
+
+function source(kind) {
+  return renderToString(h(Source, {
+    source: { ...defaults, kind }, scenarios: [], file: null, info: null,
+    previewError: '', manual: false, recording: false,
+  }))
+}
+
+test('hardware shows the continuity warning with channel controls and accessible bounds', async () => {
+  const html = await source('hantek')
+  assert.match(html, /独立触发连续性未验证.*UNKNOWN/)
+  assert.match(html, /V\/div/)
+  for (const axis of ['SCAN', 'BEAM']) {
+    for (const bound of ['下限', '上限']) assert.ok(html.includes('aria-label="'+axis+' '+bound+'"'))
+  }
+  assert.doesNotMatch(html, /显示参数已修改|横轴 SCAN，纵轴 BEAM/)
+})
+
+test('simulated sources show sample limits without hardware or playback instructions', async () => {
+  for (const kind of ['demo', 'live_demo']) {
+    const html = await source(kind)
+    assert.match(html, /240,000 点/)
+    assert.doesNotMatch(html, /生成固定时长|独立触发连续性未验证|显示参数已修改/)
+  }
+})
+
+test('observation hints remain on the controls and UNKNOWN only appears without a decision rule', async () => {
+  const render = mode => renderToString(h(Detection, {
+    settings: { algorithm_modes: { example: mode }, ng_hold_s: 1, recover_hold_s: 1 },
+    algorithms: [{ key: 'example', title: '测试算法', decision_allowed: true }],
+    csv: false, unverified: false, canPreset: false,
+  }))
+  const active = await render('decide')
+  assert.match(active, /title="只显示结果，不影响总判定"/)
+  assert.doesNotMatch(active, /无判定算法|仅观察的算法会显示结果/)
+  for (const mode of ['observe', 'off']) assert.match(await render(mode), /无判定算法.*UNKNOWN/)
+})

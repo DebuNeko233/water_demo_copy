@@ -192,25 +192,28 @@ onBeforeUnmount(()=>{
   <Teleport to="body">
     <div v-if="open" class="scope-mask" @click.self="close">
       <section class="scope" role="dialog" aria-modal="true" aria-label="录制与波形回放">
-        <header><strong>录制与波形回放</strong><span>回看不影响现场检测</span>
+        <header><strong>录制与波形回放</strong>
           <button class="right" @click="folder">录制目录</button><button aria-label="关闭回放" @click="close">关闭</button>
         </header>
         <div class="capture bar">
           <button :disabled="changing||!state||state.state==='stopping'||(!active&&(!live||!session))"
             :class="active?'recording':'primary'" @click="toggleRecording">{{active?'停止录制':'开始录制'}}</button>
-          <label><input v-model="pre" :disabled="active" type="checkbox">预录最近 1 秒内最多 64 块</label>
-          <span v-if="state" :class="{issue:warn}">{{labels[state.state]}} · {{format(state.frames)}} 行 · 预录 {{state.pre_blocks}} 块 · 断点 {{state.gaps}}</span>
+          <label><input v-model="pre" :disabled="active" type="checkbox">预录（1 秒内，最多 64 块）</label>
+          <span v-if="state && state.state!=='idle'" :class="{issue:warn}">
+            {{labels[state.state]}} · {{format(state.frames)}} 行
+            <template v-if="state.pre_blocks"> · 预录 {{state.pre_blocks}} 块</template>
+            <span v-if="state.gaps" class="issue"> · {{state.gaps}} 处断点</span>
+          </span>
           <span v-if="state?.disconnected" class="issue">采集离线，等待重连</span>
           <span v-else-if="state?.reason" class="issue">{{reasons[state.reason]}}</span>
           <span v-else-if="!live||!session">请先连接实时模拟或 HT6004BX</span>
-          <span v-else-if="active">队列 {{state?.queued}} / {{state?.capacity}} · 关闭窗口后继续录制</span>
+          <span v-else-if="active">关闭面板后继续录制</span>
+          <span v-if="active && state?.queued">队列 {{state.queued}} / {{state.capacity}}</span>
         </div>
         <div class="body">
           <aside>
             <div class="bar"><strong>本机录制</strong><button class="right" @click="refresh">刷新</button></div>
-            <label class="pick">打开外部录制<input type="file" accept=".zwraw,.json" @change="external"></label>
-            <small>选择 metadata.json 可连续查看分段</small>
-            <p v-if="!catalog.length">暂无已保存的录制</p>
+            <label class="pick" title="选择 metadata.json 回放整次录制，或选择 .zwraw 单段">打开外部录制<input type="file" accept=".zwraw,.json" @change="external"></label>
             <button v-for="item in catalog" :key="item.id" class="item" :disabled="!item.readable" @click="load({id:item.id})">
               {{new Date(item.created).toLocaleString()}}
               <small>{{!item.readable?'未完成或损坏':item.source==='live_demo'?'实时模拟':'HT6004BX'}} {{item.frames?format(item.frames)+' 行':''}}</small>
@@ -218,7 +221,7 @@ onBeforeUnmount(()=>{
             </button>
           </aside>
           <main>
-            <div v-if="!selected" class="empty">{{loading?'正在读取…':'选择左侧录制，查看原始波形'}}</div>
+            <div v-if="!selected" class="empty">{{loading?'正在读取…':catalog.length?'选择录制文件':'暂无本机录制'}}</div>
             <template v-else>
               <div class="bar"><button v-for="(title,key) in modes" :key="key" :class="{selected:mode===key}" @click="mode=key;draw()">{{title}}</button>
                 <span class="right">{{selected.rate.toLocaleString()}} Sa/s · {{selected.segments}} 段 · {{selected.unit}}</span>
@@ -234,11 +237,11 @@ onBeforeUnmount(()=>{
                   </select></label>
                 </template>
                 <template v-else><label v-for="ch in selected.channels" :key="ch"><input v-model="channels" type="checkbox" :value="ch" @change="draw">{{channelName(ch)}}</label></template>
-                <span class="right">{{selected.independent?'按样点折算时间，跨触发连续性未知':'模拟数据'}} · 自动量程</span>
+                <span class="right">{{selected.independent?'样点时间 · 跨触发连续性未知':'模拟数据'}} · 自动量程</span>
               </div>
               <div class="plot"><img v-if="frame" :src="'data:image/png;base64,'+frame.png" alt="原始录制波形"><span v-if="loading">读取中…</span></div>
               <div class="bar">
-                <span v-if="frame">样点 [{{format(frame.start)}}, {{format(frame.start+frame.count)}}) / {{format(selected.frames)}} · {{frame.breaks}} 处断开</span>
+                <span v-if="frame">样点 [{{format(frame.start)}}, {{format(frame.start+frame.count)}}) / {{format(selected.frames)}}<template v-if="frame.breaks"> · {{frame.breaks}} 处断开</template></span>
                 <span v-if="selected.complete===false" class="issue">部分录制</span>
                 <span v-if="!selected.indexed" class="issue">无触发索引</span>
               </div>
@@ -247,19 +250,19 @@ onBeforeUnmount(()=>{
                 <button @click="move(-1)">上一窗</button><button class="primary" @click="play">{{playing?'暂停':'播放'}}</button>
                 <button :disabled="frame!=null&&frame.start+frame.count>=selected.frames" @click="move(1)">下一窗</button>
                 <select v-model.number="interval" aria-label="播放间隔"><option :value="1000">1 秒/窗</option><option :value="400">0.4 秒/窗</option><option :value="150">0.15 秒/窗</option></select>
-                <label>起点 <input v-model.number="start" type="number" min="0" :max="maxStart" @change="move(0)"></label>
+                <label>播放起点 <input v-model.number="start" type="number" min="0" :max="maxStart" @change="move(0)"></label>
                 <label>每窗 <input v-model.number="width" type="number" min="1" max="250000" @change="move(0)"></label>
               </div>
               <div class="bar export">
                 <button @click="useWindow">取当前窗</button>
-                <label>起点 <input v-model.number="first" type="number" min="0"></label>
+                <label>导出起点 <input v-model.number="first" type="number" min="0"></label>
                 <label>终点（不含） <input v-model.number="end" type="number" min="1"></label>
                 <button :disabled="saving" @click="save">{{saving?'正在导出…':'全通道 CSV'}}</button>
               </div>
             </template>
           </main>
         </div>
-        <footer role="status">{{problem||notice||'只读回放 · 录制文件保留原始通道和触发索引'}}</footer>
+        <footer v-if="problem || notice" role="status">{{problem || notice}}</footer>
       </section>
     </div>
   </Teleport>
@@ -278,8 +281,9 @@ button,.pick,select{cursor:pointer}.scope button:hover,.pick:hover,.scope .selec
 .scope button:disabled{opacity:.45;cursor:default}.scope .primary{background:#10668b;border-color:#229fc2;color:white}
 .recording,.scope .recording{color:#ff9c9c;border-color:#ad5359;background:#542536}.issue{color:#ffb278!important}
 .right{margin-left:auto}.item,.pick{display:block;width:100%;margin:10px 0;text-align:left}.item small{display:block;margin-top:4px}
-.pick input{display:none}.pick{text-align:center}input[type=number]{width:101px}input{accent-color:#31b7dd}
+.pick input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}.pick{position:relative;text-align:center}.pick:focus-within{outline:2px solid #56caff}input[type=number]{width:101px}input{accent-color:#31b7dd}
 .plot,.empty{position:relative;background:#0c141c;flex:1;min-height:175px;display:grid;place-items:center;border:1px solid #22394e;border-radius:6px;overflow:hidden}
 .plot img{position:absolute;width:100%;height:100%;object-fit:contain}.plot span{position:absolute;right:10px;top:10px}
 @media(max-width:1050px){.body{grid-template-columns:178px minmax(0,1fr)}aside,main{padding:9px}.scope{font-size:12px}.bar{gap:6px}}
+@media(max-height:660px){header,footer,.capture{padding:8px 12px}main{gap:6px}.plot,.empty{min-height:140px}}
 </style>
