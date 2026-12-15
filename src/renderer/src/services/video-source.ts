@@ -1,7 +1,8 @@
-/** Backend-owned video selection. Only admins may edit camera endpoints. */
+import type { XYDisplay } from './scope-data'
+
 import type { WaveLayout } from '../utils/waveform-layout.mjs'
 
-export type VideoSourceKind = 'file' | 'rtsp' | 'usb' | 'demo' | 'csv' | 'live_demo' | 'hantek'
+export type VideoSourceKind = 'demo' | 'csv' | 'live_demo' | 'hantek'
 
 export interface VideoSourceSettings {
   kind: VideoSourceKind
@@ -23,15 +24,11 @@ export interface VideoSourceSettings {
   ttlb_channel: ''|'X1'|'Y1'|'X2'|'Y2'
   raw_id: string
   raw_collector: boolean
-  file_path: string
-  rtsp_url: string
-  usb_index: number
 }
 
 export interface VideoSourceStatus {
   notice?: string
   kind: VideoSourceKind
-  usb_index: number
 }
 
 export const DEFAULT_VIDEO_SOURCE: VideoSourceSettings = {
@@ -40,7 +37,7 @@ export const DEFAULT_VIDEO_SOURCE: VideoSourceSettings = {
   recording_start_s: 0, recording_duration_s: 0,
   raw_window_s: .5, scan_min: -3, scan_max: 3, beam_min: -.2, beam_max: 2.2,
   scan_channel: 'X1', beam_channel: 'Y1', ttlb_channel: '', raw_id: '', raw_collector: false,
-  kind: 'file', file_path: '', rtsp_url: '', usb_index: 0,
+  kind: 'csv',
 }
 
 export function publicVideoSource(): Promise<VideoSourceStatus> {
@@ -85,16 +82,16 @@ export interface AutoCalibration {
   height_anchor: [number, number]
 }
 
-export interface CameraSnapshot {
+export interface WaveformSnapshot {
   auto_calibration: AutoCalibration | null
   width: number
   height: number
-  jpeg_base64: string
+  display: XYDisplay
   time_s: number
   duration_s: number
 }
 
-export function cameraSnapshot(adminToken: string, timeS = 0): Promise<CameraSnapshot> {
+export function waveformSnapshot(adminToken: string, timeS = 0): Promise<WaveformSnapshot> {
   return window.desktop.backend.request('POST', '/api/video/snapshot', {
     admin_token: adminToken, time_s: timeS,
   })

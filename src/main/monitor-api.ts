@@ -1,4 +1,4 @@
-/** 仅开放正式监控入口。旧水流、工位和实验台不应借桌面桥访问设备。 */
+/** 仅开放正式监控入口。实验台不应借桌面桥访问设备。 */
 const reads = new Set([
   '/api/users/status', '/api/video/source', '/api/waveform/profile',
   '/api/waveform/profile/defaults', '/api/waveform/algorithms', '/api/raw-signal/scenarios',

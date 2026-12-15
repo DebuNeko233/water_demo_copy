@@ -84,7 +84,7 @@ def test_frame_seek_and_window_invariance(scenario):
         source = VideoSourceSettings(kind='demo', demo_case=scenario, raw_window_s=width)
         cap = RawWaveCapture(source)
         for _ in range(2):
-            assert cap.set(cv2.CAP_PROP_POS_FRAMES, round(.8*cap.fps))
+            assert cap.seek(round(.8*cap.fps))
             assert cap.advance()
             assert cap.summary['trace_begin_s'] == .5 and cap.summary['trace_end_s'] == 1.
             observed.append({k:v for k,v in cap.summary.items() if k.startswith('trace_')})

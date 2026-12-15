@@ -1,3 +1,4 @@
+import type { ScopeDisplay } from './scope-data'
 export interface RecorderStatus {
   id: string
   state: 'idle'|'recording'|'stopping'|'complete'|'partial'|'error'
@@ -37,7 +38,7 @@ export interface Playback {
 export interface ScopeFrame {
   start: number
   count: number
-  png: string
+  display: ScopeDisplay
   breaks: number
   triggers: number|null
 }

@@ -1,51 +1,21 @@
-"""Python-owned local-video decoding and synchronized annotated frames."""
+"""兼容原客户端路由名称，只接受采样数据源。"""
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
-import base64
-import math
-import cv2
 
 from sample_backend.services.waveform_alignment import suggest_calibration
-from sample_backend.services.waveform_detection import extract_trace
-from sample_backend.services.water_session import InvalidFrame, SessionExpired
+from sample_backend.services.scope_data import snapshot_data
+from sample_backend.services.wave_errors import InvalidFrame, SessionExpired
 from sample_backend.services.user_access import AccessDenied
 from sample_backend.services.video_stream import (
-    VideoOpenInput, VideoNextInput, VideoSeekInput, VideoStopInput,
-    VideoDimensionsMismatch, VideoDimensionsTooLarge,
+    VideoNextInput, VideoSeekInput, VideoStopInput,
 )
 from sample_backend.services.video_source import VideoSourceSettings, open_capture, LIVE_SOURCES, LIVE_WAVES
 
 router = APIRouter(prefix='/api/video')
 
-
-@router.post('/open')
-def video_open(req: VideoOpenInput, request: Request) -> dict:
-    try:
-        settings = request.app.state.user_access.resolve_detector(req.detector, req.admin_token)
-        source = request.app.state.video_source.current()
-        return request.app.state.video_stream.open(req.model_copy(update={'detector': settings}), source)
-    except AccessDenied as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
-    except VideoDimensionsMismatch as exc:
-        raise HTTPException(status_code=422, detail={
-            'code': 'CALIBRATION_RESOLUTION_MISMATCH',
-            'video_width': exc.width, 'video_height': exc.height,
-            'calibration_width': exc.calibration_width,
-            'calibration_height': exc.calibration_height,
-        }) from exc
-    except VideoDimensionsTooLarge as exc:
-        raise HTTPException(status_code=422, detail={
-            'code': 'VIDEO_RESOLUTION_TOO_LARGE',
-            'video_width': exc.width, 'video_height': exc.height,
-        }) from exc
-    except (ValueError, InvalidFrame) as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-
 def stream_for(request, req, action='read'):
-    # 波形会话独占检测器。切换旧工位与旧视频不会释放波形会话。
     if not req.session_id.startswith('wave-'):
-        return request.app.state.video_stream
+        raise HTTPException(409, '波形会话已失效')
     access = request.app.state.user_access
     if action == 'admin' or (action == 'detect' and req.admin_token):
         try:
@@ -173,7 +143,6 @@ def save_video_source(req: SaveVideoSourceInput, request: Request) -> dict:
             request.app.state.waveform_profile.save(profile.model_copy(update={
                 'settings': replace(profile.settings, entropy_ranges=(), role_reference=())}))
         request.app.state.wave_stream.close()
-        request.app.state.video_stream.close()
         store.cleanup_previous(before.raw_id)
         return {'source': result.model_dump(), 'reference_invalidated': invalidated}
     except AccessDenied as exc:
@@ -183,49 +152,30 @@ def save_video_source(req: SaveVideoSourceInput, request: Request) -> dict:
 
 
 @router.post('/snapshot')
-def camera_snapshot(req: VideoSnapshotInput, request: Request) -> dict:
+def waveform_snapshot(req: VideoSnapshotInput, request: Request) -> dict:
     try:
         request.app.state.user_access.require_admin(req.admin_token)
         source = request.app.state.video_source.current()
-        trace = None
-        duration_s = 0.0
-        time_s = 0.0
-        if source.kind not in LIVE_SOURCES:
+        duration_s = time_s = 0.
+        if source.kind in LIVE_WAVES:
+            trace, display = request.app.state.wave_stream.snapshot_raw(source)
+        else:
             cap = open_capture(source)
             try:
-                if hasattr(cap, 'trace_enabled'):
-                    cap.trace_enabled = False  # 标定快照只读取画面和轨迹。
-                fps = float(cap.get(cv2.CAP_PROP_FPS))
-                frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-                if not math.isfinite(fps) or fps <= 0 or frames <= 0:
-                    raise InvalidFrame('视频时长或帧率不可读取')
-                duration_s = getattr(cap, 'duration_s', frames / fps)
-                frame_index = min(frames - 1, max(0, round(req.time_s * fps)))
-                if not cap.set(cv2.CAP_PROP_POS_FRAMES, frame_index) and frame_index:
-                    raise InvalidFrame('无法定位视频帧')
-                ok, frame = cap.read()
-                if not ok or frame is None:
-                    raise InvalidFrame('所选视频帧不可读取')
-                time_s = frame_index / fps
-                if hasattr(cap, "pipeline"):
-                    trace = cap.pipeline.trace
+                cap.trace_enabled = False
+                duration_s = cap.duration_s
+                cap.seek(min(cap.frame_count - 1, round(req.time_s * cap.fps)))
+                time_s = cap.index / cap.fps
+                if not cap.advance():
+                    raise InvalidFrame('所选区间没有样点')
+                trace = cap.pipeline.trace
+                display = snapshot_data(cap)
             finally:
                 cap.release()
-        else:
-            frame = request.app.state.wave_stream.snapshot_raw(source)
-        height, width = frame.shape[:2]
-        if width * height > 4_194_304 or width < 1 or height < 1:
-            raise InvalidFrame('摄像头分辨率超过支持范围')
-        ok, encoded = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
-        if not ok:
-            raise InvalidFrame('摄像头画面编码失败')
-        settings = request.app.state.waveform_profile.current().settings
-        suggestion = (suggest_calibration(trace if trace is not None else extract_trace(frame, settings))
-                      if max(width, height) <= 4096 else None)
-        return {'width': width, 'height': height, 'auto_calibration': suggestion,
-                'duration_s': duration_s, 'time_s': time_s,
-                'jpeg_base64': base64.b64encode(encoded).decode('ascii')}
+        height, width = trace.shape
+        return dict(width=width, height=height, auto_calibration=suggest_calibration(trace),
+                    duration_s=duration_s, time_s=time_s, display=display)
     except AccessDenied as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
+        raise HTTPException(exc.status_code, detail=exc.code) from exc
     except (InvalidFrame, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

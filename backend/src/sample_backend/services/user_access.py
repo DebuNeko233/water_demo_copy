@@ -13,7 +13,6 @@ import time
 from pathlib import Path
 
 from sample_backend.core.config import data_directory
-from sample_backend.services.water_session import DetectorSettings
 
 ROLES = ('operator','supervisor','developer')
 _ITERATIONS = 310_000
@@ -40,13 +39,12 @@ class LocalUserAccess:
         if self._path.is_file():
             self._record = json.loads(self._path.read_text(encoding='utf-8'))
             record = self._record
-            DetectorSettings.model_validate(record['settings'])
             # 旧哈希与盐原样迁移，不生成默认密码或匿名生产员。
             if record.get('version') == 1:
                 accounts = {'admin': self._legacy(record, 'developer')}
                 if 'supervisor' in record:
                     accounts['supervisor'] = self._legacy(record['supervisor'], 'supervisor')
-                self._record = dict(version=2, accounts=accounts, settings=record['settings'])
+                self._record = dict(version=2, accounts=accounts)
             if self._record.get('version') != 2 or self._record['accounts']['admin']['role'] != 'developer':
                 raise ValueError('Invalid account database')
             for name, user in self._record['accounts'].items():
@@ -68,9 +66,6 @@ class LocalUserAccess:
         if not re.fullmatch(r'[\w.-]{1,32}', name) or name in ('.', '..'):
             raise AccessDenied(422, 'INVALID_USERNAME')
         return name
-
-    def _settings(self):
-        return DetectorSettings.model_validate(self._record['settings']) if self._record else DetectorSettings()
 
     def public_status(self) -> dict:
         return {'admin_configured': self._record is not None}
@@ -119,16 +114,13 @@ class LocalUserAccess:
         self._failures = 0
         self._locked_until = 0
         result = dict(username=name, role=self.role, admin_token=self._token)
-        if self.role == 'developer':
-            result['settings'] = self._settings().model_dump()
         return result
 
     def configure(self, password):
         with self._lock:
             if self._record is not None:
                 raise AccessDenied(409, 'ADMIN_ALREADY_CONFIGURED')
-            self._save(dict(version=2, accounts={'admin': self._credential(password,'developer')},
-                            settings=DetectorSettings().model_dump()))
+            self._save(dict(version=2, accounts={'admin': self._credential(password,'developer')}))
             return self._session('admin')
 
     def development_login(self):
@@ -227,32 +219,3 @@ class LocalUserAccess:
             del updated['accounts'][name]
             self._save(updated)
             return {'username': name, 'role': user['role']}
-
-    def approved_settings(self, token: str) -> DetectorSettings:
-        """Only authenticated administrators may back up device settings."""
-        with self._lock:
-            self._check(token)
-            return self._settings().model_copy()
-
-    def update_settings(self, token: str, settings: DetectorSettings) -> dict:
-        with self._lock:
-            self._check(token)
-            assert self._record is not None
-            old = self._record['settings']
-            self._record['settings'] = settings.model_dump()
-            try:
-                self._persist()
-            except Exception:
-                self._record['settings'] = old
-                raise
-            return {'settings': self._settings().model_dump()}
-
-    def resolve_detector(self, requested: DetectorSettings | None,
-                         token: str | None = None) -> DetectorSettings:
-        with self._lock:
-            if requested is not None:
-                self._check(token)
-                return requested.model_copy()
-            # Operators always use the last administrator-approved settings;
-            # the HTTP guard has already verified the account.
-            return self._settings()

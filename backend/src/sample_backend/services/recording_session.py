@@ -20,10 +20,16 @@ class SampleBlock:
 
 
 class RecordingSession:
-    def __init__(self, cache, source, *, manifest=None):
+    def __init__(self, cache, source, *, manifest=None, external=False):
         # 回放可直接只读原始清单目录，生产配置继续使用独立缓存。
         whole = manifest is not None
-        self.root = manifest.parent if whole else cache.with_suffix('.session')
+        if whole:
+            self.root = manifest.parent
+        elif external:
+            # 单独打开原始分段时，使用同目录中已经过 inspect_recording 核对的清单。
+            self.root = cache.parent
+        else:
+            self.root = cache.with_suffix('.session')
         self.index = self.single = None
         self.metadata = {}
         self.roles = (source.scan_channel, source.beam_channel, source.ttlb_channel)
@@ -47,7 +53,8 @@ class RecordingSession:
             else:
                 first.close()
             total = self.metadata.get('total_frames', self.frames)
-            self.index = capture_index(self.root/'capture_index.bin', total)
+            if not external or self.metadata:
+                self.index = capture_index(self.root/'capture_index.bin', total)
             if self.index is not None and self.start_index + self.frames > total:
                 raise ValueError('选中分段超出采集窗口索引')
         except Exception:

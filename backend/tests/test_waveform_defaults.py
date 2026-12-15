@@ -46,14 +46,14 @@ def test_defaults_original_csv_workflow_and_archive(monkeypatch, tmp_path):
         post(client, '/api/waveform/profile/save', {'admin_token': token, 'profile': preset['profile']})
         session = post(client, '/api/waveform/open', {'detecting': True})
         results = [session['frame']['result']]
-        for _ in range(99):
+        for _ in range(119):
             results.append(post(client, '/api/video/next', {'session_id': session['session_id']})['result'])
         # 正常扫描相位边界可短暂 WARMUP，但不得误报 NG；不挑某一帧代替整段验证。
         assert any(r['status'] == 'OK' for r in results[8:24])
         assert all(r['status'] in ('OK', 'WARMUP') for r in results[8:24])
-        assert results[30]['status'] == 'NG' and results[30]['baseline_bad']
-        assert any(r['status'] == 'OK' for r in results[60:])
-        assert all(r['status'] in ('OK', 'WARMUP') for r in results[60:])
+        assert results[36]['status'] == 'NG' and results[36]['baseline_bad']
+        assert any(r['status'] == 'OK' for r in results[72:])
+        assert all(r['status'] in ('OK', 'WARMUP') for r in results[72:])
         exported = tmp_path/'preset.zip'
         export_wave_profile(WaveProfile.model_validate(preset['profile']), exported)
         assert read_wave_profile(exported).model_dump(mode='json') == preset['profile']
@@ -75,10 +75,10 @@ def test_preset_does_not_misreport_signal_loss_as_normal():
     cap = capture(generate(Case('loss', 'regression', 2027, duration=3.,
                                fault='signal_loss', severity=1., start=1., end=2.)))
     detector = WaveformDetector(preset.layout, preset.settings)
-    results = [detector.process(cap.read()[1], i/25) for i in range(cap.frame_count)]
+    results = [detector.process(cap.read()[1], i/cap.fps) for i in range(cap.frame_count)]
     assert results[15]['status'] == 'OK'
-    assert all(r['status'] == 'UNKNOWN' and r['reason'] == 'INVALID_TRACE' for r in results[26:49])
-    assert results[65]['status'] == 'OK'
+    assert all(r['status'] == 'UNKNOWN' and r['reason'] == 'INVALID_TRACE' for r in results[31:59])
+    assert results[78]['status'] == 'OK'
 
 
 def test_side_only_simulation_does_not_move_baseline():
@@ -88,7 +88,7 @@ def test_side_only_simulation_does_not_move_baseline():
     cap = capture(generate(Case('side-only', 'regression', 2028, duration=3.,
                                fault='side_dent', severity=.16, start=1., end=2.)))
     detector = WaveformDetector(preset.layout, preset.settings)
-    results = [detector.process(cap.read()[1], i/25) for i in range(cap.frame_count)]
+    results = [detector.process(cap.read()[1], i/cap.fps) for i in range(cap.frame_count)]
     assert all(not r['baseline_bad'] for r in results)
     # 不能靠第7框替代侧边检测。最终默认值应由第4框识别这个右侧凹陷。
     assert any(r['status'] == 'NG' and 4 in r['bad_regions'] for r in results[30:49])

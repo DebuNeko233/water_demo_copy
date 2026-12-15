@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WaveScope from './WaveScope.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { getIncident, getPlot, listIncidents, type Incident, type IncidentDetail, type IncidentPlot } from '../services/incidents'
 
@@ -128,7 +129,7 @@ onBeforeUnmount(()=>{request++;dialog.value?.close()})
                 <span>{{Math.round(wave.rate).toLocaleString()}} Sa/s · {{range.count.toLocaleString()}} 点</span>
                 <span v-if="mode==='split'" class="warn">━ 判定窗</span>
               </div>
-              <img v-if="plot" :src="'data:image/png;base64,'+plot.png" alt="异常同步波形">
+              <WaveScope v-if="plot" :display="plot.display"/>
               <p v-else-if="busy">读取中…</p>
               <template v-if="mode==='split'">
                 <input type="range" aria-label="样点游标" min="0" :max="range.count-1" v-model.number="cursor" @change="draw(false)">
@@ -187,7 +188,7 @@ nav button,nav button:hover,nav button[aria-pressed=true]{padding:6px 0 10px;bor
 nav button[aria-pressed=true]{box-shadow:inset 0 -2px #34bfee}
 section{background:#102336;border-radius:8px;line-height:1.7}
 section div{padding:10px;border-bottom:1px solid #243f55}
-img{object-fit:contain;width:100%;min-height:130px;flex:1;background:#050e16;border-radius:6px}
+img,.wave-scope{object-fit:contain;width:100%;min-height:130px;flex:1;background:#050e16;border-radius:6px}
 input{accent-color:#31b7dd}
 @media(max-width:980px),(max-height:670px){aside,main{padding:9px}main,.tools{gap:8px}.body{grid-template-columns:185px minmax(0,1fr)}header{padding:8px 12px}nav{gap:14px}}
 </style>

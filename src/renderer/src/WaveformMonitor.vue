@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import WaveScope from './components/WaveScope.vue'
+import { shallowRef } from 'vue'
+import type { XYDisplay } from './services/scope-data'
 import MonitorSettings from './components/settings/MonitorSettings.vue'
 import SourceSettings from './components/settings/SourceSettings.vue'
 import DetectionSettings from './components/settings/DetectionSettings.vue'
@@ -18,7 +21,7 @@ import { useWaveformVideoStream } from './composables/useWaveformVideoStream'
 import { defaultLayout, validateLayout, withBaseline, rectangles, type WaveLayout } from './utils/waveform-layout.mjs'
 import { loadWaveProfile, loadWaveDefaults, saveWaveProfile, exportWaveArchive, importWaveArchive, type WaveProfile, type WaveSettings, type WaveDefaults } from './services/waveform-video'
 import { loadUserStatus, logoutAdministrator } from './services/user-management'
-import { publicVideoSource, adminVideoSource, saveVideoSource, inspectRecording, type RecordingInfo, cameraSnapshot, DEFAULT_VIDEO_SOURCE, type VideoSourceSettings, type VideoSourceStatus, type AutoCalibration } from './services/video-source'
+import { publicVideoSource, adminVideoSource, saveVideoSource, inspectRecording, type RecordingInfo, waveformSnapshot, DEFAULT_VIDEO_SOURCE, type VideoSourceSettings, type VideoSourceStatus, type AutoCalibration } from './services/video-source'
 import brandIconUrl from './assets/brand-icon.ico?url'
 
 const token=ref('')
@@ -49,7 +52,7 @@ const profile=ref<WaveProfile|null>(null)
 const draft=ref<WaveProfile|null>(null)
 const defaults=ref<WaveDefaults|null>(null)
 const usingDefaults=ref(false)
-const source=ref<VideoSourceStatus>({kind:'file',usb_index:0})
+const source=ref<VideoSourceStatus>({kind:'csv'})
 const sourceDraft=ref<VideoSourceSettings>({...DEFAULT_VIDEO_SOURCE})
 const configured=ref<boolean|null>(null)
 const loginBusy=ref(false), loginError=ref('')
@@ -57,7 +60,7 @@ const loginOpen=ref(false)
 const logoutConfirmOpen=ref(false)
 const busy=ref(false), message=ref('')
 const modal=ref<'calibration'|'settings'|null>(null)
-const snapshot=ref('')
+const snapshot=shallowRef<XYDisplay>()
 const snapshotTime=ref(0), snapshotDuration=ref(0)
 const layout=ref<WaveLayout|null>(null)
 const suggestion=ref<AutoCalibration|null>(null)
@@ -109,9 +112,9 @@ let snapshotVersion=0
 let offSession: (()=>void)|undefined
 let off: (()=>void)|undefined
 const isWaveLive=computed(()=>['live_demo','hantek'].includes(source.value.kind))
-const sourceLabel=computed(()=>({live_demo:'实时模拟',hantek:'HT6004BX',file:'本地视频',rtsp:'RTSP 摄像头',usb:'USB 摄像头',demo:'模拟数据',csv:'SCAN/BEAM 数据'}[source.value.kind]))
-const sourceIsLive=computed(()=>isWaveLive.value||source.value.kind==='rtsp'||source.value.kind==='usb')
-const openSourceLabel=computed(()=>isWaveLive.value?'连接采集源':sourceIsLive.value?'连接摄像头':source.value.kind==='file'?'打开视频':'打开数据')
+const sourceLabel=computed(()=>({live_demo:'实时模拟',hantek:'HT6004BX',demo:'模拟数据',csv:'SCAN/BEAM 数据'}[source.value.kind]))
+const sourceIsLive=computed(()=>isWaveLive.value)
+const openSourceLabel=computed(()=>isWaveLive.value?'连接采集源':'打开数据')
 const frozen=computed(()=>!!token.value&&isWaveLive.value&&hasSession.value&&!isPlaying.value&&isDetecting.value)
 const offline=computed(()=>acquisition.value?.offline ?? (result.value?.reason==='ACQUISITION_OFFLINE'))
 const state=computed(()=>{
@@ -268,7 +271,7 @@ function clearIdentity(){
   ++boot
   d.suspendDisplay()
   profile.value=null;algorithms.value=[];message.value=''
-  source.value={kind:'file',usb_index:0}
+  source.value={kind:'csv'}
   seekDraft.value=null;chartMode.value='entropy'
   user.value=undefined;token.value='';operationsOpen.value=false;incidentsOpen.value=false
   logoutConfirmOpen.value=false
@@ -341,7 +344,7 @@ function closeModal(resume=true){
     sourceDraft.value=copy(DEFAULT_VIDEO_SOURCE)
     message.value=''
   }
-  snapshotVersion++;modal.value=null;draft.value=null;layout.value=null;snapshot.value=''
+  snapshotVersion++;modal.value=null;draft.value=null;layout.value=null;snapshot.value=undefined
   suggestion.value=null;heightAnchor.value=null
   csvFile.value=null;recordingInfo.value=null;previewError.value='';beforeRecording=null
   defaults.value=null;usingDefaults.value=false
@@ -360,10 +363,10 @@ async function getSnapshot(){
   const v=++snapshotVersion
   busy.value=true;message.value=''
   try{
-    const s=await cameraSnapshot(token.value,snapshotTime.value)
+    const s=await waveformSnapshot(token.value,snapshotTime.value)
     if(v!==snapshotVersion||modal.value!=='calibration')return
     suggestion.value=s.auto_calibration
-    snapshot.value='data:image/jpeg;base64,'+s.jpeg_base64
+    snapshot.value=s.display
     snapshotTime.value=s.time_s;snapshotDuration.value=s.duration_s
     if(!layout.value||layout.value.width!==s.width||layout.value.height!==s.height){
       const l=profile.value?.layout
@@ -378,7 +381,7 @@ async function getSnapshot(){
     }
   }catch{
     if(v===snapshotVersion){
-      suggestion.value=null;snapshot.value=''
+      suggestion.value=null;snapshot.value=undefined
       message.value='无法读取标定画面，请检查数据来源'
     }
   }
@@ -407,7 +410,7 @@ async function applyCalibration(){
       || JSON.stringify(p.settings.height_anchor)!==JSON.stringify(heightAnchor.value)){
     p.settings.entropy_ranges=[];p.settings.role_reference=[]
   }
-  if(!layout.value.baseline || !window.confirm('请确认当前画面为正常波形，7 号框紧贴基线下方且框内没有绿色波形。'))return
+  if(!layout.value.baseline || !window.confirm('请确认当前画面为正常波形，7 号框紧贴基线下方且框内没有波形。'))return
   p.layout=copy(layout.value)
   p.settings.height_anchor=copy(heightAnchor.value)
   const t=snapshotTime.value
@@ -442,10 +445,6 @@ async function openSettings(){
     beginModal('settings')
   }catch{message.value='读取设置失败，请检查后端连接'}
   finally{busy.value=false}
-}
-async function browse(){
-  const path=await window.desktop.system.selectVideoFile(token.value)
-  if(path&&isAdmin.value&&modal.value==='settings')sourceDraft.value.file_path=path
 }
 function displayRanges(s:VideoSourceSettings){
   const {scan_min,scan_max,beam_min,beam_max}=s
@@ -539,7 +538,7 @@ async function applySource(settings:VideoSourceSettings){
     source.value=await publicVideoSource()
     profile.value=await loadWaveProfile()
     d.invalidate();closeModal(false);message.value=r.reference_invalidated?'数据来源已保存，请核对区域并重新建立正常参考':'数据来源已保存'
-  }catch(e){message.value=settings.kind==='rtsp'?'保存失败，请检查 RTSP 地址和端口':'数据来源保存失败：'+String(e)}
+  }catch(e){message.value='数据来源保存失败：'+String(e)}
   finally{busy.value=false}
 }
 function enableRanges(e:Event){
@@ -684,7 +683,9 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
         </div></div>
         <div class="video-stage">
           <span v-if="!token" class="data-label">登录后可使用检测</span>
-          <img v-else-if="renderedFrame" class="video-element" :src="renderedFrame" alt="波形检测画面"/>
+          <div v-else-if="renderedFrame" class="scope-fit">
+            <WaveScope :display="renderedFrame" :layout="profile?.layout" :bad="result?.bad_regions" :baseline-bad="result?.baseline_bad"/>
+          </div>
           <div v-if="token && error" class="video-error"><span>{{error}}</span><button class="btn btn-muted" @click="reconnect">重试后端连接</button></div>
           <span v-else-if="token && !renderedFrame" class="data-label">{{!profile?.layout?(isAdmin?'请先完成七区域标定':'等待开发者标定'):isAdmin?openSourceLabel:supervisor?'等待现场画面':'等待启动检测'}}</span>
         </div>
@@ -824,7 +825,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
         <div class="modal-header"><h2>七区域标定</h2><button class="modal-close" :disabled="busy" @click="closeModal()">×</button></div>
         <div class="wave-calibration-body">
           <div v-if="snapshot&&layout" class="wave-calibration-frame" :style="{aspectRatio:layout.width+'/'+layout.height,width:'min(100%, calc((100vh - 280px) * '+(layout.width/layout.height)+'))'}">
-            <img :src="snapshot" alt="原始标定画面"/>
+            <WaveScope :display="snapshot"/>
             <WaveformCalibrationOverlay :model-value="layout" :readonly="busy" @update:model-value="layout=$event"/>
           </div>
           <div v-else class="wave-empty">尚未获取标定画面</div>
@@ -854,7 +855,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
       <template #source>
         <SourceSettings :source="sourceDraft" :scenarios="scenarios" :file="csvFile" :info="recordingInfo"
           :part="requestedPart" :preview-error="previewError" :manual="mappingChanged" :recording="selectedRecording"
-          @select="selectDataFile" @preview="previewRecording" @reset="resetDisplayRanges" @browse="browse"/>
+          @select="selectDataFile" @preview="previewRecording" @reset="resetDisplayRanges"/>
       </template>
       <template #detector>
         <DetectionSettings :settings="draft.settings" :algorithms="algorithms" :csv="source.kind==='csv'"
@@ -920,7 +921,8 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
 .wave-calibration{width:min(1050px,95vw)}
 .wave-calibration-body{display:flex;align-items:center;justify-content:center;min-height:120px;padding:10px 16px;background:#040c13;overflow:auto}
 .wave-calibration-frame{position:relative;flex:none}
-.wave-calibration-frame img{display:block;width:100%;height:100%;object-fit:fill}
+.video-stage{container-type:size}
+.scope-fit{width:min(100%,133.33333cqh);aspect-ratio:4/3}
 .wave-empty{padding:40px;color:#9ab5c9}
 .wave-calibration-tools{padding:10px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .wave-calibration-tools input{flex:1;min-width:100px}

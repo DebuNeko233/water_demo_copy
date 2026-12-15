@@ -1,11 +1,5 @@
-/**
- * Single-flight, frame+result-synchronized Python video playback.
- *
- * No HTMLVideoElement is used on the monitor screen. Python reads every
- * original decoded frame and runs the six-region waveform detector.
- * UI requests one annotated frame at a time (backpressure) and paces display
- * to source FPS. Pausing stops requests; seeking requests a new detector state.
- */
+import { shallowRef } from 'vue'
+import type { XYDisplay } from '../services/scope-data'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { waveformCSV } from '../services/waveform-csv'
 import { describeVideoOpenError } from '../utils/video-open-error.mjs'
@@ -23,15 +17,15 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
   const acquisition = ref<DetectionResult['acquisition']>()
   const result = ref<DetectionResult | null>(null)
   const error = ref('')
-  const openIssue = ref<'mismatch' | 'oversize' | null>(null)
+  const openIssue = ref<'mismatch' | null>(null)
   const records = ref<DetectionResult[]>([])
-  const renderedFrame = ref('')
+  const renderedFrame = shallowRef<XYDisplay>()
   const sourceFrameRate = ref(0)
   const actualFrameRate = ref(0)
   const currentTime = ref(0)
   const duration = ref(0)
   const isLive = ref(false)
-  const sourceKind = ref<import('../services/video-source').VideoSourceKind>('file')
+  const sourceKind = ref<import('../services/video-source').VideoSourceKind>('csv')
   const videoWidth = ref(0)
   const videoHeight = ref(0)
   const isPlaying = ref(false)
@@ -60,7 +54,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     status.value = 'idle'
     result.value = null
     acquisition.value = undefined
-    renderedFrame.value = ''
+    renderedFrame.value = undefined
     error.value = ''
     openIssue.value = null
   }
@@ -73,7 +67,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     reachedEnd = false
     records.value = []
     isLive.value = false
-    sourceKind.value = 'file'
+    sourceKind.value = 'csv'
     sourceFrameRate.value = 0
     currentTime.value = 0
     duration.value = 0
@@ -86,17 +80,10 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
   }
 
   async function showFrame(packet: AnnotatedFrame, expectedVersion: number): Promise<void> {
-    if (packet.ended || !packet.jpeg_base64 || !packet.result ||
+    if (packet.ended || !packet.display || !packet.result ||
         packet.time_s === undefined) return
-    const uri = 'data:image/jpeg;base64,' + packet.jpeg_base64
-    // Decode before advancing both the image and its related metrics.
-    // Otherwise the <img> could still show the previous frame during the
-    // browser's asynchronous JPEG decode, despite newer waveform data.
-    const ready = new Image()
-    ready.src = uri
-    await ready.decode()
     if (expectedVersion !== version) return
-    renderedFrame.value = uri
+    renderedFrame.value = packet.display
     currentTime.value = packet.time_s
     acquisition.value = packet.result.acquisition
     // Display continues when algorithm is disabled. No false verdicts or CSV.
@@ -117,16 +104,11 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
 
   function displayBatchSize(): number {
     if (isLive.value) return 1
-    const largeFrame = videoWidth.value * videoHeight.value >= 1280 * 720
-    const targetDisplayFPS = largeFrame ? 15 : 24
-    // CPU still analyzes every source frame and every result is exported.
-    // A 1080p/30 video sends 15 JPEGs/second rather than 30 JPEGs/second.
-    return Math.max(1, Math.min(6,
-      Math.ceil(sourceFrameRate.value / targetDisplayFPS)))
+    return Math.max(1, Math.min(6, Math.ceil(sourceFrameRate.value / 30)))
   }
 
   function displayFrameInterval(): number {
-    if (isLive.value) return 1000 / Math.max(1, Math.min(20, sourceFrameRate.value))
+    if (isLive.value) return 1000 / Math.max(1, Math.min(30, sourceFrameRate.value))
     return 1000 * displayBatchSize() / Math.max(1, sourceFrameRate.value)
   }
 
@@ -195,7 +177,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
       if (version !== expectedVersion) return
       pause()
       status.value = 'error'
-      error.value = 'Python 视频帧读取失败：' + String(reason)
+      error.value = 'Python 波形数据读取失败：' + String(reason)
     } finally {
       if (pendingRead === reading) pendingRead = null
     }
@@ -208,7 +190,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     const epoch = version
     status.value = 'connecting'
     // Serializing open with the preceding read and seek prevents a previous
-    // response from advancing the newly opened Python VideoCapture.
+    // response from advancing the new waveform session.
     const request = commandChain.then(async () => {
       if (pendingRead) await pendingRead.catch(() => undefined)
       return openWaveVideo(Math.max(0, timeS), detectOnOpen, developerToken())
@@ -233,7 +215,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
       status.value = 'error'
       const failure = describeVideoOpenError(reason)
       openIssue.value =
-        failure.kind === 'mismatch' || failure.kind === 'oversize' ? failure.kind : null
+        failure.kind === 'mismatch' ? failure.kind : null
       error.value = failure.message
     }
   }
@@ -263,7 +245,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     isDetecting.value = state.detecting
     result.value = null
     status.value = 'idle'
-    // Video playback, camera stream, and CSV records remain untouched.
+    // Waveform playback, live acquisition, and CSV records remain untouched.
   }
 
   async function seek(timeS: number, resume = isPlaying.value): Promise<void> {
@@ -292,7 +274,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     } catch (reason) {
       if (epoch !== version) return
       status.value = 'error'
-      error.value = 'Python 跳转视频失败：' + String(reason)
+      error.value = 'Python 跳转波形失败：' + String(reason)
     }
   }
 

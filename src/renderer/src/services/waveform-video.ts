@@ -1,3 +1,4 @@
+import type { XYDisplay } from './scope-data'
 /** Reuse the secure desktop HTTP bridge; no video pixels travel back into Python. */
 import type { WaveLayout } from '../utils/waveform-layout.mjs'
 export type AlgorithmMode = 'decide' | 'observe' | 'off'
@@ -160,7 +161,7 @@ export interface WaveFrame {
   performance?: { frames:number; decode_ms:number; analysis_ms:number; preview_ms:number }
   frame_index?: number
   time_s?: number
-  jpeg_base64?: string
+  display?: XYDisplay
   result?: WaveResult
   detecting?: boolean
 }

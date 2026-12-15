@@ -1,4 +1,4 @@
-"""Six-region profile and approved-source opening; reuse existing video transport."""
+"""七区标定、检测参数和数值波形会话。"""
 import zipfile
 
 from fastapi import APIRouter, HTTPException, Request
@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 from sample_backend.services.user_access import AccessDenied
 from sample_backend.services.video_stream import (
-    WaveVideoOpenInput, VideoDimensionsMismatch, VideoDimensionsTooLarge,
+    WaveVideoOpenInput, VideoDimensionsMismatch,
 )
 from sample_backend.services.waveform_profile import WaveProfile, export_wave_profile, read_wave_profile
 
@@ -71,10 +71,6 @@ def open_wave_video(req: WaveVideoOpenInput, request: Request):
             'video_width': exc.width, 'video_height': exc.height,
             'calibration_width': exc.calibration_width, 'calibration_height': exc.calibration_height,
         }) from exc
-    except VideoDimensionsTooLarge as exc:
-        raise HTTPException(422, detail={
-            'code': 'VIDEO_RESOLUTION_TOO_LARGE', 'video_width': exc.width, 'video_height': exc.height,
-        }) from exc
     except ValueError as exc:
         raise HTTPException(422, detail=str(exc)) from exc
 
@@ -118,7 +114,7 @@ class AcquisitionQuery(BaseModel):
 
 @router.post('/acquisition/status')
 def acquisition_status(req: AcquisitionQuery, request: Request):
-    from sample_backend.services.water_session import SessionExpired
+    from sample_backend.services.wave_errors import SessionExpired
     try:
         return request.app.state.wave_stream.acquisition_status(req.session_id)
     except SessionExpired as exc:

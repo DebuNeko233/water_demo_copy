@@ -107,7 +107,7 @@ class IncidentStore:
             return False
 
     def submit_followup(self, task, *args):
-        # 单一生产者持有视频会话锁。已入队的事件必须能写入尾窗与结束状态。
+        # 单一生产者持有波形会话锁。已入队的事件必须能写入尾窗与结束状态。
         self.reserved -= 1
         self._submit(task, *args)
 
@@ -269,5 +269,5 @@ class IncidentStore:
         shot = render((block[:, 1:], req.channels, meta['rate'], None, meta['first']+start, [], True),
                       req, evidence=evidence)
         t, x, y = block[cursor]
-        return dict(png=shot['png'], start=start, count=len(block), sample=meta['first']+start+cursor,
+        return dict(display=shot['display'], start=start, count=len(block), sample=meta['first']+start+cursor,
                     t=t, scan=x, beam=y, begin=block[0, 0], end=block[-1, 0])

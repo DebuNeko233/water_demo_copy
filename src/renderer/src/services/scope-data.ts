@@ -1,0 +1,25 @@
+export interface XYDisplay {
+  format: 'xy-f32le-link-v1'
+  mode?: 'crt'|'xy'
+  unit?: string
+  bounds: [number,number,number,number]
+  begin: number
+  end: number
+  reset: boolean
+  batches: {start:number; stop:number; paths:string[]}[]
+}
+export interface TimeDisplay {
+  format: 'time-f32le-v1'
+  mode: 'split'|'overlay'
+  unit: string
+  count: number
+  values: string
+  cuts: number[]
+  dots: boolean
+  labels: string[]
+  ranges: [number,number][]
+  times: [number,number]
+  cursor?: number
+  geometry?: [number,number]
+}
+export type ScopeDisplay = XYDisplay | TimeDisplay

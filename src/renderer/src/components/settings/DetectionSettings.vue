@@ -32,12 +32,12 @@ const deciding = computed(()=>props.algorithms.filter(a=>s.value.algorithm_modes
             @click="s.raw_check.mode=key">{{key==='decide'?'主判定':title}}</button>
         </div>
       </div>
-      <small v-if="s.raw_check.mode==='decide'">SCAN / BEAM 直接判定，七区只展示。视频仍使用下方规则。</small>
+      <small v-if="s.raw_check.mode==='decide'">SCAN / BEAM 直接判定，七区只展示。</small>
       <small v-else>七区负责判定。原始波形{{s.raw_check.mode==='observe'?'仅观察':'已停用'}}。</small>
       <p class="warn" v-if="unverified">采集连续性未验证，观测窗结果仅供复核。</p>
     </section>
     <section>
-      <h3>七区与视频 <small>{{deciding}} / {{algorithms.length}} 参与判定</small></h3>
+      <h3>七区判定 <small>{{deciding}} / {{algorithms.length}} 参与判定</small></h3>
       <div class="algorithm-line" v-for="a in algorithms" :key="a.key">
         <span>{{a.title}}</span>
         <div class="segment" role="group" :aria-label="a.title">
@@ -46,7 +46,7 @@ const deciding = computed(()=>props.algorithms.filter(a=>s.value.algorithm_modes
             :aria-pressed="s.algorithm_modes[a.key]===key" @click="s.algorithm_modes[a.key]=key">{{title}}</button>
         </div>
       </div>
-      <p v-if="!deciding" class="warn">七区无判定算法 · 视频总状态为 UNKNOWN</p>
+      <p v-if="!deciding" class="warn">七区无判定算法 · 七区状态为 UNKNOWN</p>
     </section>
     <section>
       <h3>七区状态切换</h3>
@@ -107,6 +107,6 @@ const deciding = computed(()=>props.algorithms.filter(a=>s.value.algorithm_modes
         <input v-model.number="s[key]" type="number" :min="min" :max="max" :step="step"/>
       </label>
     </div>
-    <p class="warn">更改网格或颜色会清除正常参考，需重新采样。</p>
+    <p class="warn">更改网格会清除正常参考，需重新采样。</p>
   </section>
 </template>

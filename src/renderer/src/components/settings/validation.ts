@@ -10,9 +10,6 @@ export function sourceForSave(saved: VideoSourceSettings, edit: VideoSourceSetti
     for (const key of keys) result[key] = edit[key]
   }
   switch (edit.kind) {
-    case 'file': take('file_path'); break
-    case 'rtsp': take('rtsp_url'); break
-    case 'usb': take('usb_index'); break
     case 'live_demo':
     case 'demo': take('demo_case', 'demo_duration', 'demo_sample_rate', 'demo_seed'); break
     case 'csv': take('recording_start_s', 'recording_duration_s'); break
@@ -27,15 +24,6 @@ export function sourceForSave(saved: VideoSourceSettings, edit: VideoSourceSetti
 }
 
 export function sourceProblem(s: VideoSourceSettings, saved: VideoSourceSettings, file: File | null, info: RecordingInfo | null) {
-  if (s.kind === 'usb') return Number.isInteger(s.usb_index) && range(s.usb_index,0,15) ? '' : 'USB 设备编号应为 0 至 15 的整数'
-  if (s.kind === 'file') return s.file_path ? '' : '请选择本地视频文件'
-  if (s.kind === 'rtsp') {
-    try {
-      const url = new URL(s.rtsp_url)
-      if (url.protocol === 'rtsp:' && url.hostname && url.port !== '0') return ''
-    } catch { /* 输入中的地址可能尚不完整 */ }
-    return '请输入包含主机地址的 rtsp:// 视频流地址'
-  }
   if (s.kind === 'demo' || s.kind === 'live_demo') {
     if (!Number.isInteger(s.demo_seed) || !range(s.demo_seed,0,2147483647)) return '随机种子应为 0 至 2147483647 的整数'
     if (!range(s.demo_duration,1,12)) return '模拟时长应在 1 至 12 秒之间'
@@ -63,8 +51,7 @@ export function sourceProblem(s: VideoSourceSettings, saved: VideoSourceSettings
 
 export const extraction = [
   ['min_pixels','最少波形像素',1,100000,1], ['max_fill','最大前景占比',.01,.99,.01],
-  ['grid_size','熵网格边长',2,8,1], ['hue_min','色相下限',0,179,1], ['hue_max','色相上限',0,179,1],
-  ['saturation_min','饱和度下限',0,255,1], ['value_min','亮度下限',0,255,1], ['green_margin','绿色优势',0,255,1],
+  ['grid_size','熵网格边长',2,8,1],
 ] as const
 
 export const sampleFields = [
@@ -95,5 +82,5 @@ export function detectorProblem(s: WaveSettings) {
   for (const [key,title,low,high,step] of extraction) {
     if (!range(s[key],low,high) || (step === 1 && !Number.isInteger(s[key]))) return `波形提取中的${title}应在 ${low} 至 ${high} 之间${step===1?'，且为整数':''}`
   }
-  return s.hue_min > s.hue_max ? '波形提取中的色相下限不能超过上限' : ''
+  return ''
 }

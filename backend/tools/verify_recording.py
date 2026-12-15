@@ -6,7 +6,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
-import cv2
 import numpy as np
 
 from sample_backend.services.collector_recording import HEADER
@@ -61,7 +60,7 @@ def verify(path, single=False):
         profile = WaveProfile(layout=proposal['layout'], settings={'height_anchor': proposal['height_anchor']})
         legacy = WaveformDetector(profile.layout, profile.settings)
         direct = WaveformDetector(profile.layout, profile.settings)
-        cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+        cap.seek(0)
         seen = passed = compared = differences = 0
         t0 = perf_counter()
         while cap.advance():
@@ -82,9 +81,9 @@ def verify(path, single=False):
         # 跨每个文件边界直接解码，并与同一位置再次跳转结果核对。
         for start in rec.starts[1:]:
             i = max(0, int(start/rec.rate*cap.fps)-1)
-            cap.set(cv2.CAP_PROP_POS_FRAMES, i)
+            cap.seek(i)
             first = cap.read()[1]
-            cap.set(cv2.CAP_PROP_POS_FRAMES, i)
+            cap.seek(i)
             assert np.array_equal(first, cap.read()[1])
         print(path.parent.name, len(entries), count, valid, rec.index is not None, compared, differences, round(replay, 2),
               round(elapsed, 2), flush=True)

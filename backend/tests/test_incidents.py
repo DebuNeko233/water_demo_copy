@@ -68,7 +68,7 @@ def test_batch_event_matches_first_ng_and_synchronized_samples(root):
         for start, mode in [(0,'xy'),(5000,'split')]:
             point = post('incidents/view', **query, start=start, count=32, cursor=7, mode=mode)
             assert point['sample']==wave['first']+start+7 and point['count']==32
-            assert point['png'].startswith('iVBOR')
+            assert point['display']['format'].endswith('-v1')
             np.testing.assert_allclose([point['t'],point['scan'],point['beam']], raw[point['sample']])
         assert str(root) not in json.dumps(detail) and token not in json.dumps(detail)
 
@@ -88,7 +88,7 @@ def test_reader_boundaries_and_stale_login(root):
         query = dict(id=1,admin_token=key)
         assert post('incidents/list',admin_token=key)['rows']
         assert post('incidents/detail', **query)['images']
-        assert post('incidents/view', **query)['png']
+        assert post('incidents/view', **query)['display']
         for change, status in [({'id':2},404),({'id':-1},422),({'id':'../foo'},422),
                                ({'path':'elsewhere'},422),({'start':11600},422),
                                ({'count':1000001},422),({'count':1,'cursor':1},422),
@@ -161,6 +161,7 @@ def test_stopping_and_restarting_creates_separate_events(root):
         token, post, sid = play(client,'baseline_down')
         for _ in range(2):
             post('video/detection/start',session_id=sid)
+            post('video/next',session_id=sid,batch_frames=2)
             for _ in range(3):
                 assert post('video/next',session_id=sid,batch_frames=6)['result']['status']=='NG'
             post('video/detection/stop',session_id=sid)
@@ -169,31 +170,6 @@ def test_stopping_and_restarting_creates_separate_events(root):
         assert first['more'] and first['rows'][0]['outcome']=='interrupted'
         older = post('incidents/list',admin_token=token,before=first['rows'][0]['id'])
         assert len(older['rows'])==1 and not older['more']
-
-
-def test_video_images_without_fabricated_signal_and_original_login(root):
-    with TestClient(create_app()) as client:
-        token, post = configure(client, 'demo')
-        path = root/'capture.avi'
-        writer = cv2.VideoWriter(str(path),cv2.VideoWriter_fourcc(*'MJPG'),25,(640,480))
-        assert writer.isOpened()
-        frame = np.zeros((480,640,3),np.uint8)
-        frame[420:425,100:300,1] = 255
-        for _ in range(15):
-            writer.write(frame)
-        writer.release()
-        post('video/source/save',admin_token=token,source=dict(kind='file',file_path=str(path)))
-        post('users/accounts/create',admin_token=token,username='worker',role='operator',password='sample-op')
-        key=post('users/login',username='worker',password='sample-op')['admin_token']
-        sid=post('waveform/open',detecting=True)['session_id']
-        run_file(client,post,sid)
-        post('users/logout',admin_token=key)
-        new=post('users/login',username='admin',password='phase-two-test')['admin_token']
-        event=post('incidents/detail',admin_token=new,id=1)
-        assert event['actor']['username']=='worker' and event['outcome']=='interrupted'
-        assert not event['signal'] and not event['wave'] and len(event['images'])==2
-        assert event['evidence']=='complete' and str(path) not in json.dumps(event)
-        assert client.post('/api/incidents/view',json=dict(id=1,admin_token=new)).status_code==404
 
 
 def test_gap_or_stop_never_bridges_live_tail(root):
@@ -209,10 +185,10 @@ def test_gap_or_stop_never_bridges_live_tail(root):
                                          BaselineROI(64,412,512,32)),WaveSettings())
     try:
         for i in [0,1,3]:
-            frame = cap.accept(signal(i),cap.reader.stats())
-            result=detector.process(frame,i*.04)
+            cap.accept(signal(i),cap.reader.stats())
+            result=detector.process(None,i*.04,trace_mask=cap.pipeline.trace)
             result.update(status='NG' if i==1 else 'UNKNOWN',frame_index=i,signal=cap.summary)
-            tracker.observe('live_demo',cap,detector,result,frame,True)
+            tracker.observe('live_demo',cap,detector,result,None,True)
         store.jobs.join()
         event,=store.page(None,5)['rows']
         assert event['outcome']=='interrupted' and event['evidence']=='partial'

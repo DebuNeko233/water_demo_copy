@@ -16,8 +16,8 @@ const { DEFAULT_VIDEO_SOURCE: saved } = await load('services/video-source.ts')
 const problem = (fields, file=null, info=null) => sourceProblem({...saved,...fields}, saved, file, info)
 
 test('saving a source only uses fields belonging to that input', () => {
-  const edit = {...saved,kind:'usb',usb_index:7,demo_duration:'',scan_min:80,rtsp_url:'unsaved'}
-  assert.deepEqual(sourceForSave(saved,edit),{...saved,kind:'usb',usb_index:7})
+  const edit = {...saved,kind:'csv',demo_duration:'',scan_min:-3}
+  assert.deepEqual(sourceForSave(saved,edit),saved)
   const hw = {...edit,kind:'hantek',device_ranges:[0,2,3,4],device_rate:2500000,ttlb_channel:'X2',scan_min:-1}
   const value = sourceForSave(saved,hw)
   assert.equal(value.device_rate,2500000)
@@ -25,14 +25,11 @@ test('saving a source only uses fields belonging to that input', () => {
   assert.equal(value.ttlb_channel,'X2')
   assert.equal(value.scan_min,-1)
   assert.equal(value.demo_duration,saved.demo_duration)
-  assert.equal(value.rtsp_url,saved.rtsp_url)
 })
-test('all seven inputs are selectable and invalid camera addresses stay local', () => {
-  for (const kind of ['demo','live_demo','hantek','usb','rtsp','csv','file']) {
-    assert.equal(problem({kind,rtsp_url:'rtsp://camera:554/a',file_path:'clip.mp4',raw_id:'a'.repeat(32)}),'')
+test('all waveform sources are selectable', () => {
+  for (const kind of ['demo','live_demo','hantek','csv']) {
+    assert.equal(problem({kind,raw_id:'a'.repeat(32)}),'')
   }
-  assert.match(problem({kind:'rtsp',rtsp_url:'https://wrong'}),/rtsp/)
-  assert.match(problem({kind:'usb',usb_index:1.5}),/USB/)
 })
 test('simulation limits and display axes are checked before saving', () => {
   assert.equal(problem({kind:'demo',demo_duration:12,demo_sample_rate:20000}),'')
@@ -63,5 +60,4 @@ test('both contour and legacy entropy profiles retain valid settings', () => {
   assert.match(detectorProblem({...base,side_error_px:-2}),/容差/)
   assert.match(detectorProblem({...base,baseline_min_pixels:1.2}),/区域 7/)
   assert.match(detectorProblem({...base,ng_hold_s:''}),/确认/)
-  assert.match(detectorProblem({...base,hue_min:95}),/色相/)
 })

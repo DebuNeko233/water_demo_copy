@@ -107,3 +107,4 @@
   .monitor-settings .source-options button{padding:10px}
   .monitor-settings .source-options strong{font-size:14px}
 }
+.monitor-settings .source-options{grid-template-columns:repeat(3,minmax(0,1fr))}

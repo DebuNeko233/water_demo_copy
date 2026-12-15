@@ -16,7 +16,7 @@ from sample_backend.services import acquisition
 from sample_backend.services.acquisition import Acquisition, Chunk, HEADER, decode
 from sample_backend.services.live_wave_capture import LiveWaveCapture
 from sample_backend.services.video_source import VideoSourceSettings
-from sample_backend.services.water_session import InvalidFrame
+from sample_backend.services.wave_errors import InvalidFrame
 from sample_backend.services.waveform_detection import WaveLayout, BaselineROI
 
 
@@ -55,8 +55,8 @@ def test_history_reset_on_loss_and_clock_changes():
     for chunk in (signal(4),signal(5,start=5000),signal(6,start=5400,rate=20000)):
         cap.accept(chunk,stats)
         assert cap.quality=='ACQUISITION_GAP' and cap.summary['geometry_samples']==400
-    frame = cap.accept(None,{**stats,'offline':True,'restarts':1})
-    assert not frame.any() and cap.summary is None and cap.quality=='ACQUISITION_OFFLINE'
+    cap.accept(None,{**stats,'offline':True,'restarts':1})
+    assert not cap.preview().any() and cap.summary is None and cap.quality=='ACQUISITION_OFFLINE'
     cap.accept(signal(0),{**stats,'restarts':1})
     assert cap.summary['geometry_samples']==400 and cap.quality=='ACQUISITION_FILLING'
     cap.release()
@@ -182,7 +182,7 @@ def test_background_detection_without_pull_and_reopen(tmp_path,monkeypatch):
         assert status['frame_index']>=5 and not status['failed']
         assert status['detecting'] and status['sample_rate']==20000
         packet=post('video/next',session_id=sid)
-        assert packet['jpeg_base64'] and packet['result']['signal']['samples']==800
+        assert packet['display']['batches'] and packet['result']['signal']['samples']==round(status['sample_rate']/30)
         assert packet['result']['acquisition']['analyzed_ms']>=status['received_ms']
         post('video/snapshot',admin_token=dev)
         assert stream._cap.reader is reader

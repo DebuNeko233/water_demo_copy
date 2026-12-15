@@ -12,14 +12,7 @@ export function describeVideoOpenError(reason) {
             detail.calibration_height].every(Number.isInteger)) {
         return {
           kind: 'mismatch',
-          message: `视频 ${detail.video_width}×${detail.video_height}，标定 ${detail.calibration_width}×${detail.calibration_height}。需重新标注晶圆位置`,
-        }
-      }
-      if (detail?.code === 'VIDEO_RESOLUTION_TOO_LARGE' &&
-          [detail.video_width, detail.video_height].every(Number.isInteger)) {
-        return {
-          kind: 'oversize',
-          message: `视频 ${detail.video_width}×${detail.video_height} 超过支持的分辨率范围，请在视频源设置中降低分辨率`,
+          message: `波形坐标系 ${detail.video_width}×${detail.video_height}，标定 ${detail.calibration_width}×${detail.calibration_height}。需重新标注七个区域`,
         }
       }
       if (typeof detail === 'string' && detail.length <= 150 &&
@@ -30,5 +23,5 @@ export function describeVideoOpenError(reason) {
       // An invalid API reply should not be shown verbatim in the UI.
     }
   }
-  return { kind: 'other', message: '视频打开失败，请检查视频源或查看启动日志' }
+  return { kind: 'other', message: '数据打开失败，请检查信号源或查看启动日志' }
 }

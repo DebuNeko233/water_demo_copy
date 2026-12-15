@@ -30,7 +30,6 @@ export interface DesktopBridge {
   }
   system: {
     selectFile(token?: string): Promise<string | null>
-    selectVideoFile(token?: string): Promise<string | null>
     chooseProfileArchive(token?: string): Promise<string | null>
     saveProfileArchive(token?: string): Promise<string | null>
     /** Native path of the user-picked File; Electron 32+ removes File.path. */

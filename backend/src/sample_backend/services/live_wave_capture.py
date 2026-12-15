@@ -1,7 +1,6 @@
 """实时波形只向后取窗，NORMAL 独立触发不互相拼接。"""
 import time
 
-import cv2
 import numpy as np
 from loguru import logger
 
@@ -53,8 +52,9 @@ class LiveWaveCapture:
         self.window = LiveWindow(source, self.reader.mask)
         self.continuity_unverified = self.reader.hardware
         self.trace_enabled = True
+        self.empty_mask = np.zeros((self.height, self.width), bool)
         self.trace_failed = False
-        self.fps = max(25., 1/source.raw_window_s)
+        self.fps = max(30., 1/source.raw_window_s)
         self.previous = self.pipeline = self.summary = None
         self.gaps = 0
         self.started = time.monotonic()
@@ -65,15 +65,19 @@ class LiveWaveCapture:
         if start:
             self.reader.start()
 
-    def get(self, prop):
-        return {cv2.CAP_PROP_FRAME_WIDTH: self.width, cv2.CAP_PROP_FRAME_HEIGHT: self.height,
-                cv2.CAP_PROP_FPS: self.fps}.get(prop, 0)
 
     def release(self):
         self.reader.close()
 
     def read(self):
-        return True, self.accept(*self.reader.take())
+        self.accept(*self.reader.take())
+
+    def preview(self):
+        # 仅归档异常证据时创建静态图。
+        frame = np.zeros((self.height, self.width, 3), np.uint8)
+        if self.summary:
+            frame[:, :, 1] = self.pipeline.trace * 255
+        return frame
 
     def _diagnose(self, pipeline, now):
         if not self.trace_enabled:
@@ -108,10 +112,9 @@ class LiveWaveCapture:
         self.quality = ''
         if gap or chunk is None:
             self.window.samples = self.trace_cache = None
-        frame = np.zeros((self.height,self.width,3), np.uint8)
         if chunk is None:
             self.quality = 'ACQUISITION_OFFLINE' if stats['offline'] else 'ACQUISITION_WAITING'
-            return frame
+            return
         now = time.monotonic()
         self.health.update(sequence=chunk.sequence, sample_rate=chunk.rate, host_ms=chunk.host_ms,
                            sample_start=chunk.start, received_ms=round((chunk.received-self.started)*1000, 2),
@@ -132,11 +135,9 @@ class LiveWaveCapture:
         pipeline.project(window)
         self.summary = pipeline.summarize(window)
         self.summary.update(self._diagnose(pipeline, chunk.received-self.started), geometry_updated=True)
-        frame[:, :, 1] = pipeline.trace*255
         if gap:
             self.quality = 'ACQUISITION_GAP'
         elif self.reader.hardware:
             self.quality = 'ACQUISITION_CONTINUITY_UNVERIFIED'
         elif len(self.window.samples) < length:
             self.quality = 'ACQUISITION_FILLING'
-        return frame

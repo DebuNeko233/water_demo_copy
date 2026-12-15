@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from sample_backend.services.scope_render import render
 from sample_backend.services.user_access import AccessDenied
-from sample_backend.services.water_session import SessionExpired
+from sample_backend.services.wave_errors import SessionExpired
 
 router = APIRouter(prefix='/api/recordings')
 Channel = Literal['X1', 'Y1', 'X2', 'Y2']

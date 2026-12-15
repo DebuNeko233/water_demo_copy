@@ -44,7 +44,7 @@ def test_longer_than_old_limit_import_snapshot_seek_restart(monkeypatch, tmp_pat
         assert result['duration_s']==pytest.approx(30)
         assert c.post('/api/video/seek',json={'session_id':result['session_id'],'time_s':29}).status_code==403
         packet=c.post('/api/video/seek',json={'admin_token':token,'session_id':result['session_id'],'time_s':29}).json()
-        assert packet['time_s']==29 and packet['jpeg_base64']
+        assert packet['time_s']==29 and packet['display']['batches']
 
 
 def test_file_limits_header_validation_and_bad_timestamps(monkeypatch,tmp_path):

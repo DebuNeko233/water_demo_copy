@@ -83,7 +83,7 @@ def main():
     export_wave_profile(preset, (args.out/'simulation_defaults.zip').resolve())
     cap = capture(saved)
     detector = WaveformDetector(preset.layout, preset.settings)
-    rows = [detector.process(cap.read()[1], i/25) for i in range(cap.frame_count)]
+    rows = [detector.process(cap.read()[1], i/cap.fps) for i in range(cap.frame_count)]
     (args.out/'mixed_frame_results.json').write_text(json.dumps(rows, indent=2))
     results = []
     for fault, start, end, severity in events:

@@ -84,7 +84,7 @@ def test_roles_restart_and_audit_paging(tmp_path, monkeypatch):
         assert all(s.encode() not in path.read_bytes() for s in (SUP, DEV, sup, dev, new, dev2))
 
 
-def test_legacy_stream_close_and_disabled_trace(tmp_path, monkeypatch):
+def test_retired_stream_and_disabled_trace(tmp_path, monkeypatch):
     monkeypatch.setenv('APP_DATA_DIR', str(tmp_path))
     with TestClient(create_app()) as c:
         dev = setup(c)
@@ -98,7 +98,7 @@ def test_legacy_stream_close_and_disabled_trace(tmp_path, monkeypatch):
         post(c, 'waveform/profile/save', admin_token=dev, profile=profile)
         post(c, 'video/snapshot', admin_token=dev, time_s=0)
         sid = post(c, 'waveform/open', detecting=True)['session_id']
-        c.app.state.video_stream.close()
+        assert not hasattr(c.app.state, "video_stream")
         r = post(c, 'video/next', session_id=sid)['result']
         assert r['reason'] == 'NO_DECISION_RULE' and r['status'] == 'UNKNOWN'
         assert set(r['algorithms']) == {'expansion'}

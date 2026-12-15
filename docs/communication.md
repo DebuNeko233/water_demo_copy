@@ -15,7 +15,7 @@ SCAN/BEAM 通过原有源设置、标定、播放和检测接口接入；扩展�
 
 | 接口 | 请求与行为 |
 |---|---|
-| GET /api/users/status | 返回 admin_configured，已登录开发者还可获取 settings |
+| GET /api/users/status | 返回 admin_configured |
 | POST /api/users/setup | 首次提交 password 创建固定开发者 admin 并登录 |
 | POST /api/users/login | username、password，成功返回 username、role、admin_token。重新登录撤销旧会话 |
 | POST /api/users/logout | 提交 admin_token 并撤销会话，保留主界面布局，清空监控显示并禁用检测操作 |
@@ -29,7 +29,7 @@ SCAN/BEAM 通过原有源设置、标定、播放和检测接口接入；扩展�
 | POST /api/incidents/view | 同上权限，提交 admin_token、id，可选 start、count、cursor 和 mode（split 或 xy），仅限该事件的波形 |
 | GET /api/waveform/algorithms | 返回 key、title、requires、default、decision_allowed。配置使用 v4 settings.algorithm_modes，按稳定 ID 选择 decide、observe 或 off。缺省使用目录默认值，未标定第七区的旧配置默认停用基线 |
 | POST /api/waveform/open | 开启检测用 detecting=true、start_time_s=0。主管只读。只预览或指定非零起点需开发者 admin_token |
-| POST /api/video/next、/api/video/seek、/api/video/detection/start、/api/video/detection/stop | 波形 session_id 以 wave- 开头，独立于旧视频。登录后各角色均可读帧，跳转和关闭会话需开发者，主管不能启停。更换来源或配置后重新打开 |
+| POST /api/video/next、/api/video/seek、/api/video/detection/start、/api/video/detection/stop | 波形 session_id 以 wave- 开头。登录后各角色均可读取数值窗口，跳转和关闭会话需开发者，主管不能启停。更换来源或配置后重新打开 |
 
 检测结果 algorithms 以 ID 索引 mode、hits、invalid、scores、triggered 和 reason。triggered_algorithms 只含主判据的当帧命中，最终状态仍由质量检查与连续确认决定。可用原因包括 INPUT_UNAVAILABLE、ALGORITHM_ERROR 和 NO_DECISION_RULE。signal.trace_state 增加 disabled、error，这两种情况下其余 trace 字段可以缺省。原 CSV 列顺序保留。[使用及测试](phase-one-validation.md)
 
@@ -166,14 +166,9 @@ Vue 组件
 - 没有自动为任意 Python 原生依赖收集额外 DLL 的机制。
 - 打包版的主进程生命周期回归测试不等于所有 Windows 机型的离线兼容性认证。
 
-## 设备标定 ZIP 备份（新增）
+## 波形区间与数值绘图
 
-管理员在标定页面选择「导出设备配置 ZIP」或「导入设备配置 ZIP」：
-- Renderer → Preload → Main：白名单 IPC `system:save-profile-archive` / `system:choose-profile-archive` 调用 Electron 原生保存/打开文件窗口，只返回用户选择的路径，不暴露任意文件读写接口。
-- Renderer → Main → Python：`POST /api/stations/archive/export` 与 `POST /api/stations/archive/import`，请求包含 `file_path` 和 `admin_token`。Python 使用现有的 `x-session-token` 会话保护和 `LocalUserAccess` 管理员校验；普通操作员返回 403。
-- ZIP 包采用固定清单：`manifest.json`（格式和版本）、`stations/profile.json`（三个工位标定及 P3 喷头分组）、`stations/references/<id>.png`（所有无损参考图）、`detector/settings.json`（已批准的算法参数）。不包含管理员密码哈希、令牌、日志、视频源。
-- 导入先检查 ZIP 文件数量和大小、路径是否严格匹配参考 ID、标定格式、PNG 可解码性及图像尺寸，并在同目录写入暂存文件。校验通过后才替换配置目录及算法设置；后者失败时回滚原目录。导入成功会关闭旧的视频检测会话，界面重新选择标定后再启动。
-- 发行版标定位置为 `app.getPath('userData')/data/stations`，开发 Python 默认 `~/.python-electron-vue-sample/stations`；也可通过 `APP_DATA_DIR` 指定根目录。
+见[传输格式、断笔和兼容处理](scope-data.md)。主监控、标定和回放均使用 display 字段，静态事件证据仍可读取归档图片。旧水流、工位和视频打开接口已移除。
 
 ## 波形自动标定
 
@@ -196,7 +191,7 @@ Vue 组件
 
 预览整次录制时将 `part` 设为 `"*"`，保存时将 `recording_part` 设为 `"*"`。只适用于 metadata.json。预览返回的 `duration_s` 是整次录制的样本数除以采样率。旧请求缺省仍选择首段。录制清单中的物理通道、采样率、起始序号、长度必须匹配，分段之间的会话开始时间须相同。完整索引的结构为 8 字节 ZWIDX01 加尾零的文件标志，随后为小端 uint64 三元组，依次记录全局起点、长度、主机完成时间（Unix 毫秒）。没有索引的采集数据不估算周期。
 
-检测开启后，原始来源的 open、next、seek 以及批内 samples 的结果增加可选 `signal`。原有视频结果不含该字段。导出 CSV 末尾追加同名列，空值表示缺少依据。
+检测开启后，原始来源的 open、next、seek 以及批内 samples 的结果增加可选 `signal`。导出 CSV 末尾追加同名列，空值表示缺少依据。
 
 | 字段 | 定义 |
 | --- | --- |
@@ -220,7 +215,7 @@ Vue 组件
 
 ### 多轨迹辅助诊断
 
-模拟、CSV 与 ZWRAW 的检测结果在 `signal` 中追加下列字段。原有视频路径不含 signal，CSV 导出为这些列保留空值。批量读取和跳转沿用原接口。按同一次回放内的起止时间去重，不能按返回帧数累计候选数。提示不改变总状态。
+模拟、CSV 与 ZWRAW 的检测结果在 `signal` 中追加下列字段。批量读取和跳转沿用原接口。按同一次回放内的起止时间去重，不能按返回帧数累计候选数。提示不改变总状态。
 
 | 字段 | 含义 |
 |---|---|
@@ -269,7 +264,7 @@ POST /api/waveform/acquisition/status 请求体为 {"session_id":"wave-…"}。�
 | status | 无业务参数 | state、reason、frames、blocks、pre_blocks、gaps、queued、capacity、native、disconnected 和 id |
 | list | 无业务参数 | 本机清单摘要。录制中和收尾中的条目暂不显示，未发布清单的目录标为不可读 |
 | open | id 或 selected，二选一 | selected 为开发者选择的绝对路径。返回只读 handle、采样率、通道映射、行数、段数、单位和完整性标志。最多保留 16 个句柄，重启后需重开 |
-| view | handle、start、count、mode 和通道 | split / overlay 用 channels，xy / crt 用 x、y 和可选 ttl。每窗至多 250,000 行，尾窗可短。仅返回 PNG 和区间摘要 |
+| view | handle、start、count、mode 和通道 | split / overlay 用 channels，xy / crt 用 x、y 和可选 ttl。每窗至多 250,000 行，尾窗可短。返回数值 display 和区间摘要 |
 | export | handle、start、count | 每次最多 1,000,000 行，越过文件尾则拒绝。返回文件名和行数，不能指定写入路径 |
 
 区间从所选录制的第 0 行起，包含 start，不含 start + count。CSV 的 sample_index 沿用原始文件头的全局序号，time_s 按当前选择的起点从零折算，block_start 和 host_ms 来自触发索引，缺失时为 -1。各通道按物理顺序输出，后缀为 V 或 au。桌面 `system:open-recordings` 复核发送者和开发者身份，只能打开应用数据目录下固定的 recordings 目录。详见[录制说明](recording-playback.md)。

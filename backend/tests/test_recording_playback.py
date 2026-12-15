@@ -8,7 +8,6 @@ import time
 from dataclasses import replace
 from types import SimpleNamespace
 
-import cv2
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
@@ -129,13 +128,14 @@ def test_scope_modes_and_deterministic_last_sample(tmp_path, mode):
         req.start = start
         window = lib.read(rec['handle'], start, 1000)
         view = render(window, req)
-        image = cv2.imdecode(
-            np.frombuffer(base64.b64decode(view['png']), np.uint8), cv2.IMREAD_COLOR
-        )
-        assert image.shape == (522, 1112, 3) and view['count'] == min(
-            1800 - start, 1000
-        )
-        assert view['png'] == render(window, req)['png']
+        assert 'png' not in view
+        disp = view['display']
+        assert disp['mode'] == mode
+        assert view['count'] == min(1800 - start, 1000)
+        assert disp == render(window, req)['display']
+        if mode in ('split', 'overlay'):
+            actual = np.frombuffer(base64.b64decode(disp['values']), '<f4').reshape(-1,3)
+            np.testing.assert_array_equal(actual, window[0][:,[0,2,1]])
     if mode in ('xy', 'crt'):
         req.ttl = req.x
         with pytest.raises(ValueError):
@@ -353,7 +353,7 @@ def test_offline_stop_and_index_removal(tmp_path):
 
 
 def test_no_false_bridge_inside_decimated_time_pixel():
-    from sample_backend.services.scope_render import BOTTOM, LEFT, TOP
+
 
     data = np.ones((12000, 2), dtype='f4')
     data[:4, 0] = -1
@@ -370,10 +370,8 @@ def test_no_false_bridge_inside_decimated_time_pixel():
         ),
         params,
     )
-    image = cv2.imdecode(
-        np.frombuffer(base64.b64decode(result['png']), np.uint8), cv2.IMREAD_COLOR
-    )
-    assert image[(TOP + BOTTOM) // 2, LEFT, 2] < 100
+    assert result['display']['cuts'] == [4]
+    np.testing.assert_array_equal(np.frombuffer(base64.b64decode(result['display']['values']),'<f4'),data[:,0])
 
 
 def test_shutdown_publishes_only_flushed_data(tmp_path):

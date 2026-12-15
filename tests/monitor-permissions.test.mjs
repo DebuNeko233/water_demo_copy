@@ -24,7 +24,7 @@ test('desktop exposes only the monitor routes and expected methods', () => {
 test('privileged desktop dialogs check the sender and developer role', () => {
   const main = read('src/main/index.ts')
   assert.match(main, /!monitorRequestAllowed\(method, apiPath\)/)
-  for (const name of ['select-file','select-video-file','choose-profile-archive','save-profile-archive','open-logs']) {
+  for (const name of ['select-file','choose-profile-archive','save-profile-archive','open-logs']) {
     const block = main.split("ipcMain.handle('system:"+name+"'")[1].split('ipcMain.handle(')[0]
     assert.match(block, /checkSender\(event\)\s+await requireDeveloper\(token\)/)
   }

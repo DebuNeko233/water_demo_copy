@@ -40,7 +40,7 @@ test('package, BrowserWindow and frontend favicon use the same asset', () => {
 })
 
 test('top-left brand-icon displays the same uploaded ICO as favicon', () => {
-  const app = readFileSync(path.join(root, 'src/renderer/src/App.vue'), 'utf8')
+  const app = readFileSync(path.join(root, 'src/renderer/src/WaveformMonitor.vue'), 'utf8')
   const css = readFileSync(path.join(root, 'src/renderer/src/styles/zebovision.css'), 'utf8')
   const bundlerIcon = readFileSync(path.join(root, 'src/renderer/src/assets/brand-icon.ico'))
   assert.deepEqual(bundlerIcon, icon)

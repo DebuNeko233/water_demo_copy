@@ -42,7 +42,7 @@ def test_same_workflow_normal_reference_alarm_recovery_and_source_change(monkeyp
         assert opened['frame']['result']['status'] == 'PAUSED'
         post(c, '/api/video/detection/start', {'session_id': sid})
         # 覆盖5秒正常动态；旧演示轮廓在1.6秒片段中尚未覆盖完整正常范围。
-        samples = [post(c, '/api/video/next', {'session_id': sid})['result'] for _ in range(125)]
+        samples = [post(c, '/api/video/next', {'session_id': sid})['result'] for _ in range(150)]
         assert all(r['reason'] == 'REFERENCE_REQUIRED' for r in samples)
         assert all(len(r['entropy']) == 6 and len(r['symmetry']) == 3 for r in samples)
         assert all(r['baseline_pixels'] == 0 for r in samples)
@@ -57,12 +57,12 @@ def test_same_workflow_normal_reference_alarm_recovery_and_source_change(monkeyp
         opened = post(c, '/api/waveform/open', {'detecting': True})
         sid = opened['session_id']
         frames = [opened['frame']]
-        for _ in range(149):
+        for _ in range(179):
             frames.append(post(c, '/api/video/next', {'session_id': sid}))
         assert frames[30]['result']['status'] == 'OK'
-        assert frames[75]['result']['status'] == 'NG'
-        assert frames[75]['result']['baseline_bad']
-        assert frames[140]['result']['status'] == 'OK'
+        assert frames[90]['result']['status'] == 'NG'
+        assert frames[90]['result']['baseline_bad']
+        assert frames[168]['result']['status'] == 'OK'
         assert post(c, '/api/video/next', {'session_id': sid})['ended']
         sought = post(c, '/api/video/seek', {'admin_token':token,'session_id': sid, 'time_s': 0})
         assert sought['time_s'] == 0 and len(sought['result']['history']) == 1
@@ -94,7 +94,7 @@ def test_import_atomicity_restart_and_mapping(monkeypatch, tmp_path):
         sign_in(c,'UnifiedWave123')
         opened = post(c, '/api/waveform/open', {'detecting': True})
         assert opened['source_kind'] == 'csv' and opened['duration_s'] == 1
-        assert opened['frame']['jpeg_base64']
+        assert opened['frame']['display']['batches']
 
 
 def test_collector_units_and_unknown_continuity_use_same_regions(monkeypatch, tmp_path):
@@ -123,13 +123,13 @@ def test_collector_units_and_unknown_continuity_use_same_regions(monkeypatch, tm
 
 def test_fixed_mapping_deterministic_seek_and_no_auto_scale():
     normal = RawWaveCapture(VideoSourceSettings(kind='demo'))
-    assert normal.set(1, 30)  # cv2.CAP_PROP_POS_FRAMES
+    assert normal.seek(30)
     first = normal.read()[1]
-    normal.set(1, 30)
+    normal.seek(30)
     np.testing.assert_array_equal(first, normal.read()[1])
     # With the same range, the known simulated baseline decrease moves DOWN.
     baseline = RawWaveCapture(VideoSourceSettings(kind='demo', demo_case='baseline_down'))
-    baseline.set(1, 30)
+    baseline.seek(30)
     down = baseline.read()[1]
     assert np.count_nonzero(first[409:441, :, 1]) == 0
     assert np.count_nonzero(down[409:441, :, 1]) > 100

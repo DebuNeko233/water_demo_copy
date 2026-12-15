@@ -61,12 +61,13 @@ def test_cross_segment_global_rows_ttl_restart_seek_and_cleanup(session):
         np.testing.assert_array_equal(np.vstack([b.samples for b in blocks]), original[300:900])
         frame = cap.read()[1]
         s = cap.summary
-        assert (s['start_index'], s['samples'], s['valid'], s['triggers']) == (300, 40, 30, 2)
+        assert (s['start_index'], s['samples'], s['valid'], s['triggers']) == (300, 34, 25, 2)
         assert s['host_first_ms'] == 1000 and s['host_last_ms'] == 1900
         assert s['period_s'] is None  # 跨触发的两次上穿不能拼成一个周期。
         assert cap.pipeline.density.sum() == 375
+        assert cap.advance() and cap.summary["period_s"] is None  # 334..366 只有一次上穿。
         assert cap.read()[0] and cap.summary['period_s'] == pytest.approx(.02)
-        assert cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+        assert cap.seek(0)
         np.testing.assert_array_equal(frame, cap.read()[1])
         assert cap.summary == s
     finally:
@@ -171,7 +172,6 @@ def test_http_batch_no_hsv_frozen_history_unknown(session, monkeypatch):
     def fail(*args):
         raise AssertionError('原始波形不应经 HSV 反向识别')
     monkeypatch.setattr('sample_backend.services.waveform_detection.extract_trace', fail)
-    monkeypatch.setattr('sample_backend.api.video.extract_trace', fail)
     with TestClient(create_app()) as c:
         def post(route, **body):
             response = c.post('/api/'+route, json=body)
@@ -182,14 +182,14 @@ def test_http_batch_no_hsv_frozen_history_unknown(session, monkeypatch):
         assert preview['duration_s'] == 1.031
         post('video/source/save', admin_token=token, source=dict(kind='csv', recording_duration_s=.2),
              csv_path=str(path), recording_part='*')
-        assert post('video/snapshot', admin_token=token)['jpeg_base64']
+        assert post('video/snapshot', admin_token=token)['display']['batches']
         layout = asdict(WaveLayout(640, 480, 320, 72, 192, 360, 256, 220, 140))
         post('waveform/profile/save', admin_token=token, profile={'layout': layout})
         opened = post('waveform/open', detecting=True)
         sid = opened['session_id']
         batch = post('video/next', session_id=sid, batch_frames=4)
         results = [opened['frame']['result'], *batch['samples'], batch['result']]
-        assert [r['signal']['start_index'] for r in results] == [0, 40, 80, 120, 160]
+        assert [r['signal']['start_index'] for r in results] == [0, 34, 67, 100, 134]
         assert all(r['status']=='UNKNOWN' and r['abnormal_run_s']==0 for r in results)
         assert len(results[-1]['history']) == 1
         assert sum(r['signal']['geometry_updated'] for r in results) == 1
@@ -211,7 +211,7 @@ def test_missing_index_manual_channels_and_rail_hint(session):
         assert cap.advance() and cap.continuity_unverified
         assert cap.summary['triggers'] is None and cap.summary['period_s'] is None
         assert cap.summary['rail_samples'] == 1
-        assert cap.summary['valid'] == 30
+        assert cap.summary['valid'] == 25
     finally:
         cap.release()
 
@@ -255,10 +255,22 @@ def test_contiguous_period_survives_file_split(session):
         data[:, 2] = np.where((np.arange(length)+start-8) % 20 < 10, -1., 1.)
         data.flush()
         data._mmap.close()
-    cap = RawWaveCapture(save(path, recording_start_s=.28))
+    cap = RawWaveCapture(save(path, recording_start_s=.286))
     try:
         assert cap.advance()
         assert cap.summary['triggers'] == 1
         assert cap.summary['period_s'] == pytest.approx(.02)
     finally:
         cap.release()
+
+
+def test_raw_part_playback_uses_sibling_trigger_index(session, tmp_path):
+    from sample_backend.services.playback import PlaybackLibrary
+    path, _ = session
+    library = PlaybackLibrary(tmp_path/'other')
+    item = library.open(None, str(path.with_name('part_0002.zwraw')))
+    assert item['indexed'] and item['frames'] == 683 and item['ttl'] == 'Y1'
+    assert library.read(item['handle'], 0, 50)[5] == [3]
+    path.with_name('capture_index.bin').unlink()
+    with pytest.raises(ValueError, match='触发索引已丢失'):
+        library.read(item['handle'], 0, 50)

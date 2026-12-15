@@ -38,7 +38,7 @@ class WaveformPipeline:
         self.ttl = recording.ttlb_column if recording else None
         self.unverified = unverified
         # 时间步长只由分析窗决定。渲染可以批量取结果，不参与区间划分。
-        self.fps = max(25., 1 / source.raw_window_s)
+        self.fps = max(30., 1 / source.raw_window_s)
         self.count = max(1, math.ceil(duration * self.fps - 1e-9))
         self.density = np.zeros((self.height, self.width), np.int64)
         self.previous = None

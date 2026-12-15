@@ -1,6 +1,5 @@
 """把同步原始采样映射到固定像素坐标，复用原有播放与七区域检测。"""
 
-import cv2
 import numpy as np
 from loguru import logger
 
@@ -9,7 +8,7 @@ from .raw_signal_detection import validate
 from .raw_signal_file import MAX_FILE_SAMPLES
 from .recording_session import RecordingSession
 from .waveform_pipeline import WaveformPipeline
-from .water_session import InvalidFrame
+from .wave_errors import InvalidFrame
 from sample_backend.core.config import data_directory
 
 
@@ -69,13 +68,8 @@ class RawWaveCapture:
     def isOpened(self):
         return self.opened
 
-    def get(self, prop):
-        return {cv2.CAP_PROP_FRAME_WIDTH: self.width, cv2.CAP_PROP_FRAME_HEIGHT: self.height,
-                cv2.CAP_PROP_FPS: self.fps, cv2.CAP_PROP_FRAME_COUNT: self.frame_count,
-                cv2.CAP_PROP_POS_FRAMES: self.index}.get(prop, 0)
-
-    def set(self, prop, value):
-        if prop != cv2.CAP_PROP_POS_FRAMES or not self.opened:
+    def seek(self, value):
+        if not self.opened:
             return False
         self.pipeline.previous = None
         self.index = max(0, min(self.frame_count - 1, int(value)))

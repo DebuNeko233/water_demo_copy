@@ -4,7 +4,6 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from sample_backend.services.user_access import AccessDenied
-from sample_backend.services.water_session import DetectorSettings
 
 router = APIRouter(prefix='/api/users')
 
@@ -43,10 +42,6 @@ class DeleteAccount(LogoutInput):
     id: str = Field(pattern='^[a-f0-9]{32}$')
 
 
-class SettingsInput(LogoutInput):
-    settings: DetectorSettings
-
-
 def execute(callback):
     try:
         return callback()
@@ -58,15 +53,7 @@ def execute(callback):
 
 @router.get('/status')
 def user_status(request: Request):
-    access = request.app.state.user_access
-    status = access.public_status()
-    token = request.headers.get('x-account-token', request.cookies.get('zv_account'))
-    try:
-        if access.identity(token)['role'] == 'developer':
-            status['settings'] = access.approved_settings(token).model_dump()
-    except AccessDenied:
-        pass
-    return status
+    return request.app.state.user_access.public_status()
 
 
 def sign_in(request, response, callback):
@@ -111,11 +98,6 @@ def delete(body: DeleteAccount, request: Request):
     user = execute(lambda: request.app.state.user_access.delete(body.admin_token, body.username, body.id))
     request.state.action = '删除账号 · '+user['username']
     return user
-
-
-@router.post('/settings')
-def admin_save_settings(body: SettingsInput, request: Request):
-    return execute(lambda: request.app.state.user_access.update_settings(body.admin_token, body.settings))
 
 
 class AuditQuery(LogoutInput):

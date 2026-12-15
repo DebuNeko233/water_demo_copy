@@ -81,7 +81,7 @@ def test_import_replay_restart_reject_and_cleanup(tmp_path, monkeypatch):
         profile = {'layout': asdict(WaveLayout(640, 480, 320, 72, 192, 360, 256, 220, 140))}
         assert client.post('/api/waveform/profile/save', json={'admin_token': token, 'profile': profile}).status_code == 200
         frame = client.post('/api/waveform/open', json={'detecting': True}).json()
-        assert frame['duration_s'] == 2 and frame['frame']['jpeg_base64']
+        assert frame['duration_s'] == 2 and frame['frame']['display']['batches']
         assert frame['frame']['result']['reason'] == 'ACQUISITION_CONTINUITY_UNVERIFIED'
         assert client.post('/api/video/source/save', json={**req, 'csv_path': str(tmp_path / 'absent.zwraw')}).status_code == 422
         assert client.post('/api/video/source/config', json={'admin_token': token}).json() == source
@@ -92,9 +92,9 @@ def test_import_replay_restart_reject_and_cleanup(tmp_path, monkeypatch):
     with TestClient(create_app()) as client:
         cap = RawWaveCapture(VideoSourceSettings(**source))
         assert cap.duration_s == 2 and not hasattr(cap, 'data')
-        assert cap.set(cv2.CAP_PROP_POS_FRAMES, 30)
+        assert cap.seek(30)
         a = cap.read()[1]
-        cap.set(cv2.CAP_PROP_POS_FRAMES, 30)
+        cap.seek(30)
         np.testing.assert_array_equal(a, cap.read()[1])
         assert np.count_nonzero(a[:, :, 1]) > 0
         cap.release()
@@ -119,7 +119,7 @@ def test_long_recording_is_mapped_not_expanded(tmp_path, monkeypatch):
     try:
         assert cap.duration_s == .5 and cap.recording_lo == 9_000_000
         assert cap.recording.values.shape == (frames, 2)
-        cap.set(cv2.CAP_PROP_POS_FRAMES, 12)
+        cap.seek(12)
         assert cap.read()[0]
     finally: cap.release()
 
@@ -187,11 +187,11 @@ def test_selected_range_replay_does_not_include_surrounding_samples(tmp_path, mo
     cap = RawWaveCapture(source)
     try:
         assert (cap.recording_lo, cap.recording_hi) == (20000, 25000)
-        assert cap.duration_s == .25 and cap.frame_count == 7
+        assert cap.duration_s == .25 and cap.frame_count == 8
         first = cap.read()[1]
         # 范围外两段是不同坐标；所选短片段只能包含一个3×3绿色点。
         assert np.count_nonzero(first[:, :, 1]) == 9
-        cap.set(cv2.CAP_PROP_POS_FRAMES, 6)
+        cap.seek(7)
         np.testing.assert_array_equal(first, cap.read()[1])
         assert cap.read() == (False, None)
     finally: cap.release()
@@ -216,7 +216,7 @@ def test_change_range_without_reimport_and_invalid_save_rollback(tmp_path, monke
         assert selected['raw_id'] == saved['raw_id']
         assert cache.stat().st_mtime_ns == before.st_mtime_ns
         snap = client.post('/api/video/snapshot', json={'admin_token': token}).json()
-        assert snap['duration_s'] == .5 and snap['time_s'] == 0 and snap['jpeg_base64']
+        assert snap['duration_s'] == .5 and snap['time_s'] == 0 and snap['display']['batches']
         req['source']['recording_start_s'] = 2
         assert client.post('/api/video/source/save', json=req).status_code == 422
         assert client.post('/api/video/source/config', json={'admin_token': token}).json() == selected
@@ -231,4 +231,4 @@ def test_change_range_without_reimport_and_invalid_save_rollback(tmp_path, monke
         opened = client.post('/api/waveform/open', json={'admin_token': token}).json()
         assert opened['duration_s'] == .5
         packet = client.post('/api/video/seek', json={'admin_token':token,'session_id': opened['session_id'], 'time_s': .2}).json()
-        assert packet['time_s'] == .2 and packet['jpeg_base64']
+        assert packet['time_s'] == .2 and packet['display']['batches']

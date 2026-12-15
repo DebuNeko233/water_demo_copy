@@ -138,7 +138,7 @@ def test_api_raw_decision_batch_seek_and_archive(tmp_path, monkeypatch):
         sid = opened['session_id']
         assert opened['frame']['result']['status'] == 'WARMUP'
         rows = []
-        for _ in range(34):
+        for _ in range(41):
             packet = post(c, 'video/next', session_id=sid, batch_frames=6)
             if packet['ended']:
                 break

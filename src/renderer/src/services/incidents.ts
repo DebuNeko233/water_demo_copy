@@ -1,3 +1,4 @@
+import type { ScopeDisplay } from './scope-data'
 import type { Operation } from './user-management'
 
 export interface Incident {
@@ -28,7 +29,7 @@ export interface IncidentDetail extends Incident {
   operations: Operation[]
 }
 export interface IncidentPlot {
-  png: string
+  display: ScopeDisplay
   start: number
   count: number
   sample: number

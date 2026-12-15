@@ -109,16 +109,6 @@ function registerIpc(): void {
     const selection = await dialog.showOpenDialog(mainWindow!, { properties: ['openFile'] })
     return selection.canceled ? null : selection.filePaths[0]
   })
-  ipcMain.handle('system:select-video-file', async (event, token?: unknown) => {
-    checkSender(event)
-    await requireDeveloper(token)
-    const selection = await dialog.showOpenDialog(mainWindow!, {
-      title: '选择本地视频',
-      properties: ['openFile'],
-      filters: [{ name: '视频文件', extensions: ['mp4', 'mov', 'avi', 'mkv', 'webm', 'm4v'] }],
-    })
-    return selection.canceled ? null : selection.filePaths[0]
-  })
   ipcMain.handle('system:choose-profile-archive', async (event, token?: unknown) => {
     checkSender(event)
     await requireDeveloper(token)
@@ -287,7 +277,7 @@ async function runPackagedSmokeTest(): Promise<void> {
         const monitor = document.querySelector('.video-panel .panel-title')?.textContent?.trim()
         const controls = [...document.querySelectorAll('.heading-actions button')]
         const openVideo = controls.find(btn =>
-          ['打开视频','打开数据','连接摄像头'].includes(btn.getAttribute('aria-label') ?? '') &&
+          ['打开数据','连接采集源'].includes(btn.getAttribute('aria-label') ?? '') &&
           btn.querySelector('svg[aria-hidden="true"]') &&
           !btn.textContent?.trim())
         const gear = document.querySelector('button.algorithm-gear[aria-label="系统设置"]')

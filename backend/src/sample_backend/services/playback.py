@@ -97,7 +97,7 @@ class PlaybackLibrary:
         }
         source = VideoSourceSettings(kind='csv', **mapping)
         manifest = path if whole else None
-        with closing(RecordingSession(file, source, manifest=manifest)) as rec:
+        with closing(RecordingSession(file, source, manifest=manifest, external=True)) as rec:
             demo = rec.metadata.get('source') == 'live_demo'
             if whole and (
                 'pre_blocks' in rec.metadata or (rec.root / 'source_index.bin').exists()
@@ -153,7 +153,7 @@ class PlaybackLibrary:
             or path.stat().st_mtime_ns != stamp
         ):
             raise ValueError('录制已改变，请重新打开')
-        with closing(RecordingSession(file, source, manifest=manifest)) as rec:
+        with closing(RecordingSession(file, source, manifest=manifest, external=True)) as rec:
             if indexed and rec.index is None:
                 raise ValueError('触发索引已丢失')
             if not 0 <= start < rec.frames or not 1 <= count <= 1_000_000:

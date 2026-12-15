@@ -50,7 +50,6 @@ const desktop: DesktopBridge = {
   },
   system: {
     selectFile: (token) => ipcRenderer.invoke('system:select-file', token),
-    selectVideoFile: (token) => ipcRenderer.invoke('system:select-video-file', token),
     chooseProfileArchive: (token) => ipcRenderer.invoke('system:choose-profile-archive', token),
     saveProfileArchive: (token) => ipcRenderer.invoke('system:save-profile-archive', token),
     getPathForFile: (file) => webUtils.getPathForFile(file),

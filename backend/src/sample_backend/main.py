@@ -13,7 +13,6 @@ from fastapi.exceptions import RequestValidationError
 from loguru import logger
 
 from .api.control import router as control_router
-from .api.detection import router as detection_router
 from .api.video import router as video_router
 from .api.waveform import router as waveform_router
 from .api.incidents import router as incidents_router
@@ -23,16 +22,13 @@ from .services.recording_hub import RecordingHub
 from .services.playback import PlaybackLibrary
 from .api.raw_signal import router as raw_signal_router
 from .api.users import router as users_router
-from .api.stations import router as stations_router
 from .api.routes import router as api_router
 from .api.websocket import router as websocket_router
 from .core.config import data_directory, session_token
 from .core.logging import configure_logging
 from .services.demo_jobs import DemoJobs
-from .services.water_session import WaterDetectionSession
 from .services.video_stream import PythonVideoStream
 from .services.user_access import LocalUserAccess, AccessDenied
-from .services.station_position import StageProfileStore
 from .services.video_source import VideoSourceStore
 from .services.waveform_profile import WaveProfileStore
 from .services.event_hub import EventHub
@@ -52,11 +48,8 @@ async def lifespan(app: FastAPI):
     configure_logging()
     app.state.events = EventHub()
     app.state.jobs = DemoJobs(app.state.events.publish)
-    app.state.water_detector = WaterDetectionSession()
-    app.state.station_profile = StageProfileStore()
     app.state.video_source = VideoSourceStore()
     app.state.waveform_profile = WaveProfileStore()
-    app.state.video_stream = PythonVideoStream(app.state.station_profile)
     root = data_directory()/'recordings'
     app.state.recorder = RecordingHub(root)
     app.state.playback = PlaybackLibrary(root)
@@ -74,7 +67,6 @@ async def lifespan(app: FastAPI):
         await run_in_threadpool(app.state.recorder.shutdown)
         app.state.wave_stream.close()
         await run_in_threadpool(app.state.incidents.shutdown)
-        app.state.video_stream.close()
         await app.state.jobs.close()
         await app.state.events.close()
         logger.info("FastAPI is shutting down")
@@ -129,14 +121,12 @@ def create_app() -> FastAPI:
                 logger.error('Operation audit write failed')
 
     app.include_router(api_router)
-    app.include_router(detection_router)
     app.include_router(video_router)
     app.include_router(waveform_router)
     app.include_router(recordings_router)
     app.include_router(incidents_router)
     app.include_router(raw_signal_router)
     app.include_router(users_router)
-    app.include_router(stations_router)
     app.include_router(websocket_router)
     app.include_router(control_router)
     return app

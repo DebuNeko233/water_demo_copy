@@ -92,7 +92,7 @@ def test_preview_save_replay_override_and_failed_import(tmp_path, monkeypatch):
         info = c.post(preview, json=dict(admin_token=token, **request)).json()
         assert info['part'] == request['part'] and info['duration_s'] == .01
         assert info['ranges'] == dict(scan_min=0, scan_max=1, beam_min=0, beam_max=1)
-        assert VideoSourceStore().current().kind == 'file'
+        assert VideoSourceStore().current().kind == 'csv'
         body = dict(admin_token=token, csv_path=str(path), recording_part=request['part'],
                     source=dict(kind='csv'))
         saved = c.post(save, json=body).json()['source']

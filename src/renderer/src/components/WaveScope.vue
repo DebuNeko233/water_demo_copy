@@ -1,0 +1,48 @@
+<script setup lang="ts">
+import {computed, onMounted, onBeforeUnmount, ref, watch} from 'vue'
+import type { ScopeDisplay } from '../services/scope-data'
+import { Scope } from '../utils/scope-renderer.mjs'
+import { rectangles, type WaveLayout } from '../utils/waveform-layout.mjs'
+import { REGION_COLORS } from '../utils/waveform-colors.mjs'
+
+const props=defineProps<{display:ScopeDisplay;layout?:WaveLayout|null;bad?:number[];baselineBad?:boolean|null}>()
+const canvas=ref<HTMLCanvasElement>()
+const boxes=computed(()=>{
+  if (!props.layout) return []
+  const items=rectangles(props.layout)
+  if(props.layout.baseline) items.push({...props.layout.baseline,id:7})
+  return items.map(box=>({...box,color:(box.id===7?props.baselineBad:props.bad?.includes(box.id))
+    ?'#ff5568':REGION_COLORS[box.id-1]??'#f6d586'}))
+})
+let scope:Scope|undefined, observer:ResizeObserver|undefined
+function resize(){scope?.resize()}
+onMounted(()=>{
+  scope=new Scope(canvas.value!)
+  resize()
+  scope.update(props.display)
+  observer=new ResizeObserver(resize)
+  observer.observe(canvas.value!)
+  window.addEventListener('resize',resize)
+})
+watch(()=>props.display,d=>scope?.update(d))
+onBeforeUnmount(()=>{
+  observer?.disconnect()
+  window.removeEventListener('resize',resize)
+  scope=undefined
+})
+</script>
+<template>
+  <div class="wave-scope">
+    <canvas ref="canvas" aria-label="原始波形"/>
+    <svg v-if="layout" :viewBox="'0 0 '+layout.width+' '+layout.height" preserveAspectRatio="none">
+      <g v-for="r in boxes" :key="r.id" :fill="r.color">
+        <rect :x="r.x" :y="r.y" :width="r.width" :height="r.height" fill-opacity=".10" :stroke="r.color"/>
+        <text :x="r.x+3" :y="r.y+13" font-size="12">{{r.id}}</text>
+      </g>
+    </svg>
+  </div>
+</template>
+<style scoped>
+.wave-scope{position:relative;width:100%;height:100%;min-height:0}
+canvas,svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+</style>

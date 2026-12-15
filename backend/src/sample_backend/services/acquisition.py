@@ -12,7 +12,7 @@ from loguru import logger
 
 from .collector_csv import CHANNELS
 from .raw_signal_simulation import generate
-from .water_session import InvalidFrame
+from .wave_errors import InvalidFrame
 
 HEADER = struct.Struct('<4sIIIQQQd')
 DRIVER = Path(__file__).resolve().with_name('hantek') / 'zv_capture.exe'
@@ -52,7 +52,7 @@ def simulated(source, stop):
     data = np.ascontiguousarray(values[:, 1:3], dtype='f4')
     data.flags.writeable = False
     # 每轮重新开始，首块序号归零，让消费端识别循环缝隙。
-    size = round(rate * min(.04, source.raw_window_s))
+    size = round(rate * min(1/30, source.raw_window_s))
     due = time.monotonic()
     while not stop.is_set():
         for seq, start in enumerate(range(0, len(data), size)):

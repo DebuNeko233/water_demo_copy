@@ -14,7 +14,6 @@ const props = defineProps<{
   recording: boolean
 }>()
 const emit = defineEmits<{
-  browse: []
   select: [event: Event]
   preview: [part?: string, manual?: boolean]
   reset: []
@@ -24,16 +23,13 @@ const groups = [
   { key:'hantek', title:'实时采集', note:'HT6004BX', icon:'M2 12h5l2-8 5 16 3-8h5' },
   { key:'demo', title:'模拟信号', note:'SCAN / BEAM', icon:'M2 12C5 1 9 1 12 12S19 23 22 12' },
   { key:'csv', title:'导入数据', note:'CSV / ZWRAW', icon:'M5 3h9l5 5v13H5z M14 3v6h5 M12 11v7m-3-3 3 3 3-3' },
-  { key:'file', title:'视频源', note:'本地 / 网络 / USB', icon:'M3 6h12v12H3z M15 10l6-4v12l-6-4' },
 ] as const
 const kind = computed(()=>props.source.kind)
-const group = computed(()=>['file','rtsp','usb'].includes(kind.value)?'file':kind.value==='live_demo'?'demo':kind.value)
+const group = computed(()=>kind.value==='live_demo'?'demo':kind.value)
 const demo = ref<'demo'|'live_demo'>(kind.value==='live_demo'?'live_demo':'demo')
-const video = ref<VideoSourceSettings['kind']>(group.value==='file'?kind.value:'file')
 function choose(key:typeof groups[number]['key']) {
   if (group.value==='demo') demo.value=kind.value==='live_demo'?'live_demo':'demo'
-  if (group.value==='file') video.value=kind.value
-  props.source.kind = key==='demo' ? demo.value : key==='file' ? video.value : key
+  props.source.kind = key==='demo' ? demo.value : key
 }
 const displayKeys = ['scan_min','scan_max','beam_min','beam_max','raw_window_s'] as const
 const initialRanges = displayKeys.map(key=>props.source[key])
@@ -54,20 +50,7 @@ const rates = [50000,125000,250000,500000,1250000,2500000,5000000,12500000]
     </button>
   </div>
 
-  <section v-if="group==='file'">
-    <div class="form-grid two">
-      <label>连接方式<select v-model="source.kind">
-        <option value="file">本地视频</option><option value="rtsp">RTSP 网络视频</option><option value="usb">USB 摄像头</option>
-      </select></label>
-      <label v-if="kind==='rtsp'">RTSP 地址<input v-model.trim="source.rtsp_url" type="password" placeholder="rtsp://…" autocomplete="off" maxlength="2048"/></label>
-      <label v-if="kind==='usb'">设备编号<input v-model.number="source.usb_index" type="number" min="0" max="15"/></label>
-      <div v-if="kind==='file'" class="wide">
-        <label for="video-path">视频文件</label>
-        <div class="row"><input id="video-path" :value="source.file_path" readonly placeholder="尚未选择视频"/><button @click="emit('browse')">浏览文件</button></div>
-      </div>
-    </div>
-  </section>
-  <section v-else-if="group==='demo'">
+  <section v-if="group==='demo'">
     <h3>模拟参数 · a.u. <small :class="{warn:points>240000}">{{points.toLocaleString()}} / 240,000 点</small></h3>
     <div class="form-grid two">
       <label>运行方式<select v-model="source.kind"><option value="demo">离线模拟</option><option value="live_demo">实时模拟</option></select></label>
@@ -127,7 +110,7 @@ const rates = [50000,125000,250000,500000,1250000,2500000,5000000,12500000]
       <label>时长 (s，0 表示读到末尾)<input v-model.number="source.recording_duration_s" type="number" min="0" max="86400" step=".1"/></label>
     </div>
   </details>
-  <details v-if="group!=='file'">
+  <details>
     <summary title="视野外的样点不显示">波形显示范围<small>SCAN {{source.scan_min}} ~ {{source.scan_max}}　BEAM {{source.beam_min}} ~ {{source.beam_max}}</small></summary>
     <div class="axis-grid">
       <span></span><small>下限</small><small>上限</small>
@@ -142,5 +125,5 @@ const rates = [50000,125000,250000,500000,1250000,2500000,5000000,12500000]
       <button v-if="kind==='csv'" @click="emit('reset')">恢复默认量程</button>
     </div>
   </details>
-  <p v-if="group!=='file' && displayChanged" class="warn">显示参数已修改，保存后请核对七区并重建正常参考。</p>
+  <p v-if="displayChanged" class="warn">显示参数已修改，保存后请核对七区并重建正常参考。</p>
 </template>

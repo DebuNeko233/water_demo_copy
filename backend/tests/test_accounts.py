@@ -7,7 +7,7 @@ import pytest
 from sample_backend.development import development_app
 from sample_backend.main import create_app
 from sample_backend.services.user_access import LocalUserAccess
-from sample_backend.services.water_session import DetectorSettings
+
 
 from account_client import sign_in
 
@@ -110,7 +110,7 @@ def test_migrate_v1_without_changing_password_or_losing_operations(tmp_path,monk
         data=access._credential(password,'developer')
         return {k:data[k] for k in ('salt','password_hash')}
     record=dict(version=1, **legacy('migration-dev'),supervisor=legacy('migration-sup'),
-                settings=DetectorSettings(sector_count=16).model_dump())
+                settings={'sector_count':16})
     path.write_text(json.dumps(record))
     db=sqlite3.connect(path.parent/'operations.sqlite3')
     db.execute('CREATE TABLE operations(id INTEGER PRIMARY KEY, at TEXT, role TEXT, action TEXT, status INTEGER)')
@@ -119,7 +119,7 @@ def test_migrate_v1_without_changing_password_or_losing_operations(tmp_path,monk
     db.close()
     with TestClient(create_app()) as c:
         session=login(c,'admin','migration-dev').json()
-        assert session['settings']['sector_count']==16
+        assert 'settings' not in session
         assert set(users(c,session['admin_token']))=={'admin','supervisor'}
         sup=login(c,'supervisor','migration-sup').json()
         assert sup['role']=='supervisor'

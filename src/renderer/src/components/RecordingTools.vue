@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WaveScope from './WaveScope.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { recordings, type Playback, type RecorderStatus, type RecordingItem, type ScopeFrame } from '../services/recordings'
 
@@ -239,7 +240,7 @@ onBeforeUnmount(()=>{
                 <template v-else><label v-for="ch in selected.channels" :key="ch"><input v-model="channels" type="checkbox" :value="ch" @change="draw">{{channelName(ch)}}</label></template>
                 <span class="right">{{selected.independent?'样点时间 · 跨触发连续性未知':'模拟数据'}} · 自动量程</span>
               </div>
-              <div class="plot"><img v-if="frame" :src="'data:image/png;base64,'+frame.png" alt="原始录制波形"><span v-if="loading">读取中…</span></div>
+              <div class="plot"><WaveScope v-if="frame" :display="frame.display"/><span v-if="loading">读取中…</span></div>
               <div class="bar">
                 <span v-if="frame">样点 [{{format(frame.start)}}, {{format(frame.start+frame.count)}}) / {{format(selected.frames)}}<template v-if="frame.breaks"> · {{frame.breaks}} 处断开</template></span>
                 <span v-if="selected.complete===false" class="issue">部分录制</span>
@@ -249,7 +250,7 @@ onBeforeUnmount(()=>{
               <div class="bar">
                 <button @click="move(-1)">上一窗</button><button class="primary" @click="play">{{playing?'暂停':'播放'}}</button>
                 <button :disabled="frame!=null&&frame.start+frame.count>=selected.frames" @click="move(1)">下一窗</button>
-                <select v-model.number="interval" aria-label="播放间隔"><option :value="1000">1 秒/窗</option><option :value="400">0.4 秒/窗</option><option :value="150">0.15 秒/窗</option></select>
+                <select v-model.number="interval" aria-label="播放间隔"><option :value="1000">1 秒/窗</option><option :value="400">0.4 秒/窗</option><option :value="150">0.15 秒/窗</option><option :value="1000/30">30 帧/秒</option></select>
                 <label>播放起点 <input v-model.number="start" type="number" min="0" :max="maxStart" @change="move(0)"></label>
                 <label>每窗 <input v-model.number="width" type="number" min="1" max="250000" @change="move(0)"></label>
               </div>
@@ -283,7 +284,7 @@ button,.pick,select{cursor:pointer}.scope button:hover,.pick:hover,.scope .selec
 .right{margin-left:auto}.item,.pick{display:block;width:100%;margin:10px 0;text-align:left}.item small{display:block;margin-top:4px}
 .pick input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}.pick{position:relative;text-align:center}.pick:focus-within{outline:2px solid #56caff}input[type=number]{width:101px}input{accent-color:#31b7dd}
 .plot,.empty{position:relative;background:#0c141c;flex:1;min-height:175px;display:grid;place-items:center;border:1px solid #22394e;border-radius:6px;overflow:hidden}
-.plot img{position:absolute;width:100%;height:100%;object-fit:contain}.plot span{position:absolute;right:10px;top:10px}
+.plot .wave-scope{position:absolute;width:100%;height:100%;object-fit:contain}.plot span{position:absolute;right:10px;top:10px}
 @media(max-width:1050px){.body{grid-template-columns:178px minmax(0,1fr)}aside,main{padding:9px}.scope{font-size:12px}.bar{gap:6px}}
 @media(max-height:660px){header,footer,.capture{padding:8px 12px}main{gap:6px}.plot,.empty{min-height:140px}}
 </style>
