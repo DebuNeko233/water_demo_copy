@@ -13,13 +13,14 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sample_backend.core.config import data_directory
 from .waveform_detection import WaveLayout, WaveSettings
 from .waveform_algorithms import migrate_modes
+from .sample_check.settings import SampleSettings
 
 
 class WaveProfile(BaseModel):
     model_config = ConfigDict(extra='forbid', frozen=True)
     version: Literal[4] = 4
     layout: WaveLayout | None = None
-    settings: WaveSettings = Field(default_factory=lambda: WaveSettings(role_detection=True))
+    settings: WaveSettings = Field(default_factory=lambda: WaveSettings(raw_check=SampleSettings(mode='decide')))
 
     @model_validator(mode='after')
     def validate_anchor(self):

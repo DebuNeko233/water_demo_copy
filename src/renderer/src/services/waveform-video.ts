@@ -5,7 +5,41 @@ export interface Algorithm { key: string; title: string; default: AlgorithmMode;
 export function loadAlgorithms():Promise<Algorithm[]> {
   return window.desktop.backend.request('GET','/api/waveform/algorithms')
 }
+export interface SampleSettings {
+  mode: AlgorithmMode
+  timeout_s: number
+  depression: number
+  notch: number
+  imbalance: number
+  flank: number
+  base_drop: number
+  scan_span: number
+  scan_speed: number
+  protrusion: number
+  nesting: number
+}
+interface SampleWindow {
+  phase: string
+  quality: string
+  status: 'OK'|'NG'|'UNKNOWN'|'WARMUP'
+  start?: number
+  stop?: number
+  first_sample?: number
+  end_sample?: number
+  hit?: boolean|null
+  baseline_s?: number
+  depression?: number
+  notch?: number
+  imbalance?: number
+  flank?: number
+  nest_score?: number
+  drop_v?: number
+  span_change?: number
+  speed_change?: number
+  multi_hit?: boolean
+}
 export interface WaveSettings {
+  raw_check: SampleSettings
   algorithm_modes: Record<string, AlgorithmMode>
   height_anchor: [number, number] | null
   role_detection: boolean
@@ -93,6 +127,7 @@ export interface AcquisitionStatus {
   quality: string
 }
 export interface WaveResult extends WaveHistory {
+  raw_check?: SampleWindow & {mode: AlgorithmMode; windows: SampleWindow[]}
   archive_failed?: boolean
   archive_disabled?: boolean
   acquisition?: AcquisitionStatus

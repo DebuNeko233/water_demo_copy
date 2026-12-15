@@ -2,7 +2,7 @@
 import numpy as np
 
 
-def contours(x, y, valid, start, triggers):
+def contours(x, y, valid, start=0, triggers=None, *, fraction=.5):
     """返回同方向完整轮廓的中心和宽度。只允许同一触发内的小间隙。"""
     if valid.sum() < 32:
         return []
@@ -11,7 +11,7 @@ def contours(x, y, valid, start, triggers):
     if height <= 1e-7:
         return []
     # 上下滞回带消除门限附近来回翻转。仅在可见采样间估计半高位置。
-    low, high = base+.4*height, base+.6*height
+    low, high = base+(fraction-.1)*height, base+(fraction+.1)*height
     pos = np.flatnonzero(valid & ((y <= low) | (y >= high)))
     state = y[pos] >= high
     changes = np.flatnonzero(state[1:] != state[:-1])
@@ -41,7 +41,7 @@ def contours(x, y, valid, start, triggers):
     # 在两次穿越之间拒绝明显回扫，避免把数个不完整的波峰误连。
     backstep = np.maximum.reduceat(x[pos[:-1]]-x[pos[1:]], changes)[::2]
     ok &= backstep <= .15*span
-    cross = x[a] + (x[b]-x[a])*((base+top)/2-y[a])/(y[b]-y[a])
+    cross = x[a] + (x[b]-x[a])*(base+fraction*height-y[a])/(y[b]-y[a])
     widths = cross[1::2]-cross[::2]
     ok &= widths > 0
     return list(zip(((cross[::2]+cross[1::2])*.5)[ok], widths[ok]))

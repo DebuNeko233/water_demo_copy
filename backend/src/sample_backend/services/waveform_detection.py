@@ -7,6 +7,7 @@ import numpy as np
 from .waveform_alignment import locate_trace, follow_height
 from .waveform_roles import role_features, PROFILE_BINS
 from .waveform_algorithms import AlgorithmPlan
+from .sample_check.settings import SampleSettings
 
 PAIRS = ((1, 2), (3, 4), (5, 6))
 
@@ -93,6 +94,7 @@ class WaveSettings:
     baseline_min_pixels: int = 12
     # 旧配置没有锚点，沿用原有固定框。
     height_anchor: tuple[int, int] | None = None
+    raw_check: SampleSettings = field(default_factory=SampleSettings)
 
     def __post_init__(self):
         if self.height_anchor is not None and (

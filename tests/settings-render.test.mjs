@@ -65,3 +65,13 @@ test('signed-out startup shows the monitor with disabled controls and no login o
   assert.match(html, /<button [^>]*disabled[^>]*>开始检测<\/button>/)
   assert.match(html, /<button [^>]*disabled[^>]*>停止检测<\/button>/)
 })
+
+test('raw decision settings distinguish the video fallback and unverified windows', async () => {
+  const html = await renderToString(h(Detection, {
+    settings: {raw_check:{mode:'decide'}, algorithm_modes:{},ng_hold_s:1,recover_hold_s:1},
+    algorithms: [], csv: true, unverified: true, canPreset:false
+  }))
+  assert.match(html,/主判定/)
+  assert.match(html,/七区只展示/)
+  assert.match(html,/观测窗结果仅供复核/)
+})

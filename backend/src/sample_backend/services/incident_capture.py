@@ -58,13 +58,15 @@ class IncidentCapture:
         meta = dict(first=clip.first, rate=clip.rate, geometry=[lo, hi], truncated=cut)
         self.store.submit_followup(self.store.save_wave, clip.uid, meta, clip.matrix)
 
-    def _live(self, cap):
+    def _live(self, cap, raw):
         # 仅连续模拟可作主判定。独立触发保持 UNKNOWN，不缓存大吞吐硬件流。
         chunk = cap.previous
         if cap.reader.hardware or chunk is None:
             return
         self.recent.append(chunk)
-        oldest = chunk.start+len(chunk.samples)-round((cap.source.raw_window_s+CONTEXT)*chunk.rate)
+        # 原始检测最多合并两个一秒窗，可能远长于显示窗口。
+        keep = 2. if raw else cap.source.raw_window_s
+        oldest = chunk.start+len(chunk.samples)-round((keep+CONTEXT)*chunk.rate)
         while self.recent[0].start+len(self.recent[0].samples) <= oldest:
             self.recent.popleft()
         for clip in self.pending[:]:
@@ -73,10 +75,12 @@ class IncidentCapture:
                 self._flush(clip)
                 self.pending.remove(clip)
 
-    def _signal(self, uid, cap, live):
+    def _signal(self, uid, cap, live, raw):
         summary = cap.summary
         lo = int(summary['geometry_start'])
         hi = lo+int(summary['geometry_samples'])
+        if raw:
+            lo, hi = raw['first_sample'], raw['end_sample']
         rate = float(cap.pipeline.rate)
         pad = round(CONTEXT*rate)
         if live:
@@ -99,10 +103,13 @@ class IncidentCapture:
             return
         try:
             status = result['status']
+            raw = result.get('raw_check')
+            if raw and raw['mode'] != 'decide':
+                raw = None
             if live:
                 if cap.quality and cap.quality != 'ACQUISITION_FILLING':
                     self.reset()
-                self._live(cap)
+                self._live(cap, raw)
             self.last = result['time_s']
             if status != 'NG':
                 self._end('recovered' if status == 'OK' else 'interrupted')
@@ -120,7 +127,7 @@ class IncidentCapture:
             self.active = self.store.begin(source, detector, result, image, self.actor, projection)
             if self.active and result.get('signal'):
                 try:
-                    self._signal(self.active, cap, live)
+                    self._signal(self.active, cap, live, raw)
                 except Exception:
                     self.store.failure()
                     self.store.submit_followup(self.store.save_wave, self.active, {'truncated':True}, None)

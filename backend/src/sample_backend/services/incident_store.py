@@ -37,6 +37,10 @@ def snapshot(detector, result):
     settings = asdict(detector.settings)
     rules = {a.key: {'title': a.title, 'mode': mode, 'version': a.version}
              for a, mode in detector.plan.enabled}
+    if result.get('raw_check',{}).get('mode') == 'decide':
+        for rule in rules.values():
+            rule['mode'] = 'observe'
+        rules['raw_check'] = dict(title='原始波形',mode='decide',version='1')
     profile = dict(layout=asdict(detector.layout), settings=settings, rules=rules)
     hits = [rules[key]['title'] for key in result['triggered_algorithms'] if key in rules]
     if not settings['role_detection']:
@@ -47,7 +51,9 @@ def snapshot(detector, result):
     if result['baseline_bad'] and 'baseline' not in result['triggered_algorithms']:
         hits.append('基线越界')
     reference = settings['role_reference'] if settings['role_detection'] else settings['entropy_ranges']
-    return dict(profile=profile, reference=digest(reference) if reference else None,
+    if 'raw_check' in rules:
+        reference = None
+    return dict(raw_check=result.get('raw_check'), profile=profile, reference=digest(reference) if reference else None,
                 hits=hits, regions=result['bad_regions'], pairs=result['bad_pairs'],
                 reports=result['algorithms'], baseline_pixels=result['baseline_pixels'],
                 entropy=result['entropy'], symmetry=result['symmetry'], frame=result['frame_index'],
@@ -238,7 +244,7 @@ class IncidentStore:
                            (event_id,))
         return dict(id=event_id, at=row['at'], source=row['source'], outcome=row['outcome'],
                     ended=row['ended'], duration=row['duration'], evidence=state, images=images,
-                    actor=info.get('actor'), rules=info['profile']['rules'], operations=audit.near(row['at']),
+                    raw_check=info.get('raw_check'), actor=info.get('actor'), rules=info['profile']['rules'], operations=audit.near(row['at']),
                     wave=None if 'wave' in missing else info.get('wave'),
                     **{k: info[k] for k in ('hits','regions','pairs','time_s','frame','version',
                                              'reference','signal','abnormal_s','reports','baseline_pixels')})

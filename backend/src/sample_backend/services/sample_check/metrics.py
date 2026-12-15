@@ -1,0 +1,91 @@
+"""单窗只输出命中、未命中或无效。最终状态由时间确认决定。"""
+
+import numpy as np
+
+from ..dual_trace import classify, contours
+from .shape import measurements, profile
+from .stability import nesting, rising_slopes
+
+
+def consistent(ref, other):
+    if (
+        ref['trace_state'] != 'candidate'
+        or other['trace_state'] != 'candidate'
+        or ref['trace_groups'] != other['trace_groups']
+    ):
+        return False
+    gaps = np.array(ref['trace_gaps'])
+    offset = np.abs(np.subtract(other['trace_centers'], ref['trace_centers']))
+    return bool(
+        np.all(np.abs(other['trace_gaps'] - gaps) <= 0.20 * gaps)
+        and np.max(offset) <= 0.25 * np.min(gaps)
+    )
+
+
+def evaluate(blocks, steps, cfg):
+    """每块是独立触发，或已验证的连续采样段。门控沿用数据层。"""
+    out = {'hit': None, 'quality': 'invalid'}
+    usable = [(x, y, v) for x, y, v in blocks if v.any()]
+    if any(not np.isfinite(x).all() or not np.isfinite(y).all() for x, y, _ in blocks):
+        return dict(out, quality='nonfinite')
+    if not usable:
+        return dict(out, quality='gate')
+    x = np.concatenate([a[v] for a, b, v in usable])
+    y = np.concatenate([b[v] for a, b, v in usable])
+    if len(x) < 320:
+        return dict(out, quality='few_points')
+    if steps is not None:
+        for name, values, step in zip(('scan', 'beam'), (x, y), steps):
+            out[name + '_rail'] = float(np.mean((values <= -127.5 * step) | (values >= 126.5 * step)))
+            if out[name + '_rail'] >= 0.01:
+                return dict(out, quality='clipping')
+    bottom, base, median, top, peak = np.percentile(y, [1, 5, 50, 95, 99])
+    height = float(top - base)
+    out['height'] = height
+    lo, hi = np.percentile(x, [1, 99])
+    span = float(hi - lo)
+    if span <= (8 * steps[0] if steps else 0.05):
+        return dict(out, quality='scan')
+    out.update(
+        scan_span=span,
+        base=float(base),
+        median=float(median),
+        spread98=float(peak - bottom),
+        adc_step=steps[1] if steps else 0.0,
+    )
+    if height <= max(0.05, 3 * out['adc_step']) and out['spread98'] <= 2 * max(
+        0.05, 3 * out['adc_step']
+    ):
+        return dict(out, quality='flat')
+    out.update(rising_slopes(usable, lo, hi))
+    shape = measurements(profile(x, y, base, height), cfg)
+    if shape:
+        out.update(shape)
+        if shape['shape_hit']:
+            return dict(out, hit=True, quality='ok')
+    reports, levels = [], []
+    for fraction in (0.3, 0.5, 0.7):
+        pairs = []
+        for a, b, v in usable:
+            pairs.extend(contours(a, b, v, fraction=fraction))
+        levels.append(pairs)
+        reports.append(classify(pairs))
+    out.update(nesting(levels, cfg))
+    low, half, high = reports
+    out.update({k: r['trace_count'] for k, r in zip(('n30', 'n50', 'n70'), reports)})
+    if out['nest_hit'] and min(out['n50'], max(out['n30'], out['n70'])) >= 16:
+        return dict(out, hit=True, quality='ok')
+    if min(out['n50'], max(out['n30'], out['n70'])) < 16:
+        return dict(out, quality='few_contours')
+    hit = half['trace_confidence'] in ('medium', 'high') and any(
+        consistent(half, r) for r in (low, high)
+    )
+    out['multi_hit'] = bool(hit)
+    if not hit and not shape:
+        return dict(out, quality='coverage')
+    return dict(out, hit=bool(hit), quality='ok')
+
+
+def no_merge(r):
+    # 可比轮廓不足才允许扩窗。低幅度待确认时不拿下一片的波形补齐。
+    return r['quality'] != 'few_contours' or r.get('height', 1.0) <= max(0.15, 3 * r.get('adc_step', 0))

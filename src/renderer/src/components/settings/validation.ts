@@ -67,7 +67,20 @@ export const extraction = [
   ['saturation_min','饱和度下限',0,255,1], ['value_min','亮度下限',0,255,1], ['green_margin','绿色优势',0,255,1],
 ] as const
 
+export const sampleFields = [
+  ['depression','中央凹陷'],['notch','局部缺口'],['imbalance','左右高度差'],
+  ['flank','左右坡宽差'],['protrusion','内轨越界距离'],['nesting','外伸轨迹占比'],
+  ['base_drop','基线下移'],['scan_span','扫幅偏差'],['scan_speed','上扫速度偏差']
+] as const
+
 export function detectorProblem(s: WaveSettings) {
+  if (s.raw_check) {
+    const c = s.raw_check
+    if (!Number.isInteger(c.timeout_s) || !range(c.timeout_s,1,600)) return '换片等待应为 1 至 600 秒的整数'
+    for (const [key,title] of sampleFields) {
+      if (!range(c[key],.01,100)) return title+'应在 0.01% 至 100% 之间'
+    }
+  }
   if (!range(s.ng_hold_s,0,30) || !range(s.recover_hold_s,0,30)) return '确认和恢复时间应在 0 至 30 秒之间'
   if (!range(s.tolerance_ratio,0,.15)) return '七区阈值中的镜像位置容差比例应在 0 至 0.15 之间'
   const pixel = (n:number) => Number.isInteger(n) && range(n,1,4194304)

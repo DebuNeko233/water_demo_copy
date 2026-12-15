@@ -121,6 +121,23 @@ const state=computed(()=>{
   if(status.value==='connecting')return '连接中'
   return frozen.value?'已冻结':result.value?.status??'--'
 })
+const rawLabel=computed(()=>{
+  const c=result.value?.raw_check
+  if(!c)return ''
+  if(c.phase==='changeover')return '换片等待 '+c.baseline_s+' s'
+  if(c.phase==='timeout')return 'NG · 换片等待超时'
+  if(c.phase==='standby')return '仅有基线，等待波形'
+  if(c.phase==='filling')return '等待完整采样窗'
+  if(c.status==='WARMUP')return '正在确认'
+  if(c.status==='UNKNOWN'){
+    if(c.phase==='invalid_scan')return '扫描幅度不足'
+    const labels:Record<string,string>={missing_index:'缺少触发索引',algorithm_error:'计算失败',clipping:'疑似削波',
+      gate:'无有效门控样点',trigger_gap:'触发缺口',scan:'扫描幅度不足',capacity:'采样窗过大',
+      few_contours:'有效轮廓不足',few_points:'有效样点不足'}
+    return labels[c.quality]??'采样无效'
+  }
+  return c.status
+})
 const reason=computed(()=>{
   const r=result.value
   if(offline.value)return ''
@@ -130,6 +147,9 @@ const reason=computed(()=>{
   if(r.reason==='ACQUISITION_WAITING') return '等待新的采集块'
   if(r.reason==='ACQUISITION_FILLING') return '正在填充形态窗口'
   if(r.reason==='ACQUISITION_GAP') return '采样中断，已重置连续计时'
+  if(r.reason==='ACQUISITION_CONTINUITY_UNVERIFIED'&&r.raw_check)
+    return '观测窗 '+rawLabel.value+' · 采集连续性未验证，仅供复核'
+  if(r.raw_check?.mode==='decide')return r.raw_check.phase==='measuring'?'原始波形判定':rawLabel.value
   if(r.reason==='NO_DECISION_RULE') parts.push('未启用参与判定的算法')
   if(r.reason==='ALGORITHM_ERROR') parts.push('检测算法执行失败，结果不可用')
   if(r.reason==='INPUT_UNAVAILABLE') parts.push('判定所需输入缺失')
@@ -396,7 +416,7 @@ async function applyCalibration(){
     profile.value=await saveWaveProfile(p,token.value)
     closeModal(false);d.invalidate()
     await d.open(sourceIsLive.value?0:t,true,false)
-    message.value=result.value?.reason==='ACQUISITION_CONTINUITY_UNVERIFIED'||source.value.notice?.includes('连续性')?'标定已保存，当前采集数据仅供复核':(p.settings.role_detection?p.settings.role_reference.length:p.settings.entropy_ranges.length)?'标定已保存':'标定已保存，请用已确认正常的数据建立正常参考'
+    message.value=result.value?.reason==='ACQUISITION_CONTINUITY_UNVERIFIED'||source.value.notice?.includes('连续性')?'标定已保存，当前采集数据仅供复核':(p.settings.role_detection?p.settings.role_reference.length:p.settings.entropy_ranges.length)?'标定已保存':p.settings.raw_check.mode==='decide'&&['csv','demo','live_demo'].includes(source.value.kind)?'标定已保存，原始波形可直接检测':'标定已保存，请用已确认正常的数据建立正常参考'
   }catch{message.value='标定保存失败'}
   finally{busy.value=false}
 }
@@ -528,11 +548,13 @@ function enableRanges(e:Event){
     ?Array.from({length:6},()=>[0,1] as [number,number]):[]
 }
 function useSimulationDefaults(){
-  if(!defaults.value||source.value.kind!=='csv'||sourceDraft.value.kind!=='csv'||csvFile.value){
+  if(!draft.value||!defaults.value||source.value.kind!=='csv'||sourceDraft.value.kind!=='csv'||csvFile.value){
     message.value='请先在数据来源中导入并保存模拟 CSV';return
   }
   if(sourceDraft.value.raw_collector){message.value='采集片段连续性未验证，请先核实，不能直接套用模拟正常参考';return}
+  const raw=copy(draft.value.settings.raw_check)
   draft.value=copy(defaults.value.profile)
+  draft.value.settings.raw_check=raw
   for(const a of algorithms.value) draft.value.settings.algorithm_modes[a.key]??=(a.key==='baseline'&&!draft.value.layout?.baseline?'off':a.default)
   usingDefaults.value=true
   message.value=defaults.value.notice+' 点击保存后生效。'
@@ -707,11 +729,12 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
               <b>{{result?.baseline_pixels ?? '--'}} px</b>
             </div>
           </div>
+          <div v-if="result?.raw_check?.mode==='observe'&&result.reason!=='ACQUISITION_CONTINUITY_UNVERIFIED'" class="algorithm-note">原始波形 · 仅观察 · {{rawLabel}}</div>
           <div v-for="a in alerts" :key="a.key" class="algorithm-note">{{a.title}} · {{a.status}}</div>
           <div v-if="isAdmin && acquisition?.dropped" class="algorithm-note">丢块 {{acquisition.dropped}}</div>
           <div v-if="result?.signal?.trace_state==='candidate'" class="trace-diagnostic">
             <div class="trace-label">
-              <span>多轨迹 · 待复核，不报警</span>
+              <span>半高多轨迹 · 待复核</span>
               <strong>{{result.signal.trace_groups}} 组 · 分组置信度{{result.signal.trace_confidence && traceGrades[result.signal.trace_confidence]}}</strong>
             </div>
             <div>{{fmt(result.signal.trace_begin_s,2)}}–{{fmt(result.signal.trace_end_s,2)}} s · {{result.signal.trace_count}} 条可比轮廓</div>
@@ -727,6 +750,11 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
           </div>
           <details v-if="result?.signal || (isAdmin && acquisition) || observing.length" class="signal-summary">
             <summary>诊断明细</summary>
+            <template v-if="result?.raw_check">
+              <div>原始波形 · {{rawLabel}}</div>
+              <div>基线下移 {{result.raw_check.drop_v==null?'—':fmt(result.raw_check.drop_v*1000,1)+' mV'}} · 内轨外伸 {{percent(result.raw_check.nest_score??null)}}</div>
+              <div>扫幅偏差 {{percent(result.raw_check.span_change??null)}} · 上扫速度偏差 {{percent(result.raw_check.speed_change??null)}}</div>
+            </template>
             <template v-if="acquisition && isAdmin">
               <div>采样 {{acquisition.sample_rate?.toLocaleString()??'—'}} Sa/s · 排队 {{acquisition.queued}}/{{acquisition.capacity}}</div>
               <div>判定延迟 {{fmt(acquisition.processing_ms,1)}} ms · 重连 {{acquisition.restarts}}</div>

@@ -28,3 +28,19 @@ test('multi-trace lists occupy one CSV column each, preserving video and insuffi
   assert.deepEqual(short.slice(-6), ['0', '', '', '', '', ''])
   assert.ok(video.slice(header.indexOf('start_index')).every(value => value === ''))
 })
+
+test('raw windows keep host boundaries and multiple decisions even when the primary status is unknown', () => {
+  const record = {
+    time_s: 1, frame_index: 12, status: 'UNKNOWN', entropy: Array(6).fill(null),
+    symmetry: Array(3).fill(null), abnormal_run_s: 0, bad_regions: [], bad_pairs: [], invalid_regions: [],
+    raw_check: { mode:'decide', windows:[
+      {start: 497,stop:498,status:'WARMUP',hit:true},
+      {start: 498,stop:499,status:'NG',hit:true}
+    ] }
+  }
+  const [header, row] = waveformCSV([record]).split('\r\n').map(line=>line.split(','))
+  assert.equal(row.length,header.length)
+  assert.equal(row[header.indexOf('raw_start')],'497;498')
+  assert.equal(row[header.indexOf('raw_status')],'WARMUP;NG')
+  assert.equal(row[header.indexOf('status')],'UNKNOWN')
+})

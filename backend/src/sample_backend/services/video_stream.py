@@ -21,6 +21,7 @@ from typing import Literal
 from .incident_capture import IncidentCapture
 from .frame_renderer import render_detection_frame, resize_display_frame
 from .roi_detector import RoiWaterDetector
+from .sample_check.stream import SampleStream
 from .waveform_detection import WaveLayout, WaveSettings, WaveformDetector, render_waveform_frame
 from .station_position import STAGES, StageProfileStore, ReferencePositionRecognizer
 from .water_detection import Calibration, DemoConfig
@@ -96,6 +97,7 @@ class PythonVideoStream:
         self._profile = profile
         self._lock = threading.RLock()
         self._cap: cv2.VideoCapture | None = None
+        self._sample_stream = None
         self._detector: RoiWaterDetector | WaveformDetector | None = None
         self._live_started = 0.0
         self._detecting = True
@@ -141,6 +143,7 @@ class PythonVideoStream:
         if self._cap is not None:
             self._cap.release()
         self._cap = None
+        self._sample_stream = None
         self._detector = None
         self._initial_calibration = None
         self._detecting = False
@@ -177,6 +180,8 @@ class PythonVideoStream:
                 if self._mode == 'waveform':
                     assert isinstance(self._detector, WaveformDetector)
                     self._detector.reset()
+                    if self._sample_stream:
+                        self._sample_stream.reset()
                 elif self._mode == 'auto':
                     self._detector = None
                 else:
@@ -289,6 +294,10 @@ class PythonVideoStream:
                     self._incidents.actor = actor
                 self._cap = cap
                 self._detector = detector
+                if isinstance(detector, WaveformDetector) and hasattr(cap, 'summary'):
+                    check = detector.settings.raw_check
+                    if check.mode != 'off':
+                        self._sample_stream = SampleStream(check)
                 self._initial_calibration = initial_calibration
                 self._detecting = req.detecting
                 self._id = ('wave-' if mode == 'waveform' else '') + uuid4().hex
@@ -375,6 +384,8 @@ class PythonVideoStream:
         if self._mode == 'waveform':
             assert isinstance(self._detector, WaveformDetector)
             self._detector.reset()
+            if self._sample_stream:
+                self._sample_stream.reset()
         elif self._mode == 'auto':
             self._detector = None
         else:
@@ -711,6 +722,10 @@ class PythonVideoStream:
         summary = getattr(self._cap, 'summary', None)
         realtime = isinstance(self._cap, LiveWaveCapture)
         quality = self._cap.quality if realtime else ''
+        sample_stream = self._sample_stream
+        if quality and quality not in ('ACQUISITION_CONTINUITY_UNVERIFIED','ACQUISITION_FILLING'):
+            if sample_stream:
+                sample_stream.reset()
         if quality:
             self._detector.reset()
             self._history.clear()
@@ -744,6 +759,12 @@ class PythonVideoStream:
                     self._history.popleft()
             if summary:
                 data['signal'] = summary
+                if sample_stream and quality in ('','ACQUISITION_CONTINUITY_UNVERIFIED','ACQUISITION_FILLING'):
+                    sample_stream.apply(data, self._cap.pipeline, summary, realtime)
+                    # 主机时间仅供分窗。独立触发无法证明采集持续，结果只供复核。
+                    if quality or self._cap.continuity_unverified:
+                        data.update(status='UNKNOWN', reason=quality or 'ACQUISITION_CONTINUITY_UNVERIFIED',
+                                    triggered_algorithms=[], abnormal_run_s=0.0)
         self._live_overlay_result = data
         result = (dict(data) if data is not None else {
             'role_detection': self._detector.settings.role_detection,
