@@ -13,11 +13,11 @@ onMounted(() => dialog.value?.showModal())
 <template>
   <dialog ref="dialog" class="role-dialog logout-dialog" aria-labelledby="logout-dialog-title" aria-describedby="logout-dialog-description" @cancel.prevent="emit('cancel')">
     <header class="role-dialog-header">
-      <h2 id="logout-dialog-title">退出当前岗位</h2>
+      <h2 id="logout-dialog-title">退出登录</h2>
       <button type="button" class="modal-close" aria-label="取消退出" @click="emit('cancel')">×</button>
     </header>
     <div class="role-form">
-      <p id="logout-dialog-description">确认退出当前岗位并切换到晶圆生产员吗？</p>
+      <p id="logout-dialog-description">退出后将返回登录页，后台实时检测继续运行。</p>
       <footer class="role-dialog-actions">
         <button type="button" class="btn btn-muted" autofocus @click="emit('cancel')">取消</button>
         <button type="button" class="btn btn-primary" @click="emit('confirm')">确认退出</button>

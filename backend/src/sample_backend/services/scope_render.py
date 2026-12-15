@@ -35,7 +35,7 @@ def lines(img, xy, color, boundaries, dots=False):
             img[part[0, 1], part[0, 0]] = color
 
 
-def render(window, req):
+def render(window, req, *, evidence=None):
     samples, channels, rate, triggers, first, cuts, demo = window
     data = samples.astype(np.float64)
     n = len(data)
@@ -58,7 +58,7 @@ def render(window, req):
             color = COLORS[CHANNELS.index(channels[col])]
             label(
                 img,
-                'CH' + str(CHANNELS.index(channels[col]) + 1),
+                ('SCAN', 'BEAM')[col] if evidence else 'CH' + str(CHANNELS.index(channels[col]) + 1),
                 (LEFT + 14 + j * 105, 19),
                 color,
             )
@@ -85,11 +85,23 @@ def render(window, req):
             else:
                 x = np.linspace(LEFT, RIGHT, n, dtype='i4')
                 lines(img, np.column_stack((x, y)), color, cuts, dots)
+        if evidence:
+            # 橙条对应生成截图的半开样点范围，游标读原值，不能从像素反推。
+            lo, hi = evidence['geometry']
+            left = max(0, lo-first)
+            right = min(n, hi-first)
+            if left < right:
+                cv2.line(img, (LEFT+left*(RIGHT-LEFT)//n, TOP-3),
+                         (LEFT+right*(RIGHT-LEFT)//n, TOP-3), (65, 166, 255), 3)
+            x = LEFT+evidence['cursor']*(RIGHT-LEFT)//max(1, n-1)
+            cv2.line(img, (x, TOP), (x, BOTTOM), (220, 220, 220))
         for k in range(6):
+            seconds = (evidence['times'][round((n-1)*k/5)] if evidence else
+                       (req.start + (n - 1) * k / 5) / rate)
             label(
                 img,
-                f'{(req.start + (n - 1) * k / 5) / rate:.7g}s',
-                (LEFT - 20 + int((RIGHT - LEFT) * k / 5), 500),
+                f'{seconds:.7g}s',
+                (LEFT - (48 if k == 5 else 20) + int((RIGHT - LEFT) * k / 5), 500),
             )
     else:
         x, y = channels.index(req.x), channels.index(req.y)
@@ -150,7 +162,8 @@ def render(window, req):
             label(img, f'{y0:.4g}', (5, BOTTOM))
         else:
             label(img, 'No visible samples in gate', (443, 255))
-    label(img, 'a.u.' if demo else 'V', (7, 19))
+    unit = evidence['unit'] if evidence else ('a.u.' if demo else 'V')
+    label(img, unit, (7, 19))
     ok, buf = cv2.imencode('.png', img, [cv2.IMWRITE_PNG_COMPRESSION, 2])
     if not ok:
         raise ValueError('生成示波画面失败')

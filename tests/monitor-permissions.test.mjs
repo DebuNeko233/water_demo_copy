@@ -57,3 +57,30 @@ test('recording controls require the developer UI and use fixed IPC and POST end
   assert.match(main,/system:open-recordings'[\s\S]*?checkSender\(event\)\s+await requireDeveloper\(token\)/)
   assert.ok(!allowed('POST','/api/recordings/delete'))
 })
+
+test('account management and read-only incident endpoints are restricted to exact POST paths', () => {
+  for (const path of ['users/accounts','users/accounts/create','users/accounts/delete','users/password',
+    'incidents/list','incidents/detail','incidents/view']) {
+    assert.equal(allowed('POST','/api/'+path),true)
+    assert.equal(allowed('GET','/api/'+path),false)
+    assert.equal(allowed('POST','/api/'+path+'/'),false)
+  }
+  for (const path of ['users/dev-login','users/supervisor/login','incidents/delete','incidents/export']) {
+    assert.equal(allowed('POST','/api/'+path),false)
+  }
+  const handler=read('src/main/index.ts').split("ipcMain.handle('backend:dev-login'")[1].split('ipcMain.handle(')[0]
+  assert.match(handler,/checkSender\(event\)\s+if \(app.isPackaged\) return null/)
+  const preload=read('src/preload/index.ts')
+  assert.doesNotMatch(preload,/localStorage|sessionStorage/)
+  assert.match(preload,/path === '\/api\/users\/logout' && sent === account/)
+})
+
+test('the active monitor requires an account and separately gates history and device actions', () => {
+  const view=read('src/renderer/src/WaveformMonitor.vue')
+  assert.match(view, /<LoginScreen v-if="!token"[^>]*>\s*<template v-else>\s*<main ref="workspace"/)
+  assert.match(view, /role==='developer'/)
+  assert.match(view, /role==='supervisor'/)
+  assert.match(view, /<IncidentHistory v-if="incidentsOpen && canReview"/)
+  assert.match(view, /<OperationHistory v-if="operationsOpen&&canReview"/)
+  assert.doesNotMatch(read('src/renderer/src/components/LoginScreen.vue'),/<select/)
+})

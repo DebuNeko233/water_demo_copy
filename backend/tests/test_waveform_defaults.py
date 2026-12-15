@@ -5,6 +5,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 from fastapi.testclient import TestClient
+from account_client import sign_in
 
 from sample_backend.main import create_app
 from sample_backend.services.waveform_profile import WaveProfile, read_wave_profile, export_wave_profile
@@ -62,6 +63,7 @@ def test_defaults_original_csv_workflow_and_archive(monkeypatch, tmp_path):
         assert client.get('/api/waveform/profile').json()['settings']['entropy_ranges'] == []
         assert client.get('/api/waveform/profile').json()['settings']['role_reference'] == []
     with TestClient(create_app()) as client:
+        sign_in(client,'DefaultCheck123')
         assert client.get('/api/waveform/profile').json()['settings']['entropy_ranges'] == []
         assert client.get('/api/waveform/profile').json()['settings']['role_reference'] == []
 

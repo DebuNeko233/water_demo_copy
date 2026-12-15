@@ -3,13 +3,11 @@ import type { AlgorithmSettings } from '../utils/algorithm-settings.mjs'
 
 export type UserRole = 'operator' | 'admin'
 export interface UserStatus {
-  role: 'operator'
   admin_configured: boolean
-  supervisor_configured: boolean
-  settings: AlgorithmSettings
+  settings?: AlgorithmSettings
 }
 export interface AdminSession {
-  role: 'admin'
+  role: 'developer'
   admin_token: string
   settings: AlgorithmSettings
 }
@@ -20,9 +18,9 @@ export function setupAdministrator(password: string): Promise<AdminSession> {
   return window.desktop.backend.request<AdminSession>('POST', '/api/users/setup', { password })
 }
 export function loginAdministrator(password: string): Promise<AdminSession> {
-  return window.desktop.backend.request<AdminSession>('POST', '/api/users/login', { password })
+  return window.desktop.backend.request<AdminSession>('POST', '/api/users/login', { username:'admin', password })
 }
-export function logoutAdministrator(adminToken: string): Promise<{ role: 'operator' }> {
+export function logoutAdministrator(adminToken: string): Promise<{ role: 'anonymous' }> {
   return window.desktop.backend.request('POST', '/api/users/logout', {
     admin_token: adminToken,
   })
@@ -39,13 +37,9 @@ export interface Operation {
   at: string
   action: string
   status: number
-  role: 'developer' | 'operator' | 'supervisor'
-}
-export function loginSupervisor(password: string): Promise<{access_token: string}> {
-  return window.desktop.backend.request('POST', '/api/users/supervisor/login', { password })
-}
-export function saveSupervisorPassword(admin_token: string, password: string): Promise<void> {
-  return window.desktop.backend.request('POST', '/api/users/supervisor/password', { admin_token, password })
+  role: 'developer' | 'operator' | 'supervisor' | 'anonymous'
+  username: string|null
+  account_id:string|null
 }
 export function loadOperations(admin_token: string, before?: number): Promise<{ rows: Operation[]; more: boolean }> {
   return window.desktop.backend.request('POST', '/api/users/operations', { admin_token, before, limit: 50 })

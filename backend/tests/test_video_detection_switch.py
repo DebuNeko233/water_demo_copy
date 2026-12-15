@@ -6,6 +6,7 @@ import time
 import cv2
 import numpy as np
 from fastapi.testclient import TestClient
+from account_client import sign_in
 
 from sample_backend.main import create_app
 from sample_backend.services import video_stream
@@ -30,6 +31,7 @@ def make_video(tmp_path, count=16):
 def test_file_preview_plays_without_inference_and_resume_does_not_seek(tmp_path):
     path = make_video(tmp_path)
     with TestClient(create_app()) as client:
+        sign_in(client)
         opened = client.post('/api/video/open', json={
             'file_path': str(path), 'calibration': CAL,
             'detecting': False,

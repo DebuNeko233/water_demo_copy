@@ -4,27 +4,32 @@ import SourceSettings from './components/settings/SourceSettings.vue'
 import DetectionSettings from './components/settings/DetectionSettings.vue'
 import { recordings } from './services/recordings'
 import RecordingTools from './components/RecordingTools.vue'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { REGION_COLORS as colors } from './utils/waveform-colors.mjs'
+import IncidentHistory from './components/IncidentHistory.vue'
 import OperationHistory from './components/OperationHistory.vue'
-import { loginSupervisor, saveSupervisorPassword } from './services/user-management'
+import { roles, signIn, type Session } from './services/accounts'
 import { loadAlgorithms, type Algorithm } from './services/waveform-video'
-import AdminAccessDialog from './components/AdminAccessDialog.vue'
+import LoginScreen from './components/LoginScreen.vue'
 import ConfirmLogoutDialog from './components/ConfirmLogoutDialog.vue'
 import WaveformCalibrationOverlay from './components/WaveformCalibrationOverlay.vue'
 import { rawScenarios, type RawScenario } from './services/raw-signal'
 import { useWaveformVideoStream } from './composables/useWaveformVideoStream'
 import { defaultLayout, validateLayout, withBaseline, rectangles, type WaveLayout } from './utils/waveform-layout.mjs'
 import { loadWaveProfile, loadWaveDefaults, saveWaveProfile, exportWaveArchive, importWaveArchive, type WaveProfile, type WaveSettings, type WaveDefaults } from './services/waveform-video'
-import { loadUserStatus, setupAdministrator, loginAdministrator, logoutAdministrator } from './services/user-management'
+import { loadUserStatus, logoutAdministrator } from './services/user-management'
 import { publicVideoSource, adminVideoSource, saveVideoSource, inspectRecording, type RecordingInfo, cameraSnapshot, DEFAULT_VIDEO_SOURCE, type VideoSourceSettings, type VideoSourceStatus, type AutoCalibration } from './services/video-source'
 import brandIconUrl from './assets/brand-icon.ico?url'
 
 const token=ref('')
-const supervisor=ref(false), canLoginSupervisor=ref(false), operationsOpen=ref(false)
+const incidentsOpen=ref(false)
+const user=ref<Session>()
+const supervisor=computed(()=>user.value?.role==='supervisor')
+const operationsOpen=ref(false)
 const algorithms=ref<Algorithm[]>([])
-const isAdmin=computed(()=>!!token.value && !supervisor.value)
-const d=useWaveformVideoStream(()=>isAdmin.value?token.value:undefined)
+const isAdmin=computed(()=>user.value?.role==='developer')
+const canReview=computed(()=>supervisor.value||isAdmin.value)
+const d=useWaveformVideoStream(()=>isAdmin.value?token.value:undefined,()=>!!token.value)
 const scenarios=ref<RawScenario[]>([])
 const csvFile=ref<File|null>(null)
 const recordingInfo=ref<RecordingInfo|null>(null)
@@ -45,8 +50,8 @@ const defaults=ref<WaveDefaults|null>(null)
 const usingDefaults=ref(false)
 const source=ref<VideoSourceStatus>({kind:'file',usb_index:0})
 const sourceDraft=ref<VideoSourceSettings>({...DEFAULT_VIDEO_SOURCE})
-const configured=ref(false)
-const loginOpen=ref(false), loginBusy=ref(false), loginError=ref('')
+const configured=ref<boolean|null>(null)
+const loginBusy=ref(false), loginError=ref('')
 const logoutConfirmOpen=ref(false)
 const busy=ref(false), message=ref('')
 const modal=ref<'calibration'|'settings'|null>(null)
@@ -99,6 +104,7 @@ const seekDraft=ref<number|null>(null)
 const resumeSeek=ref(false)
 let resumeModal=false
 let snapshotVersion=0
+let offSession: (()=>void)|undefined
 let off: (()=>void)|undefined
 const isWaveLive=computed(()=>['live_demo','hantek'].includes(source.value.kind))
 const sourceLabel=computed(()=>({live_demo:'实时模拟',hantek:'HT6004BX',file:'本地视频',rtsp:'RTSP 摄像头',usb:'USB 摄像头',demo:'模拟数据',csv:'SCAN/BEAM 数据'}[source.value.kind]))
@@ -197,67 +203,68 @@ const chartPaths=computed(()=>{
   })
 })
 async function refresh(){
+  const identity=token.value
+  if(!identity)return
   try{
-    const [p,s,u,items]=await Promise.all([loadWaveProfile(),publicVideoSource(),loadUserStatus(),loadAlgorithms()])
+    const [p,s,items]=await Promise.all([loadWaveProfile(),publicVideoSource(),loadAlgorithms()])
+    if(identity!==token.value)return
     algorithms.value=items
-    profile.value=p;source.value=s;configured.value=u.admin_configured
-    message.value=''
+    profile.value=p;source.value=s;message.value=''
   }catch{message.value='Python 后端尚未就绪，请重试连接'}
 }
-async function reconnect(){
-  try{await window.desktop.backend.retry();await refresh()}catch{message.value='重连失败，请查看启动日志'}
+let boot=0
+async function bootstrap(){
+  const epoch=++boot
+  if(token.value)return
+  loginError.value=''
+  try{
+    const status=await loadUserStatus()
+    if(epoch!==boot)return
+    const session=await window.desktop.backend.developmentLogin()
+    if(epoch!==boot)return
+    if(session)await enter(session)
+    else configured.value=status.admin_configured
+  }catch{if(epoch===boot){configured.value=null;loginError.value='无法连接登录服务'}}
 }
-async function switchRole(){
-  if(busy.value||loginBusy.value)return
-  if(token.value){
-    logoutConfirmOpen.value=true
-  }else{
-    loginError.value='';loginOpen.value=true
-    try{
-      const u=await loadUserStatus()
-      configured.value=u.admin_configured
-      canLoginSupervisor.value=u.supervisor_configured
-    }catch{}
-  }
+async function reconnect(){
+  try{await window.desktop.backend.retry();if(token.value)await refresh();else await bootstrap()}
+  catch{loginError.value=message.value='重连失败，请查看启动日志'}
 }
 async function confirmLogout(){
   if(!logoutConfirmOpen.value||!token.value)return
   logoutConfirmOpen.value=false
   loginBusy.value=true
+  d.pause()
   try{
     await logoutAdministrator(token.value)
     clearIdentity()
-    closeModal()
-    if(isDetecting.value&&!isPlaying.value)d.play()
-  }catch{message.value='退出失败，请检查连接并重试'}
+  }catch{message.value='退出失败，请检查连接并重试';if(token.value)d.play()}
   finally{loginBusy.value=false}
 }
 function clearIdentity(){
-  token.value='';supervisor.value=false;operationsOpen.value=false
-  loginOpen.value=false;logoutConfirmOpen.value=false
+  ++boot
+  d.pause()
+  user.value=undefined;token.value='';operationsOpen.value=false;incidentsOpen.value=false
+  logoutConfirmOpen.value=false
   sourceDraft.value={...DEFAULT_VIDEO_SOURCE};csvFile.value=null
+  closeModal(false)
+  loginError.value=''
 }
-async function authorize(password:string,asSupervisor=false){
+async function enter(session:Session){
+  user.value=session;token.value=session.admin_token;configured.value=true
+  await refresh()
+  if(hasSession.value && token.value && isDetecting.value)d.play()
+}
+async function authorize(name:string,password:string){
+  if(configured.value===null || loginBusy.value)return
   loginBusy.value=true;loginError.value=''
+  const epoch=++boot
   try{
-    if(asSupervisor){
-      token.value=(await loginSupervisor(password)).access_token
-    }else{
-      const r=configured.value?await loginAdministrator(password):await setupAdministrator(password)
-      token.value=r.admin_token
-    }
-    supervisor.value=asSupervisor;configured.value=true;loginOpen.value=false
-  }catch{loginError.value='登录失败，请检查岗位、密码或后端连接'}
-  finally{loginBusy.value=false}
-}
-async function saveAccess(password:string){
-  if(!isAdmin.value||busy.value||password.length<8)return
-  busy.value=true
-  try{
-    await saveSupervisorPassword(token.value,password)
-    canLoginSupervisor.value=true;closeModal();message.value='主管密码已保存'
-  }catch{message.value='主管密码保存失败，请确保与开发者密码不同'}
-  finally{busy.value=false}
+    const session=await signIn(name,password,!configured.value)
+    if(epoch===boot)await enter(session)
+  }catch(e){
+    loginError.value=String(e).includes('LOGIN_LOCKED')?'尝试次数过多，请 30 秒后重试':'登录失败，请检查用户名、密码和连接'
+  }finally{loginBusy.value=false}
 }
 async function openVideo(detect=false){
   if(busy.value||supervisor.value||(!detect&&!isAdmin.value))return
@@ -600,18 +607,19 @@ async function archive(action:'import'|'export'){
   finally{busy.value=false}
 }
 function windowAction(a:'minimize'|'toggleMaximize'|'closeWindow'){void window.desktop.system[a]()}
-function esc(e:KeyboardEvent){if(e.key==='Escape'&&!busy.value){if(operationsOpen.value)operationsOpen.value=false;else if(logoutConfirmOpen.value)logoutConfirmOpen.value=false;else if(loginOpen.value)loginOpen.value=false;else if(modal.value==='calibration')closeModal()}}
+function esc(e:KeyboardEvent){if(e.key==='Escape'&&!busy.value){if(operationsOpen.value)operationsOpen.value=false;else if(logoutConfirmOpen.value)logoutConfirmOpen.value=false;else if(modal.value==='calibration')closeModal()}}
 onMounted(()=>{
   workspaceObserver=new ResizeObserver(entries=>{workspaceWidth.value=entries[0].contentRect.width})
-  if(workspace.value)workspaceObserver.observe(workspace.value)
-  void refresh()
+  watch(workspace,(next,old)=>{if(old)workspaceObserver?.unobserve(old);if(next)workspaceObserver?.observe(next)})
+  offSession=window.desktop.backend.onSessionEnded(clearIdentity)
+  void bootstrap()
   off=window.desktop.backend.onStatus(s=>{
-    if(s==='ready'){clearIdentity();closeModal(false);d.invalidate();void refresh()}
-    if(s==='offline'||s==='failed'){clearIdentity();closeModal(false);d.invalidate();message.value='Python 后端已断开'}
+    if(s==='ready'&&!token.value){void bootstrap()}
+    if(s==='offline'||s==='failed'){clearIdentity();configured.value=null;d.invalidate();loginError.value='Python 后端已断开'}
   })
   window.addEventListener('keydown',esc)
 })
-onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventListener('keydown',esc)})
+onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();window.removeEventListener('keydown',esc)})
 </script>
 
 <template>
@@ -620,8 +628,9 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
       <div class="brand"><div class="brand-icon"><img :src="brandIconUrl" alt=""/></div><div class="brand-name">ZeboVision</div></div>
       <div class="app-title">注入机波形检测系统</div>
       <div class="header-actions">
-        <button v-if="token" class="btn btn-muted" @click="operationsOpen=true">操作记录</button>
-        <button class="role-switch" :disabled="busy||loginBusy" @click="switchRole" :aria-label="token?'退出当前岗位':'切换岗位'"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>{{isAdmin?'开发者':supervisor?'主管':'晶圆生产员'}}</span></button>
+        <button v-if="canReview" class="btn btn-muted" @click="incidentsOpen=true">异常记录</button>
+        <button v-if="canReview" class="btn btn-muted" @click="operationsOpen=true">操作记录</button>
+        <button v-if="user" class="role-switch" :title="user.username+' · '+roles[user.role]+' · 退出登录'" :disabled="busy||loginBusy" @click="logoutConfirmOpen=true" aria-label="退出登录"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>{{user.username}} · {{roles[user.role]}}</span></button>
         <button v-if="isAdmin" class="algorithm-gear" title="系统设置" aria-label="系统设置" :disabled="busy" @click="openSettings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4.2 4.2l2.1 2.1m11.4 11.4 2.1 2.1M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></button>
         <div class="window-controls">
           <button title="最小化" @click="windowAction('minimize')">—</button>
@@ -630,6 +639,8 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
         </div>
       </div>
     </header>
+    <LoginScreen v-if="!token" :configured="configured" :error="loginError" :busy="loginBusy" @submit="authorize" @retry="reconnect"/>
+    <template v-else>
     <main ref="workspace" class="workspace" :class="{'wave-resizing':resizingPanels}" :style="{gridTemplateColumns:panelColumns}">
       <section class="panel video-panel">
         <div class="panel-heading"><span class="panel-title">检测画面</span><div class="heading-actions">
@@ -750,6 +761,8 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
         <strong>{{sourceLabel}}</strong>
         <span v-if="offline" class="offline" role="alert">采集断开，正在重连</span>
         <span v-else-if="sourceNotice">{{sourceNotice}}</span>
+        <span v-if="result?.archive_failed" class="offline" role="alert">异常归档失败，请检查存储</span>
+        <span v-else-if="result?.archive_disabled" class="offline">异常归档已关闭</span>
         <span v-if="videoWidth && isAdmin && !message && !offline">{{videoWidth}} × {{videoHeight}} · {{sourceFrameRate.toFixed(1)}} FPS</span>
         <span v-if="message" class="wave-message" role="status">{{message}}</span>
       </div>
@@ -759,9 +772,9 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
         <button v-if="isAdmin" class="btn btn-muted" :disabled="!records.length" @click="d.exportCSV">导出结果</button>
       </div>
     </footer>
-    <OperationHistory v-if="operationsOpen&&token" :token="token" @close="operationsOpen=false"/>
+    <IncidentHistory v-if="incidentsOpen && canReview" :key="token" :token="token" :live-state="state" @close="incidentsOpen=false"/>
+    <OperationHistory v-if="operationsOpen&&canReview" :token="token" @close="operationsOpen=false"/>
     <ConfirmLogoutDialog v-if="logoutConfirmOpen&&token" @cancel="logoutConfirmOpen=false" @confirm="confirmLogout"/>
-    <AdminAccessDialog v-if="loginOpen" :supervisor="canLoginSupervisor" :configured="configured" :busy="loginBusy" :error="loginError" @cancel="loginOpen=false" @submit="authorize"/>
     <div v-if="modal==='calibration'&&isAdmin" class="modal-mask">
       <section class="calibration-modal wave-calibration" role="dialog" aria-modal="true" aria-label="七区域标定">
         <div class="modal-header"><h2>七区域标定</h2><button class="modal-close" :disabled="busy" @click="closeModal()">×</button></div>
@@ -790,10 +803,10 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
     </div>
     <MonitorSettings v-if="modal==='settings'&&isAdmin&&draft"
       :source="sourceDraft" :source-label="sourceLabel" :profile="draft" :file="csvFile" :info="recordingInfo"
-      :preview-error="previewError" :preset="usingDefaults" :supervisor="canLoginSupervisor"
+      :preview-error="previewError" :preset="usingDefaults" :token="token"
       :live-session="isWaveLive&&hasSession" :message="message" :busy="busy"
       @close="closeModal()" @clear="message=''" @source-save="applySource" @detector-save="applyDetector"
-      @access-save="saveAccess" @archive="archive">
+      @archive="archive">
       <template #source>
         <SourceSettings :source="sourceDraft" :scenarios="scenarios" :file="csvFile" :info="recordingInfo"
           :part="requestedPart" :preview-error="previewError" :manual="mappingChanged" :recording="selectedRecording"
@@ -806,9 +819,11 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
           @ranges="enableRanges" @learn="useNormalSamples" @preset="useSimulationDefaults"/>
       </template>
     </MonitorSettings>
+    </template>
   </div>
 </template>
 <style scoped>
+.role-switch span{max-width:145px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wave-app .app-header{height:60px;padding:0 14px}
 .wave-app .app-title{font-size:20px}
 .wave-app .header-actions{gap:8px;-webkit-app-region:no-drag}
@@ -883,6 +898,13 @@ onBeforeUnmount(()=>{workspaceObserver?.disconnect();off?.();window.removeEventL
 @container (max-width:395px){
   .wave-metric-grid .wave-metric{padding:5px;display:grid;justify-content:start}
   .wave-metric-grid b{font-size:15px}
+}
+@media(max-width:1030px){
+  .wave-app .app-header{grid-template-columns:auto 1fr auto;gap:12px}
+  .wave-app .app-title{text-align:center;font-size:16px}
+}
+@media(max-width:905px){
+  .wave-app .brand-name{display:none}
 }
 @media(max-width:980px){
   .wave-app .app-title{font-size:16px}

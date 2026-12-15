@@ -39,10 +39,10 @@ def test_longer_than_old_limit_import_snapshot_seek_restart(monkeypatch, tmp_pat
         assert c.post('/api/video/source/save',json=req).status_code==422
         assert c.post('/api/video/source/config',json={'admin_token':token}).json()['raw_id']==saved.json()['source']['raw_id']
     with TestClient(create_app()) as c:
+        token=c.post('/api/users/login',json={'username':'admin', 'password':'LongCsvTest123'}).json()['admin_token']
         result=c.post('/api/waveform/open',json={'detecting':True}).json()
         assert result['duration_s']==pytest.approx(30)
         assert c.post('/api/video/seek',json={'session_id':result['session_id'],'time_s':29}).status_code==403
-        token=c.post('/api/users/login',json={'password':'LongCsvTest123'}).json()['admin_token']
         packet=c.post('/api/video/seek',json={'admin_token':token,'session_id':result['session_id'],'time_s':29}).json()
         assert packet['time_s']==29 and packet['jpeg_base64']
 

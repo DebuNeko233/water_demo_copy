@@ -71,7 +71,7 @@ function checkSender(event: Electron.IpcMainInvokeEvent): void {
 // Renderer 只能调用这些预先批准的 IPC；不能直接使用 Node.js 或传任意命令。
 async function requireDeveloper(token: unknown): Promise<void> {
   if (typeof token !== 'string' || !token) throw new Error('Developer access required')
-  await backend.request('POST', '/api/users/developer/check', { admin_token: token })
+  await backend.request('POST', '/api/users/developer/check', { admin_token: token }, token)
 }
 
 function registerIpc(): void {
@@ -87,12 +87,21 @@ function registerIpc(): void {
     checkSender(event)
     return retryBackend()
   })
-  ipcMain.handle('backend:request', (event, method: unknown, apiPath: unknown, body?: unknown) => {
+  ipcMain.handle('backend:dev-login', async event => {
+    checkSender(event)
+    if (app.isPackaged) return null
+    await backend.request('GET', '/api/health')
+    const file = path.join(app.getAppPath(), 'backend', '.venv', '.zv-dev-login')
+    const key = await fs.promises.readFile(file, 'utf8')
+    if (!/^[a-f0-9]{64}$/.test(key)) throw new Error('Development login unavailable')
+    return backend.request('POST', '/api/users/dev-login', { key })
+  })
+  ipcMain.handle('backend:request', (event, method: unknown, apiPath: unknown, body?: unknown, account?: string) => {
     checkSender(event)
     if ((method !== 'GET' && method !== 'POST') || typeof apiPath !== 'string' || !monitorRequestAllowed(method, apiPath)) {
       throw new Error('Invalid API request')
     }
-    return backend.request(method, apiPath, body)
+    return backend.request(method, apiPath, body, account)
   })
   ipcMain.handle('system:select-file', async (event, token?: unknown) => {
     checkSender(event)
@@ -284,14 +293,11 @@ async function runPackagedSmokeTest(): Promise<void> {
         const gear = document.querySelector('button.algorithm-gear[aria-label="系统设置"]')
         const role = document.querySelector('button.role-switch')?.textContent?.trim()
         const fileInput = document.querySelector('input[type="file"]')
-        // Every launch is an operator session, including when the device has
-        // a previously configured administrator. Gear must not be rendered.
-        if (title !== '注入机波形检测系统' ||
-            monitor !== '检测画面' || role !== '晶圆生产员' ||
-            openVideo || gear || fileInput || document.querySelector('.video-footer')) {
-          throw new Error('Operator-by-default monitor entry not rendered correctly')
+        if (title !== '注入机波形检测系统' || !document.querySelector('.login-screen') ||
+            monitor || role || openVideo || gear || fileInput || document.querySelector('.video-footer')) {
+          throw new Error('Packaged login screen not rendered correctly')
         }
-        return 'ZeboVision operator monitor entry OK'
+        return 'ZeboVision login entry OK'
       })()`,
       true,
     )

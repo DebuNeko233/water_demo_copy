@@ -2,6 +2,7 @@
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from account_client import sign_in
 
 from sample_backend.main import create_app
 from sample_backend.services.raw_signal_detection import analyze, calibrate, read_csv, validate, write_csv
@@ -82,6 +83,7 @@ def test_plot_keeps_spikes_and_xy_pairing():
 def test_api_demo_import_export_and_stale_sessions(tmp_path, monkeypatch):
     monkeypatch.setenv('APP_DATA_DIR', str(tmp_path))
     with TestClient(create_app()) as client:
+        sign_in(client)
         catalog = client.get('/api/raw-signal/scenarios').json()
         assert len(catalog) == 16
         assert {'dual_trace', 'triple_trace', 'quad_trace'} <= {s['key'] for s in catalog}
@@ -114,4 +116,6 @@ def test_raw_api_keeps_packaged_session_protection(tmp_path, monkeypatch):
     monkeypatch.setenv('APP_SESSION_TOKEN', 'test-only-session')
     with TestClient(create_app()) as client:
         assert client.post('/api/raw-signal/demo', json={}).status_code == 401
+        client.headers['x-session-token']='test-only-session'
+        sign_in(client)
         assert client.get('/api/raw-signal/scenarios', headers={'x-session-token': 'test-only-session'}).status_code == 200

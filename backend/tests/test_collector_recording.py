@@ -99,7 +99,7 @@ def test_import_replay_restart_reject_and_cleanup(tmp_path, monkeypatch):
         assert np.count_nonzero(a[:, :, 1]) > 0
         cap.release()
         assert cap.recording.values is None and cap.read() == (False, None)
-        token = client.post('/api/users/login', json={'password': 'CollectorRaw123'}).json()['admin_token']
+        token = client.post('/api/users/login', json={'username':'admin', 'password': 'CollectorRaw123'}).json()['admin_token']
         assert client.post('/api/video/source/save', json={'admin_token': token, 'source': {'kind': 'demo'}}).status_code == 200
         assert not list(cache.glob('*'))
 
@@ -226,7 +226,7 @@ def test_change_range_without_reimport_and_invalid_save_rollback(tmp_path, monke
         assert len(list(cache.parent.glob('*.zwraw'))) == 1
     with TestClient(create_app()) as client:
         profile = {'layout': asdict(WaveLayout(640, 480, 320, 72, 192, 360, 256, 220, 140))}
-        token = client.post('/api/users/login', json={'password': 'CollectorRaw123'}).json()['admin_token']
+        token = client.post('/api/users/login', json={'username':'admin', 'password': 'CollectorRaw123'}).json()['admin_token']
         client.post('/api/waveform/profile/save', json={'admin_token': token, 'profile': profile})
         opened = client.post('/api/waveform/open', json={'admin_token': token}).json()
         assert opened['duration_s'] == .5

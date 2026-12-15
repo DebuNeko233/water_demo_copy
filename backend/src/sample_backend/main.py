@@ -1,6 +1,7 @@
 """FastAPI 应用工厂：装配中间件、路由和生命周期资源。"""
 
 import hmac
+import os
 import sqlite3
 from starlette.concurrency import run_in_threadpool
 from .services.operation_audit import ACTIONS, OperationAudit
@@ -15,6 +16,8 @@ from .api.control import router as control_router
 from .api.detection import router as detection_router
 from .api.video import router as video_router
 from .api.waveform import router as waveform_router
+from .api.incidents import router as incidents_router
+from .services.incident_store import IncidentStore
 from .api.recordings import router as recordings_router
 from .services.recording_hub import RecordingHub
 from .services.playback import PlaybackLibrary
@@ -28,12 +31,19 @@ from .core.logging import configure_logging
 from .services.demo_jobs import DemoJobs
 from .services.water_session import WaterDetectionSession
 from .services.video_stream import PythonVideoStream
-from .services.user_access import LocalUserAccess
+from .services.user_access import LocalUserAccess, AccessDenied
 from .services.station_position import StageProfileStore
 from .services.video_source import VideoSourceStore
 from .services.waveform_profile import WaveProfileStore
 from .services.event_hub import EventHub
 from .services.raw_signal_session import RawSignalSession
+
+
+PUBLIC = {'/api/health', '/api/echo', '/api/users/status', '/api/users/setup', '/api/users/login'}
+MONITOR = {'/api/users/logout', '/api/video/source', '/api/video/next', '/api/waveform/profile',
+           '/api/waveform/algorithms', '/api/waveform/acquisition/status'}
+OPERATE = {'/api/waveform/open', '/api/video/detection/start', '/api/video/detection/stop'}
+REVIEW = {'/api/users/operations', '/api/incidents/list', '/api/incidents/detail', '/api/incidents/view'}
 
 
 @asynccontextmanager
@@ -50,7 +60,9 @@ async def lifespan(app: FastAPI):
     root = data_directory()/'recordings'
     app.state.recorder = RecordingHub(root)
     app.state.playback = PlaybackLibrary(root)
-    app.state.wave_stream = PythonVideoStream(recorder=app.state.recorder)
+    app.state.incidents = IncidentStore(data_directory()/'incidents',
+                                        enabled=os.environ.get('ZV_INCIDENT_ARCHIVE') != '0')
+    app.state.wave_stream = PythonVideoStream(recorder=app.state.recorder, incidents=app.state.incidents)
     app.state.audit = OperationAudit()
     app.state.user_access = LocalUserAccess()
     app.state.raw_signal = RawSignalSession()
@@ -61,6 +73,7 @@ async def lifespan(app: FastAPI):
         # 先停任务，再关闭事件中心，避免退出时任务仍在广播。
         await run_in_threadpool(app.state.recorder.shutdown)
         app.state.wave_stream.close()
+        await run_in_threadpool(app.state.incidents.shutdown)
         app.state.video_stream.close()
         await app.state.jobs.close()
         await app.state.events.close()
@@ -85,20 +98,33 @@ def create_app() -> FastAPI:
             # 开发模式令牌为空；发行模式才启用随机令牌校验。
             if required and not hmac.compare_digest(required, supplied):
                 return JSONResponse(status_code=401, content={"detail": "INVALID_SESSION"})
+        path = request.url.path
+        request.state.actor = {'role':'anonymous', 'username':None, 'account_id':None}
+        public = path in PUBLIC or (path=='/api/users/dev-login' and getattr(request.app.state,'development',False))
+        if path.startswith('/api/') and not public:
+            credential = request.headers.get('x-account-token',request.cookies.get('zv_account'))
+            try:
+                request.state.actor = request.app.state.user_access.identity(credential)
+            except AccessDenied:
+                return JSONResponse(status_code=403, content={'detail':'LOGIN_REQUIRED'})
         action = ACTIONS.get(request.url.path) if request.method == 'POST' else None
-        if not action:
-            return await call_next(request)
-        role = request.app.state.user_access.role
+        role = request.state.actor['role']
         code = 500
         try:
+            if (path.startswith('/api/') and not public and role != 'developer'
+                    and path not in MONITOR and not (role=='operator' and path in OPERATE)
+                    and not (role=='supervisor' and path in REVIEW)):
+                code = 403
+                return JSONResponse(status_code=code, content={'detail':'ROLE_FORBIDDEN'})
             response = await call_next(request)
             code = response.status_code
             return response
         finally:
             # 审计失败不能隐瞒，也不能把已经执行过的命令重放一次。
             try:
-                await run_in_threadpool(request.app.state.audit.append, role,
-                                        getattr(request.state, 'action', action), code)
+                if action:
+                    await run_in_threadpool(request.app.state.audit.append, request.state.actor,
+                                            getattr(request.state, 'action', action), code)
             except sqlite3.Error:
                 logger.error('Operation audit write failed')
 
@@ -107,6 +133,7 @@ def create_app() -> FastAPI:
     app.include_router(video_router)
     app.include_router(waveform_router)
     app.include_router(recordings_router)
+    app.include_router(incidents_router)
     app.include_router(raw_signal_router)
     app.include_router(users_router)
     app.include_router(stations_router)

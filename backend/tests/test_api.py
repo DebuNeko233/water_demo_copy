@@ -1,6 +1,7 @@
 """Small tests for the public request contract."""
 
 from fastapi.testclient import TestClient
+from account_client import sign_in
 from sample_backend.main import app
 
 
@@ -31,6 +32,7 @@ def test_private_shutdown_is_restricted():
 
 def test_cancel_demo_task_and_query_final_state():
     with TestClient(app) as client:
+        sign_in(client)
         started = client.post("/api/tasks/demo").json()
         task_id = started["task_id"]
 
@@ -44,4 +46,5 @@ def test_cancel_demo_task_and_query_final_state():
 
 def test_cancel_unknown_task_returns_404():
     with TestClient(app) as client:
+        sign_in(client)
         assert client.post("/api/tasks/unknown/cancel").status_code == 404

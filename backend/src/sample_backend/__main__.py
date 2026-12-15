@@ -107,7 +107,7 @@ def main() -> None:
     arguments = parser.parse_args()
     # --dev 为固定 8765 端口；不带参数为 Electron 使用的动态端口。
     if arguments.dev:
-        uvicorn.run("sample_backend.main:app", host="127.0.0.1", port=8765, reload=True)
+        uvicorn.run("sample_backend.development:start", factory=True, host="127.0.0.1", port=8765, reload=True)
     else:
         asyncio.run(run_managed(0))
 

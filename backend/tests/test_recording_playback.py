@@ -256,7 +256,7 @@ def test_permissions_live_playback_and_logout(tmp_path, monkeypatch):
         def call(route, **kw):
             return post('recordings/' + route, admin_token=dev, **kw)
 
-        post('users/supervisor/password', admin_token=dev, password='test-supervisor')
+        post('users/accounts/create', username='supervisor', role='supervisor', admin_token=dev, password='test-supervisor')
         sid = post('waveform/open', admin_token=dev, detecting=False)['session_id']
         started = call('start', session_id=sid)
         post('video/detection/start', session_id=sid)
@@ -281,7 +281,7 @@ def test_permissions_live_playback_and_logout(tmp_path, monkeypatch):
         )
         assert post('video/next', session_id=sid)['detecting']
         post('users/logout', admin_token=dev)
-        sup = post('users/supervisor/login', password='test-supervisor')['access_token']
+        sup = post('users/login', username='supervisor', password='test-supervisor')['admin_token']
         for route, body in [
             ('status', {}),
             ('list', {}),
@@ -302,7 +302,7 @@ def test_permissions_live_playback_and_logout(tmp_path, monkeypatch):
         assert any(r['action'] == '开始原始录制' and r['status'] == 200 for r in logs)
         assert all(dev not in str(r) and key not in str(r) for r in logs)
     with TestClient(create_app()) as c:
-        new = c.post('/api/users/login', json={'password': 'phase-two-test'}).json()[
+        new = c.post('/api/users/login', json={'username':'admin', 'password': 'phase-two-test'}).json()[
             'admin_token'
         ]
         entries = c.post('/api/recordings/list', json={'admin_token': new}).json()

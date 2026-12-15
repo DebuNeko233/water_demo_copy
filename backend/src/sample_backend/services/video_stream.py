@@ -18,6 +18,7 @@ import cv2
 from pydantic import BaseModel, Field
 from typing import Literal
 
+from .incident_capture import IncidentCapture
 from .frame_renderer import render_detection_frame, resize_display_frame
 from .roi_detector import RoiWaterDetector
 from .waveform_detection import WaveLayout, WaveSettings, WaveformDetector, render_waveform_frame
@@ -89,7 +90,8 @@ class VideoStopInput(BaseModel):
 
 
 class PythonVideoStream:
-    def __init__(self, profile: StageProfileStore | None = None, *, recorder=None) -> None:
+    def __init__(self, profile: StageProfileStore | None = None, *, recorder=None, incidents=None) -> None:
+        self._incidents = IncidentCapture(incidents) if incidents is not None else None
         self._recorder = recorder
         self._profile = profile
         self._lock = threading.RLock()
@@ -128,6 +130,8 @@ class PythonVideoStream:
         self._live_error = ''
 
     def _close(self) -> None:
+        if self._incidents:
+            self._incidents.reset()
         self._live_stop = True
         self._live_cv.notify_all()
         self._live_packet = None
@@ -159,11 +163,13 @@ class PythonVideoStream:
             self._close()
 
 
-    def set_detection(self, session_id: str, enabled: bool) -> dict:
+    def set_detection(self, session_id: str, enabled: bool, *, actor=None) -> dict:
         """Toggle inference without seeking, pausing or closing the source."""
         with self._live_cv:
             self._verify(session_id)
             if enabled and not self._detecting:
+                if self._incidents:
+                    self._incidents.actor = actor
                 self._history.clear()
                 self._candidate_stage = None
                 self._candidate_count = 0
@@ -183,6 +189,8 @@ class PythonVideoStream:
                 self._detect_after = time.monotonic()
             self._detecting = enabled
             if not enabled:
+                if self._incidents:
+                    self._incidents.reset()
                 self._live_overlay_result = None
                 self._history.clear()
             return {'detecting': self._detecting}
@@ -194,7 +202,7 @@ class PythonVideoStream:
     def open(self, req: VideoOpenInput | WaveVideoOpenInput,
              source_settings: VideoSourceSettings | None = None,
              waveform_layout: WaveLayout | None = None,
-             waveform_settings: WaveSettings | None = None) -> dict:
+             waveform_settings: WaveSettings | None = None, *, actor=None) -> dict:
         settings = source_settings or VideoSourceSettings()
         if isinstance(req, WaveVideoOpenInput):
             if waveform_layout is None or waveform_settings is None:
@@ -213,11 +221,11 @@ class PythonVideoStream:
                 cap = LiveWaveCapture(settings)
                 if self._recorder is not None:
                     self._recorder.attach(cap.reader)
-                return self._open_capture(req, settings, waveform_layout, waveform_settings, cap)
+                return self._open_capture(req, settings, waveform_layout, waveform_settings, cap, actor)
         return self._open_capture(req, settings, waveform_layout, waveform_settings,
-                                  open_capture(settings, file_path))
+                                  open_capture(settings, file_path), actor)
 
-    def _open_capture(self, req, settings, waveform_layout, waveform_settings, cap):
+    def _open_capture(self, req, settings, waveform_layout, waveform_settings, cap, actor=None):
         live = settings.kind in LIVE_SOURCES
         try:
             width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
@@ -277,6 +285,8 @@ class PythonVideoStream:
                 detector = RoiWaterDetector((height, width), fps, initial_calibration, cfg)
             with self._lock:
                 self._close()
+                if self._incidents:
+                    self._incidents.actor = actor
                 self._cap = cap
                 self._detector = detector
                 self._initial_calibration = initial_calibration
@@ -353,6 +363,8 @@ class PythonVideoStream:
             index = min(index, self._frame_count - 1)
         if not self._cap.set(cv2.CAP_PROP_POS_FRAMES, index) and index != 0:
             raise InvalidFrame('Video decoder does not support seeking')
+        if self._incidents:
+            self._incidents.reset()
         self._next_index = index
         self._live_overlay_result = None
         # User-requested seek is a new inspection segment; restart exactly
@@ -482,6 +494,8 @@ class PythonVideoStream:
             except Exception:
                 with self._live_cv:
                     if self._id == session_id:
+                        if self._incidents:
+                            self._incidents.reset()
                         self._live_error = '实时采集接收失败，请重新连接'
                         self._live_cv.notify_all()
                         cap.release()
@@ -499,6 +513,8 @@ class PythonVideoStream:
                     if packet['ended']:
                         raise InvalidFrame('实时视频源已断开')
                 except Exception:
+                    if self._incidents:
+                        self._incidents.reset()
                     self._live_error = ('实时波形处理失败，请检查采集源并重新连接' if raw
                                         else '实时视频源读取失败，请检查连接并重新连接')
                     self._live_cv.notify_all()
@@ -624,6 +640,8 @@ class PythonVideoStream:
         else:
             ok, frame = self._cap.read()
         if not ok or (frame is None and not raw_batch):
+            if self._incidents:
+                self._incidents.reset()
             return {'ended': True}
         self._last_raw_frame = frame
         decoded_at = time.perf_counter()
@@ -752,6 +770,10 @@ class PythonVideoStream:
             result['acquisition'] = dict(self._cap.health, quality=quality,
                 analyzed_ms=round((time.monotonic()-self._cap.started)*1000, 2),
                 processing_ms=round((time.monotonic()-latest.received)*1000, 2) if latest else None)
+        if self._incidents and self._detecting:
+            self._incidents.observe(self._source_kind, self._cap, self._detector, result, frame, realtime)
+            result['archive_failed'] = self._incidents.store.failed
+            result['archive_disabled'] = not self._incidents.store.enabled
         if with_preview:
             packet['jpeg_base64'] = self._encode_preview(frame, self._detector, data)
             packet['performance']['preview_ms'] = round((time.perf_counter()-analyzed)*1000, 2)

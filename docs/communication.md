@@ -9,16 +9,27 @@ SCAN/BEAM 通过原有源设置、标定、播放和检测接口接入；扩展�
 
 以下为现行监控契约。后文保留旧样例的直接接口说明。桌面入口按 src/main/monitor-api.ts 精确匹配方法和路径，未放行的旧示例、工位和水流接口不能经渲染进程调用。文件对话框和打开日志由主进程校验发送方并调用 POST /api/users/developer/check 验证开发者。该检查不对渲染进程直接开放。参数校验错误返回 HTTP 422，详情仅含错误类型。
 
+正式版保留进程间的 x-session-token。登录后，Preload 在内存中保存本次账号凭据，Main 逐次设置 x-account-token。直接 HTTP 客户端也可使用同站 HttpOnly Cookie zv_account。受保护的监控接口需要登录，未登录返回 403 LOGIN_REQUIRED。部分接口还要求请求体携带同一凭据，沿用字段 admin_token，由后端根据账号确定权限。
+
+开发启动使用独立 IPC backend:dev-login。未打包的 Main 从项目虚拟环境读取临时随机密钥，向 --dev 后端请求 admin 会话。通用请求白名单不开放此路径，打包版 Main 不读取密钥，托管后端不注册开发登录。
+
 | 接口 | 请求与行为 |
 |---|---|
-| GET /api/users/status | admin_configured、supervisor_configured 标识是否已初始化。role 表示默认身份 operator，不发放或恢复令牌 |
-| POST /api/users/setup、/api/users/login | 开发者沿用 admin、admin_token 兼容字段。首次初始化请在交付生产前完成 |
-| POST /api/users/supervisor/password | 开发者发送 admin_token、password 设置独立主管密码，8 到 128 位 |
-| POST /api/users/supervisor/login | password 验证通过返回 role=supervisor、access_token。重登撤销旧会话。POST /api/users/logout 以 admin_token 字段提交当前令牌并恢复生产员 |
-| POST /api/users/operations | 主管或开发者用 admin_token 字段传会话令牌，可选 before（不含该 ID）和 limit（1 到 100，默认 50），返回 rows 和 more。记录为 id、at（UTC）、role（操作发起时的工位岗位）、action、status（HTTP 状态） |
+| GET /api/users/status | 返回 admin_configured，已登录开发者还可获取 settings |
+| POST /api/users/setup | 首次提交 password 创建固定开发者 admin 并登录 |
+| POST /api/users/login | username、password，成功返回 username、role、admin_token。重新登录撤销旧会话 |
+| POST /api/users/logout | 提交 admin_token 并撤销会话，回到登录页 |
+| POST /api/users/accounts | 开发者提交 admin_token，返回 id、username、role、protected |
+| POST /api/users/accounts/create | 开发者提交 admin_token、username、password、role。角色为 operator、supervisor、developer 之一 |
+| POST /api/users/accounts/delete | 开发者提交 admin_token、username、id。禁止删除 admin 或自己，拒绝过期账号 ID |
+| POST /api/users/password | 开发者提交 admin_token 和 password 修改本人密码 |
+| POST /api/users/operations | 主管或开发者提交 admin_token、可选 before 和 limit（1 至 100），返回 rows 和 more。记录含 id、at（UTC）、role、username、account_id、action、status |
+| POST /api/incidents/list | 主管或开发者提交 admin_token、可选 before 和 limit（1 至 50），按事件 ID 倒序分页 |
+| POST /api/incidents/detail | 同上权限，提交 admin_token、id，返回事件详情和邻近操作 |
+| POST /api/incidents/view | 同上权限，提交 admin_token、id，可选 start、count、cursor 和 mode（split 或 xy），仅限该事件的波形 |
 | GET /api/waveform/algorithms | 返回 key、title、requires、default、decision_allowed。配置使用 v4 settings.algorithm_modes，按稳定 ID 选择 decide、observe 或 off。缺省使用目录默认值，未标定第七区的旧配置默认停用基线 |
 | POST /api/waveform/open | 开启检测用 detecting=true、start_time_s=0。主管只读。只预览或指定非零起点需开发者 admin_token |
-| POST /api/video/next、/api/video/seek、/api/video/detection/start、/api/video/detection/stop | 波形 session_id 以 wave- 开头，独立于旧视频。读帧不需岗位令牌，跳转和关闭会话需开发者，主管不能启停。更换来源或配置后重新打开 |
+| POST /api/video/next、/api/video/seek、/api/video/detection/start、/api/video/detection/stop | 波形 session_id 以 wave- 开头，独立于旧视频。登录后各角色均可读帧，跳转和关闭会话需开发者，主管不能启停。更换来源或配置后重新打开 |
 
 检测结果 algorithms 以 ID 索引 mode、hits、invalid、scores、triggered 和 reason。triggered_algorithms 只含主判据的当帧命中，最终状态仍由质量检查与连续确认决定。可用原因包括 INPUT_UNAVAILABLE、ALGORITHM_ERROR 和 NO_DECISION_RULE。signal.trace_state 增加 disabled、error，这两种情况下其余 trace 字段可以缺省。原 CSV 列顺序保留。[使用及测试](phase-one-validation.md)
 

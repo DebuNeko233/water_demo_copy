@@ -4,6 +4,7 @@ import time
 import cv2
 import numpy as np
 from fastapi.testclient import TestClient
+from account_client import sign_in
 
 from sample_backend.main import create_app
 from sample_backend.services import video_stream
@@ -28,6 +29,7 @@ def make_file(tmp_path):
 def test_stop_releases_file_capture_and_rejects_stale_session(tmp_path):
     video = make_file(tmp_path)
     with TestClient(create_app()) as client:
+        sign_in(client)
         request = {'calibration': CALIBRATION, 'file_path': str(video)}
         opened = client.post('/api/video/open', json=request)
         assert opened.status_code == 200, opened.text

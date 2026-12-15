@@ -220,7 +220,7 @@ export class BackendManager {
     if (!response.ok) throw new Error('Python health check failed: ' + response.status)
   }
 
-  async request(method: 'GET' | 'POST', apiPath: string, body?: unknown): Promise<unknown> {
+  async request(method: 'GET' | 'POST', apiPath: string, body?: unknown, account?: string): Promise<unknown> {
     // Renderer 提供的路径必须在白名单范围内，避免借主进程发任意本机请求。
     if (!/^\/api\/[a-zA-Z0-9/_-]+$/.test(apiPath) || apiPath.includes('..')) {
       throw new Error('Invalid API path')
@@ -239,6 +239,7 @@ export class BackendManager {
       method,
       headers: {
         ...(this.sessionToken ? { 'x-session-token': this.sessionToken } : {}),
+        ...(account ? { 'x-account-token': account } : {}),
         ...(json === undefined ? {} : { 'content-type': 'application/json' }),
       },
       body: json,

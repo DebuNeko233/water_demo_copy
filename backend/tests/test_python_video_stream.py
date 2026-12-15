@@ -4,6 +4,7 @@ import base64
 import cv2
 import numpy as np
 from fastapi.testclient import TestClient
+from account_client import sign_in
 
 from sample_backend.main import create_app
 from sample_backend.services.water_detection import Calibration, DemoConfig, WaterDetector
@@ -44,6 +45,7 @@ def test_python_decodes_every_original_frame_and_returns_exact_detector_results(
     direct = WaterDetector((96, 96), fps,
                            Calibration(48, 48, 34), DemoConfig())
     with TestClient(create_app()) as client:
+        sign_in(client)
         opened = request_open(client, video)
         assert opened.status_code == 200, opened.text
         data = opened.json()
@@ -87,6 +89,7 @@ def test_python_decodes_every_original_frame_and_returns_exact_detector_results(
 def test_pause_is_naturally_backpressured_and_seek_restarts_at_exact_frame(tmp_path):
     video = create_video(tmp_path)
     with TestClient(create_app()) as client:
+        sign_in(client)
         opened = request_open(client, video).json()
         sid = opened['session_id']
         assert opened['frame']['frame_index'] == 0
@@ -114,6 +117,7 @@ def test_pause_is_naturally_backpressured_and_seek_restarts_at_exact_frame(tmp_p
 
 def test_rejects_missing_file_and_wrong_calibration_before_start(tmp_path):
     with TestClient(create_app()) as client:
+        sign_in(client)
         assert request_open(client, tmp_path / 'missing.mp4').status_code == 422
         video = create_video(tmp_path, count=4)
         invalid = client.post('/api/video/open', json={
@@ -153,6 +157,7 @@ def test_oversize_video_is_distinguished_from_mismatched_roi(monkeypatch):
     capture = MetadataOnlyCapture()
     monkeypatch.setattr(video_stream, 'open_capture', lambda source, file_path='': capture)
     with TestClient(create_app()) as client:
+        sign_in(client)
         response = client.post('/api/video/open', json={
             'calibration': {'cx': 400, 'cy': 400, 'radius': 200,
                             'width': 3840, 'height': 2160},

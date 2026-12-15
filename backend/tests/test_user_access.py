@@ -21,11 +21,14 @@ def calibration():
     return {'cx': 48, 'cy': 48, 'radius': 32, 'width': 96, 'height': 96}
 
 
-def test_operator_is_default_and_cannot_submit_new_settings(client):
+def test_login_required_and_settings_need_explicit_credential(client):
     status = client.get('/api/users/status')
     assert status.status_code == 200
-    assert status.json()['role'] == 'operator'
+    assert 'settings' not in status.json()
+    assert client.post('/api/detection/start',json={}).status_code==403
     assert status.json()['admin_configured'] is False
+    client.post('/api/users/setup',json={'password':'station-test'})
+    status = client.get('/api/users/status')
     assert status.json()['settings'] == DetectorSettings().model_dump()
     assert status.json()['settings']['station_match_threshold'] == 0.78
     payload = {'calibration': calibration(), 'sample_fps': 8}
@@ -36,7 +39,7 @@ def test_operator_is_default_and_cannot_submit_new_settings(client):
     ):
         denied = client.post('/api/detection/start', json=attempt)
         assert denied.status_code == 403
-        assert denied.json()['detail'] == 'ADMIN_REQUIRED'
+        assert denied.json()['detail'] == 'LOGIN_REQUIRED'
     # Video path validation happens after authorization, preventing bypass
     # even when the caller submits an otherwise valid arbitrary disk file.
     video = {'file_path': 'example.mp4', 'calibration': calibration(),
@@ -56,13 +59,13 @@ def test_admin_password_switch_settings_and_logout(client, tmp_path):
     setup = client.post('/api/users/setup', json={'password': 'Secret#9753'})
     assert setup.status_code == 200, setup.text
     token = setup.json()['admin_token']
-    assert setup.json()['role'] == 'admin'
+    assert setup.json()['role'] == 'developer'
     profile = tmp_path / 'users' / 'admin.json'
     stored = profile.read_text(encoding='utf-8')
     assert 'Secret#9753' not in stored
     assert 'password_hash' in stored and 'salt' in stored
     assert client.post('/api/users/setup', json={'password': 'Other#9526'}).status_code == 409
-    assert client.post('/api/users/login', json={'password': 'wrong-pass'}).status_code == 401
+    assert client.post('/api/users/login', json={'username':'admin', 'password': 'wrong-pass'}).status_code == 401
     settings = DetectorSettings(s_water_threshold=0.11, sector_count=12,
                                 station_match_threshold=0.70)
     result = client.post('/api/users/settings', json={
@@ -71,9 +74,9 @@ def test_admin_password_switch_settings_and_logout(client, tmp_path):
     assert result.status_code == 200, result.text
     assert result.json()['settings'] == settings.model_dump()
 
-    # Operator can inspect approved settings without being able to change them.
+    # Current developer can inspect the saved settings.
     guest = client.get('/api/users/status').json()
-    assert guest['role'] == 'operator'
+    assert guest['admin_configured']
     assert guest['settings']['s_water_threshold'] == .11
     assert guest['settings']['station_match_threshold'] == .70
     started = client.post('/api/detection/start', json={
@@ -102,7 +105,7 @@ def test_admin_password_switch_settings_and_logout(client, tmp_path):
         'calibration': calibration(), 'detector': {}, 'admin_token': token,
     }).status_code == 403
 
-    relog = client.post('/api/users/login', json={'password': 'Secret#9753'})
+    relog = client.post('/api/users/login', json={'username':'admin', 'password': 'Secret#9753'})
     assert relog.status_code == 200
     new_token = relog.json()['admin_token']
     assert new_token != token
@@ -113,16 +116,17 @@ def test_admin_password_switch_settings_and_logout(client, tmp_path):
     assert json.loads(profile.read_text(encoding='utf-8'))['settings']['sector_count'] == 12
 
 
-def test_operator_default_after_backend_restart_and_saved_profile_survives(client, monkeypatch, tmp_path):
+def test_login_required_after_backend_restart_and_saved_profile_survives(client, monkeypatch, tmp_path):
     client.post('/api/users/setup', json={'password': 'Persist#123'})
-    token = client.post('/api/users/login', json={'password': 'Persist#123'}).json()['admin_token']
+    token = client.post('/api/users/login', json={'username':'admin', 'password': 'Persist#123'}).json()['admin_token']
     client.post('/api/users/settings', json={
         'admin_token': token,
         'settings': {'s_water_threshold': .23, 'sector_count': 16},
     })
     # A new backend always loses the privileged session, but not the settings.
     with TestClient(create_app()) as second:
-        assert second.get('/api/users/status').json()['role'] == 'operator'
+        assert 'settings' not in second.get('/api/users/status').json()
+        assert second.post('/api/users/login',json={'username':'admin','password':'Persist#123'}).status_code==200
         assert second.get('/api/users/status').json()['admin_configured'] is True
         assert second.get('/api/users/status').json()['settings']['sector_count'] == 16
         assert second.post('/api/users/settings', json={
@@ -138,18 +142,18 @@ def test_operator_default_after_backend_restart_and_saved_profile_survives(clien
 def test_wrong_password_rate_limited_on_local_device(client):
     client.post('/api/users/setup', json={'password': 'Another#9384'})
     for i in range(4):
-        assert client.post('/api/users/login', json={
+        assert client.post('/api/users/login', json={'username':'admin',
             'password': 'incorrect#12',
         }).status_code == 401
-    assert client.post('/api/users/login', json={
+    assert client.post('/api/users/login', json={'username':'admin',
         'password': 'incorrect#12',
     }).status_code == 429
-    assert client.post('/api/users/login', json={
+    assert client.post('/api/users/login', json={'username':'admin',
         'password': 'Another#9384',
     }).status_code == 429
 
 
-def test_operator_video_uses_backend_approved_config(client, tmp_path):
+def test_legacy_video_uses_backend_approved_config(client, tmp_path):
     target = tmp_path / 'tiny.avi'
     writer = cv2.VideoWriter(str(target),
                              cv2.VideoWriter_fourcc(*'MJPG'), 30, (96, 96))
@@ -167,6 +171,8 @@ def test_operator_video_uses_backend_approved_config(client, tmp_path):
     }).status_code == 200
     assert client.post('/api/users/logout', json={'admin_token': token}).status_code == 200
 
+    assert client.post('/api/video/open',json={}).status_code==403
+    assert client.post('/api/users/login',json={'username':'admin','password':'Video#1842'}).status_code==200
     opened = client.post('/api/video/open', json={
         'file_path': str(target), 'calibration': calibration(),
     })
@@ -196,18 +202,17 @@ def test_only_admin_may_change_station_roi_or_reference_frames(client, tmp_path)
             'stage': 'P1', 'reference_id': 'a' * 32,
         }),
     ]
+    assert client.get('/api/stations/profile').status_code==403
+    token = client.post('/api/users/setup',json={'password':'StationAdmin#1937'}).json()['admin_token']
     before = client.get('/api/stations/profile').json()
     for url, payload in endpoints:
         for token_data in ({}, {'admin_token': 'invalid-token'}):
             denied = client.post(url, json={**payload, **token_data})
             assert denied.status_code == 403, (url, denied.text)
-            assert denied.json()['detail'] == 'ADMIN_REQUIRED'
+            assert denied.json()['detail'] == 'LOGIN_REQUIRED'
     assert client.get('/api/stations/profile').json() == before
     assert list((tmp_path / 'stations').glob('*.png')) == []
 
-    token = client.post('/api/users/setup', json={
-        'password': 'StationAdmin#1937',
-    }).json()['admin_token']
     saved = client.post('/api/stations/calibration', json={
         'stage': 'P1', 'calibration': cal, 'admin_token': token,
     })
@@ -247,7 +252,7 @@ def test_only_admin_may_change_station_roi_or_reference_frames(client, tmp_path)
             'stage': 'P1', 'calibration': cal,
             'admin_token': token,
         }).status_code == 403
-        login = restarted.post('/api/users/login', json={
+        login = restarted.post('/api/users/login', json={'username':'admin',
             'password': 'StationAdmin#1937',
         })
         assert login.status_code == 200, login.text

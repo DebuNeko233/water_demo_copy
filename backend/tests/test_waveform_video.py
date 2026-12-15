@@ -24,9 +24,9 @@ def test_waveform_video_and_persistence(monkeypatch, tmp_path):
         writer.write(frame)
     writer.release()
     with TestClient(create_app()) as client:
+        token=client.post('/api/users/setup',json={'password':'WaveformTest123'}).json()['admin_token']
         assert client.post('/api/waveform/open',json={}).status_code==422
         assert client.post('/api/waveform/profile/save',json={'admin_token':'bad','profile':profile}).status_code==403
-        token=client.post('/api/users/setup',json={'password':'WaveformTest123'}).json()['admin_token']
         assert client.post('/api/video/source/save',json={'admin_token':token,'source':{'kind':'file','file_path':str(path)}}).status_code==200
         assert client.post('/api/waveform/profile/save',json={'admin_token':token,'profile':profile}).status_code==200
         opened=client.post('/api/waveform/open',json={'detecting':True})
@@ -58,6 +58,7 @@ def test_waveform_video_and_persistence(monkeypatch, tmp_path):
         assert client.post('/api/waveform/archive/import',json={'admin_token':token,'file_path':str(backup)}).status_code==200
         assert client.post('/api/video/next',json={'session_id':sid}).status_code==409
     with TestClient(create_app()) as client:
+        assert client.post('/api/users/login',json={'username':'admin','password':'WaveformTest123'}).status_code==200
         saved=client.get('/api/waveform/profile').json()
         assert saved['layout']==asdict(layout)
         assert saved['settings']['role_detection']

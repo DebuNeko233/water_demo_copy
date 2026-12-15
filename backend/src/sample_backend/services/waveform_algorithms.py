@@ -26,6 +26,7 @@ class Algorithm:
     evaluate: Callable
     default: str = 'observe'
     decision_allowed: bool = True
+    version: str = '1'  # 改变判据语义时递增，随事件保存。
 
 
 def expansion(inputs, settings):

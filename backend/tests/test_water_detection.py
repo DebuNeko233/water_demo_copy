@@ -4,6 +4,7 @@ import math
 import cv2
 import numpy as np
 from fastapi.testclient import TestClient
+from account_client import sign_in
 from sample_backend.main import create_app
 
 
@@ -35,6 +36,7 @@ def begin(client):
 
 def test_detector_refreshes_scores_status_sectors_history():
     with TestClient(create_app()) as client:
+        sign_in(client)
         sid = begin(client)
         outputs = []
         for i in range(14):
@@ -58,6 +60,7 @@ def test_detector_refreshes_scores_status_sectors_history():
 
 def test_reset_and_malformed_video_frame():
     with TestClient(create_app()) as client:
+        sign_in(client)
         a = begin(client)
         r = client.post('/api/detection/frame', json={
             'session_id': a, 'time_s': 1, 'jpeg_base64': 'not_base64!',
@@ -85,6 +88,7 @@ def test_reset_and_malformed_video_frame():
 
 def test_time_gap_does_not_reset_original_water_detector():
     with TestClient(create_app()) as client:
+        sign_in(client)
         sid = begin(client)
         for i in range(8):
             client.post('/api/detection/frame', json={
@@ -141,6 +145,7 @@ def test_custom_algorithm_settings_apply_to_detector_and_reinitialize_history(mo
 
 def test_invalid_algorithm_settings_are_rejected_before_detection_start():
     with TestClient(create_app()) as client:
+        sign_in(client)
         base = {'sample_fps': 8, 'calibration': {
             'cx': 48, 'cy': 48, 'radius': 32, 'width': 96, 'height': 96}}
         for bad in [
@@ -182,6 +187,7 @@ def test_default_parameters_match_original_main1_chn_demo_config():
 
 def test_lossless_png_transport_preserves_detector_inputs_and_rejects_fake_png():
     with TestClient(create_app()) as client:
+        sign_in(client)
         session = begin(client)
         rng = np.random.default_rng(123)
         frame = rng.integers(0, 256, size=(96, 96, 3), dtype=np.uint8)
@@ -211,6 +217,7 @@ def test_lossless_png_transport_preserves_detector_inputs_and_rejects_fake_png()
 
 def test_lossless_png_sequence_reaches_real_detector_state():
     with TestClient(create_app()) as client:
+        sign_in(client)
         session = begin(client)
         scores = []
         for i in range(12):
@@ -235,6 +242,7 @@ def test_missing_analyzed_video_time_bucket_does_not_restart_original_algorithm(
     # A skipped frame does not reset the direct main1_chn.py WaterDetector:
     # each received sample invokes process() once, regardless of timestamp.
     with TestClient(create_app()) as client:
+        sign_in(client)
         sid = begin(client)
         for i in range(7):
             response = client.post('/api/detection/frame', json={

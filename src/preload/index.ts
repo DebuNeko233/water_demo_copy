@@ -2,10 +2,34 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { BackendEvent, BackendStatus, DesktopBridge } from '../shared/bridge'
 
 // 只把经过明确设计的白名单方法提供给 Vue，不暴露原始 ipcRenderer。
+let account: string | undefined
+let expired: (()=>void) | undefined
 const desktop: DesktopBridge = {
   backend: {
-    request: (method, path, body) =>
-      ipcRenderer.invoke('backend:request', method, path, body),
+    onSessionEnded(listener) {
+      expired=listener
+      return ()=>{if(expired===listener)expired=undefined}
+    },
+    async developmentLogin() {
+      const data = await ipcRenderer.invoke('backend:dev-login')
+      if (data) account = data.admin_token
+      return data
+    },
+    async request(method, path, body) {
+      const sent = account
+      try {
+        const data = await ipcRenderer.invoke('backend:request', method, path, body, sent)
+        if (path === '/api/users/login' || path === '/api/users/setup') account = data.admin_token
+        if (path === '/api/users/logout' && sent === account) account = undefined
+        return data
+      } catch (error) {
+        if (sent && sent === account && String(error).includes('LOGIN_REQUIRED')) {
+          account = undefined
+          expired?.()
+        }
+        throw error
+      }
+    },
     onEvent(listener) {
       // 返回取消订阅函数，Vue 组件销毁后可以移除 IPC 监听，避免重复回调。
       const handler = (_event: Electron.IpcRendererEvent, message: BackendEvent) => listener(message)

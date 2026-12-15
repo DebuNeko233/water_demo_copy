@@ -4,6 +4,7 @@ import time
 import cv2
 import numpy as np
 from fastapi.testclient import TestClient
+from account_client import sign_in
 
 from sample_backend.main import create_app
 from sample_backend.services import video_stream
@@ -18,12 +19,12 @@ def admin(client):
 def test_source_config_requires_admin_and_persists_without_exposing_rtsp_password(monkeypatch, tmp_path):
     monkeypatch.setenv('APP_DATA_DIR', str(tmp_path / 'data'))
     with TestClient(create_app()) as client:
+        token = admin(client)
         assert client.get('/api/video/source').json() == {'kind': 'file', 'usb_index': 0}
         blocked = client.post('/api/video/source/save', json={
             'admin_token': 'invalid', 'source': {'kind': 'usb', 'usb_index': 2},
         })
         assert blocked.status_code == 403
-        token = admin(client)
         value = {'kind': 'rtsp', 'rtsp_url': 'rtsp://admin:super-secret@127.0.0.1:8554/live',
                  'usb_index': 0}
         saved = client.post('/api/video/source/save', json={
@@ -57,6 +58,7 @@ def test_source_config_requires_admin_and_persists_without_exposing_rtsp_passwor
             'admin_token': token, 'source': {'kind': 'usb', 'usb_index': 1},
         }).status_code == 403
     with TestClient(create_app()) as reopened:
+        sign_in(reopened,'Camera#test742')
         assert reopened.get('/api/video/source').json()['kind'] == 'rtsp'
         assert reopened.app.state.video_source.current().rtsp_url == value['rtsp_url']
 
@@ -201,6 +203,7 @@ def test_single_calibration_survives_restart_and_requires_admin(monkeypatch, tmp
         profile = client.get('/api/stations/profile').json()
         assert profile['single_calibration'] == coords
     with TestClient(create_app()) as reopened:
+        sign_in(reopened,'Camera#test742')
         assert reopened.get('/api/stations/profile').json()['single_calibration'] == coords
 
 def test_rtsp_stream_uses_saved_admin_url_and_first_frame_dimensions(monkeypatch, tmp_path):
@@ -310,6 +313,7 @@ def test_configured_local_file_is_persistent_and_operator_cannot_override(monkey
 
     # A new desktop session still uses the configured video without another picker.
     with TestClient(create_app()) as reopened:
+        sign_in(reopened,'Camera#test742')
         assert reopened.app.state.video_source.current().file_path == str(selected)
         opened = reopened.post('/api/video/open', json={
             'calibration': {'cx': 48, 'cy': 48, 'radius': 29,

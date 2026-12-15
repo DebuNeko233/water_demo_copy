@@ -1,6 +1,7 @@
-"""Operator-by-default local role API; no privileged default credentials."""
-from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, Field
+"""本地账号登录与开发者账户管理。"""
+from typing import Literal
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
 
 from sample_backend.services.user_access import AccessDenied
 from sample_backend.services.water_session import DetectorSettings
@@ -8,12 +9,38 @@ from sample_backend.services.water_session import DetectorSettings
 router = APIRouter(prefix='/api/users')
 
 
-class PasswordInput(BaseModel):
+class StrictInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+
+class PasswordInput(StrictInput):
     password: str = Field(min_length=8, max_length=128)
 
 
-class LogoutInput(BaseModel):
+class Login(PasswordInput):
+    username: str = Field(min_length=1, max_length=32)
+
+
+class LogoutInput(StrictInput):
     admin_token: str = Field(min_length=1, max_length=128)
+
+
+class OwnPassword(PasswordInput, LogoutInput):
+    pass
+
+
+@router.post('/password')
+def password(body: OwnPassword, request: Request):
+    return execute(lambda: request.app.state.user_access.change_password(body.admin_token,body.password))
+
+
+class CreateAccount(Login, LogoutInput):
+    role: Literal['operator','supervisor','developer']
+
+
+class DeleteAccount(LogoutInput):
+    username: str = Field(min_length=1, max_length=32)
+    id: str = Field(pattern='^[a-f0-9]{32}$')
 
 
 class SettingsInput(LogoutInput):
@@ -25,51 +52,75 @@ def execute(callback):
         return callback()
     except AccessDenied as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
+    except OSError:
+        raise HTTPException(503, 'ACCOUNT_STORAGE_ERROR') from None
 
 
 @router.get('/status')
-def user_status(request: Request) -> dict:
-    return request.app.state.user_access.public_status()
+def user_status(request: Request):
+    access = request.app.state.user_access
+    status = access.public_status()
+    token = request.headers.get('x-account-token', request.cookies.get('zv_account'))
+    try:
+        if access.identity(token)['role'] == 'developer':
+            status['settings'] = access.approved_settings(token).model_dump()
+    except AccessDenied:
+        pass
+    return status
+
+
+def sign_in(request, response, callback):
+    session = execute(callback)
+    request.state.actor = request.app.state.user_access.identity(session['admin_token'])
+    response.set_cookie('zv_account', session['admin_token'], httponly=True, samesite='strict', path='/api')
+    return session
 
 
 @router.post('/setup')
-def admin_setup(body: PasswordInput, request: Request) -> dict:
-    return execute(lambda: request.app.state.user_access.configure(body.password))
+def admin_setup(body: PasswordInput, request: Request, response: Response):
+    return sign_in(request,response,lambda: request.app.state.user_access.configure(body.password))
 
 
 @router.post('/login')
-def admin_login(body: PasswordInput, request: Request) -> dict:
-    return execute(lambda: request.app.state.user_access.login(body.password))
+def login(body: Login, request: Request, response: Response):
+    return sign_in(request,response,lambda: request.app.state.user_access.login(body.username,body.password))
 
 
 @router.post('/logout')
-def admin_logout(body: LogoutInput, request: Request) -> dict:
-    return execute(lambda: request.app.state.user_access.logout(body.admin_token))
+def logout(body: LogoutInput, request: Request, response: Response):
+    result = execute(lambda: request.app.state.user_access.logout(body.admin_token))
+    response.delete_cookie('zv_account', path='/api')
+    return result
+
+
+@router.post('/accounts')
+def accounts(body: LogoutInput, request: Request):
+    return execute(lambda: request.app.state.user_access.accounts(body.admin_token))
+
+
+@router.post('/accounts/create')
+def create(body: CreateAccount, request: Request):
+    user = execute(lambda: request.app.state.user_access.create(
+        body.admin_token, body.username, body.password, body.role))
+    request.state.action = '创建账号 · '+user['username']
+    return user
+
+
+@router.post('/accounts/delete')
+def delete(body: DeleteAccount, request: Request):
+    user = execute(lambda: request.app.state.user_access.delete(body.admin_token, body.username, body.id))
+    request.state.action = '删除账号 · '+user['username']
+    return user
 
 
 @router.post('/settings')
-def admin_save_settings(body: SettingsInput, request: Request) -> dict:
-    return execute(lambda: request.app.state.user_access.update_settings(
-        body.admin_token, body.settings))
-
-
-class SupervisorPassword(PasswordInput, LogoutInput):
-    pass
+def admin_save_settings(body: SettingsInput, request: Request):
+    return execute(lambda: request.app.state.user_access.update_settings(body.admin_token, body.settings))
 
 
 class AuditQuery(LogoutInput):
     before: int | None = Field(default=None, ge=1, lt=2**63)
     limit: int = Field(default=50, ge=1, le=100)
-
-
-@router.post('/supervisor/password')
-def supervisor_password(body: SupervisorPassword, request: Request):
-    return execute(lambda: request.app.state.user_access.set_supervisor(body.admin_token, body.password))
-
-
-@router.post('/supervisor/login')
-def supervisor_login(body: PasswordInput, request: Request):
-    return execute(lambda: request.app.state.user_access.login(body.password, supervisor=True))
 
 
 @router.post('/operations')

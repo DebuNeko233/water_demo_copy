@@ -16,6 +16,8 @@ export interface DesktopBridge {
   backend: {
     // Main 对请求方法和 /api/ 路径做二次校验，不能用此接口代理任意 URL。
     request<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T>
+    onSessionEnded(listener:()=>void):()=>void
+    developmentLogin(): Promise<{username:string;role:'developer';admin_token:string}|null>
     // 订阅函数返回取消订阅回调，避免 Vue 组件重挂载时产生重复监听。
     onEvent(listener: (event: BackendEvent) => void): () => void
     onStatus(listener: (status: BackendStatus) => void): () => void

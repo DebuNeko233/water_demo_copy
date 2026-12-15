@@ -4,6 +4,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 from fastapi.testclient import TestClient
+from account_client import sign_in
 
 from sample_backend.main import create_app
 from sample_backend.services.water_detection import Calibration, DemoConfig, WaterDetector
@@ -55,6 +56,7 @@ def test_batch_analyzes_every_frame_with_only_one_jpeg_and_exact_timeline(tmp_pa
     reference_video.release()
 
     with TestClient(create_app()) as client:
+        sign_in(client)
         first = open_video(client, source)
         assert first.status_code == 200, first.text
         first_packet = first.json()['frame']
@@ -100,6 +102,7 @@ def test_batch_analyzes_every_frame_with_only_one_jpeg_and_exact_timeline(tmp_pa
 def test_batch_does_not_seek_after_pause_and_seek_restarts_detector(tmp_path):
     source = make_video(tmp_path, count=18)
     with TestClient(create_app()) as client:
+        sign_in(client)
         opened = open_video(client, source).json()
         sid = opened['session_id']
         batched = client.post('/api/video/next', json={
@@ -133,6 +136,7 @@ def test_batch_does_not_seek_after_pause_and_seek_restarts_detector(tmp_path):
 def test_batch_validation_does_not_allow_unbounded_work(tmp_path):
     source = make_video(tmp_path, count=6)
     with TestClient(create_app()) as client:
+        sign_in(client)
         sid = open_video(client, source).json()['session_id']
         for invalid in [0, 7, -3, 100_000]:
             response = client.post('/api/video/next', json={

@@ -723,7 +723,7 @@ async function refreshUserStatus(): Promise<void> {
   try {
     const status = await loadUserStatus()
     adminConfigured.value = status.admin_configured
-    algorithmSettings.value = copyAlgorithmSettings(status.settings)
+    if (status.settings) algorithmSettings.value = copyAlgorithmSettings(status.settings)
   } catch {
     // Python may still be launching; an explicit login attempt reports errors.
   }

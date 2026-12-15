@@ -3,6 +3,7 @@ from dataclasses import asdict
 
 import numpy as np
 from fastapi.testclient import TestClient
+from account_client import sign_in
 
 from sample_backend.main import create_app
 from sample_backend.services.raw_signal_simulation import generate
@@ -90,6 +91,7 @@ def test_import_atomicity_restart_and_mapping(monkeypatch, tmp_path):
         assert c.post('/api/video/source/save', json={'admin_token': token, 'source': {**saved, 'beam_max': -.2}}).status_code == 422
         post(c, '/api/waveform/profile/save', {'admin_token': token, 'profile': {'layout': asdict(LAYOUT)}})
     with TestClient(create_app()) as c:
+        sign_in(c,'UnifiedWave123')
         opened = post(c, '/api/waveform/open', {'detecting': True})
         assert opened['source_kind'] == 'csv' and opened['duration_s'] == 1
         assert opened['frame']['jpeg_base64']

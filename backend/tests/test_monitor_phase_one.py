@@ -26,7 +26,8 @@ def post(client, path, **data):
 
 def setup(client):
     token = post(client, 'users/setup', password=DEV)['admin_token']
-    post(client, 'users/supervisor/password', admin_token=token, password=SUP)
+    post(client, 'users/accounts/create', username='supervisor', role='supervisor', admin_token=token, password=SUP)
+    post(client, 'users/accounts/create', username='op',role='operator',password='operator-test',admin_token=token)
     post(client, 'video/source/save', admin_token=token, source={'kind':'demo'})
     post(client, 'waveform/profile/save', admin_token=token, profile={'layout':asdict(LAYOUT)})
     return token
@@ -39,13 +40,14 @@ def test_roles_restart_and_audit_paging(tmp_path, monkeypatch):
         post(c, 'users/logout', admin_token=dev)
         assert c.post('/api/users/operations', json={'admin_token':dev}).status_code == 403
         assert c.post('/api/waveform/open', json={}).status_code == 403
+        post(c, 'users/login',username='op',password='operator-test')
         sid = post(c, 'waveform/open', detecting=True)['session_id']
         assert c.post('/api/video/seek', json={'session_id':sid, 'time_s':.1}).status_code == 403
         post(c, 'video/detection/stop', session_id=sid)
         post(c, 'video/detection/start', session_id=sid)
-        sup = post(c, 'users/supervisor/login', password=SUP)['access_token']
-        assert c.post('/api/users/supervisor/login', json={'password':DEV}).status_code == 401
-        assert c.post('/api/users/login', json={'password':SUP}).status_code == 401
+        sup = post(c, 'users/login', username='supervisor', password=SUP)['admin_token']
+        assert c.post('/api/users/login', json={'username':'supervisor','password':DEV}).status_code == 401
+        assert c.post('/api/users/login', json={'username':'admin', 'password':SUP}).status_code == 401
         for path, args in [
                 ('waveform/open', {'detecting':True}),
                 ('video/detection/stop', {'session_id':sid}),
@@ -55,7 +57,7 @@ def test_roles_restart_and_audit_paging(tmp_path, monkeypatch):
                 ('waveform/profile/save', {'profile':{}}),
                 ('video/source/save', {'source':{'kind':'usb'}}),
                 ('users/developer/check', {}),
-                ('users/supervisor/password', {'password':DEV})]:
+                ('users/accounts/create', {'username':'a','role':'developer','password':DEV})]:
             for token in (sup, dev):
                 assert c.post('/api/'+path, json={**args, 'admin_token':token}).status_code == 403
         assert c.post('/api/video/detection/stop', json={'session_id':sid}).status_code == 403
@@ -67,13 +69,14 @@ def test_roles_restart_and_audit_paging(tmp_path, monkeypatch):
         assert any(r['action']=='开启检测' and r['role']=='operator' for r in older['rows'])
         assert page['rows'][0]['status'] == 403 and page['rows'][0]['role'] == 'supervisor'
         post(c, 'users/logout', admin_token=sup)
+        post(c, 'users/login',username='op',password='operator-test')
         post(c, 'video/detection/stop', session_id=sid)
     with TestClient(create_app()) as c:
-        assert c.app.state.user_access.role == 'operator'
+        assert c.app.state.user_access.role == 'anonymous'
         assert c.post('/api/users/operations', json={'admin_token':sup}).status_code == 403
-        new = post(c, 'users/supervisor/login', password=SUP)['access_token']
+        new = post(c, 'users/login', username='supervisor', password=SUP)['admin_token']
         assert len(post(c, 'users/operations', admin_token=new)['rows']) > 10
-        dev2 = post(c, 'users/login', password=DEV)['admin_token']
+        dev2 = post(c, 'users/login', username='admin', password=DEV)['admin_token']
         post(c, 'users/developer/check', admin_token=dev2)
         assert c.post('/api/users/operations', json={'admin_token':new}).status_code == 403
         assert c.post('/api/users/developer/check', json={'admin_token':'非令牌'}).status_code == 403
@@ -174,7 +177,7 @@ def test_secondary_failure_and_credential_separation(tmp_path, monkeypatch):
     monkeypatch.setenv('APP_DATA_DIR', str(tmp_path))
     with TestClient(create_app()) as c:
         dev = setup(c)
-        assert c.post('/api/users/supervisor/password',json={'admin_token':dev,'password':DEV}).status_code==422
+        assert c.post('/api/users/accounts/create',json={'admin_token':dev,'username':'admin','role':'supervisor','password':DEV}).status_code==409
         def fail(*args):
             raise ArithmeticError()
         monkeypatch.setattr('sample_backend.services.waveform_pipeline.WaveformPipeline.dual_trace', fail)
@@ -207,6 +210,7 @@ def test_validation_does_not_echo_input(tmp_path, monkeypatch):
     with TestClient(create_app()) as c:
         response = c.post('/api/users/setup', json={'password':'secret'})
         assert response.status_code == 422 and 'secret' not in response.text
+        setup(c)
         response = c.post('/api/waveform/profile/save',json={
             'profile':{'settings':{'algorithm_modes':{'unknown':'secret'}}},'admin_token':DEV})
         assert response.status_code == 422 and 'secret' not in response.text and DEV not in response.text

@@ -1,6 +1,7 @@
 """Examples should be wired together by the application, not at import time."""
 
 from fastapi.testclient import TestClient
+from account_client import sign_in
 
 from sample_backend.main import create_app
 
@@ -10,6 +11,8 @@ def test_separate_application_instances_have_independent_tasks():
     second = create_app()
 
     with TestClient(first) as a, TestClient(second) as b:
+        sign_in(a)
+        sign_in(b)
         task_id = a.post("/api/tasks/demo").json()["task_id"]
         assert a.get(f"/api/tasks/{task_id}").status_code == 200
         assert b.get(f"/api/tasks/{task_id}").status_code == 404

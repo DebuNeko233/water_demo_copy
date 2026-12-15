@@ -80,7 +80,7 @@ def video_seek(req: VideoSeekInput, request: Request) -> dict:
 @router.post('/detection/start')
 def start_detection(req: VideoStopInput, request: Request) -> dict:
     try:
-        return stream_for(request, req, 'detect').set_detection(req.session_id, True)
+        return stream_for(request, req, 'detect').set_detection(req.session_id, True, actor=request.state.actor)
     except SessionExpired as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 

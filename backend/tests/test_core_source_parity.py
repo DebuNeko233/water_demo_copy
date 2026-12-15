@@ -10,6 +10,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 from fastapi.testclient import TestClient
+from account_client import sign_in
 
 from sample_backend.main import create_app
 from sample_backend.services.water_detection import Calibration, DemoConfig, WaterDetector
@@ -49,6 +50,7 @@ def test_http_api_equals_direct_water_detector_on_same_frames_even_with_gaps():
     direct = WaterDetector((96, 96), 8.0, Calibration(48, 48, 32), DemoConfig())
     times = [i / 8 for i in range(12)] + [2.25 + i / 8 for i in range(10)]
     with TestClient(create_app()) as client:
+        sign_in(client)
         start = client.post('/api/detection/start', json={
             'sample_fps': 8,
             'calibration': {'cx': 48, 'cy': 48, 'radius': 32,
@@ -84,6 +86,7 @@ def test_http_api_equals_direct_water_detector_on_same_frames_even_with_gaps():
 
 def test_bad_timestamp_is_rejected_without_modifying_detector_state():
     with TestClient(create_app()) as client:
+        sign_in(client)
         start = client.post('/api/detection/start', json={
             'sample_fps': 8,
             'calibration': {'cx': 48, 'cy': 48, 'radius': 32,

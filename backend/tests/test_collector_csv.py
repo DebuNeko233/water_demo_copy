@@ -2,6 +2,7 @@
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from account_client import sign_in
 
 from sample_backend.main import create_app
 from sample_backend.services.collector_csv import read_signal_csv
@@ -55,6 +56,7 @@ def test_short_collector_export_displays_without_claiming_continuous_normal(tmp_
     monkeypatch.setenv('APP_DATA_DIR', str(tmp_path))
     text = collector_text()
     with TestClient(create_app()) as client:
+        sign_in(client)
         response = client.post('/api/raw-signal/csv', json={'csv': text, 'scan_channel': 'Y2', 'beam_channel': 'X2'})
         assert response.status_code == 200, response.text
         result = response.json()

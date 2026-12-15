@@ -62,7 +62,7 @@ def open_wave_video(req: WaveVideoOpenInput, request: Request):
         if req.detecting:
             request.state.action = '开启检测'
         return request.app.state.wave_stream.open(
-            req, request.app.state.video_source.current(), profile.layout, profile.settings)
+            req, request.app.state.video_source.current(), profile.layout, profile.settings, actor=request.state.actor)
     except AccessDenied as exc:
         raise HTTPException(exc.status_code, detail=exc.code) from exc
     except VideoDimensionsMismatch as exc:

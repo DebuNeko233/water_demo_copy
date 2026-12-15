@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { VideoSourceSettings, RecordingInfo } from '../../services/video-source'
 import type { WaveProfile } from '../../services/waveform-video'
 import { sourceProblem, sourceForSave, detectorProblem } from './validation'
+import AccountSettings from './AccountSettings.vue'
 import './settings.css'
 
 const props = defineProps<{
@@ -13,7 +14,7 @@ const props = defineProps<{
   info: RecordingInfo | null
   previewError: string
   preset: boolean
-  supervisor: boolean
+  token: string
   liveSession: boolean
   message: string
   busy: boolean
@@ -23,13 +24,12 @@ const emit = defineEmits<{
   clear: []
   sourceSave: [source:VideoSourceSettings]
   detectorSave: []
-  accessSave: [password:string]
   archive: [action:'import'|'export']
 }>()
 const pages = {
   source: { title:'数据来源', action:'保存来源', icon:'M2 12h5l2-8 5 16 3-8h5' },
   detector: { title:'检测参数', action:'保存检测参数', icon:'M4 6h6m4 0h6M4 18h10m4 0h2M4 12h2m4 0h10 M10 4h4v4h-4z M6 10h4v4H6z M14 16h4v4h-4z' },
-  access: { title:'岗位管理', action:'保存主管密码', icon:'M12 3l8 3v6q0 6-8 9-8-3-8-9V6z M9 12l2 2 4-5' },
+  access: { title:'账户管理', action:'', icon:'M12 3l8 3v6q0 6-8 9-8-3-8-9V6z M9 12l2 2 4-5' },
   archive: { title:'配置迁移', action:'', icon:'M3 4h18v5H3z M5 9v11h14V9 M10 13h4' },
 }
 type Page = keyof typeof pages
@@ -38,22 +38,17 @@ const dialog = ref<HTMLDialogElement>()
 const body = ref<HTMLElement>()
 const saved = JSON.parse(JSON.stringify(props.source)) as VideoSourceSettings
 const initialProfile = JSON.stringify(props.profile)
-const password = ref(''), repeat = ref('')
 const value = computed(()=>sourceForSave(saved,props.source))
 const dirty = computed(()=>({
   source: JSON.stringify(saved)!==JSON.stringify(value.value) || (props.source.kind==='csv' && !!props.file),
   detector: props.preset || JSON.stringify(props.profile)!==initialProfile,
-  access: !!(password.value || repeat.value),
+  access: false,
   archive: false
 }))
 const edits = computed(()=>(Object.keys(pages) as Page[]).filter(k=>dirty.value[k]))
 const issue = computed(()=>{
   if (page.value==='source') return props.source.kind==='csv' && props.previewError ? '请核对录制文件或手动匹配通道' : sourceProblem(value.value,saved,props.file,props.info)
   if (page.value==='detector') return detectorProblem(props.profile.settings)
-  if (page.value==='access' && dirty.value.access) {
-    if (password.value.length<8) return '主管密码至少需要 8 位'
-    if (password.value!==repeat.value) return '两次输入的密码不一致'
-  }
   return ''
 })
 function navigate(key:Page) {
@@ -73,7 +68,6 @@ function save() {
   if (props.busy || issue.value || !dirty.value[page.value] || !discard(page.value)) return
   if (page.value==='source') emit('sourceSave',value.value)
   else if (page.value==='detector') emit('detectorSave')
-  else if (page.value==='access') emit('accessSave',password.value)
 }
 onMounted(()=>dialog.value?.showModal())
 onBeforeUnmount(()=>dialog.value?.close())
@@ -101,20 +95,7 @@ onBeforeUnmount(()=>dialog.value?.close())
         <fieldset :disabled="busy" @input="emit('clear')">
           <div v-show="page==='source'" class="stack"><slot name="source"/></div>
           <div v-show="page==='detector'" class="stack"><slot name="detector"/></div>
-          <div v-if="page==='access'" class="stack">
-            <section>
-              <div class="role-line"><strong>晶圆生产员</strong><span>查看现场 · 启停检测</span></div>
-              <div class="role-line"><strong>主管</strong><span>只读 · 现场画面与操作记录</span></div>
-              <div class="role-line"><strong>开发者</strong><span>全部权限</span></div>
-            </section>
-            <section>
-              <h3>主管密码 <small>{{supervisor?'已设置':'尚未设置'}}</small></h3>
-              <div class="form-grid two">
-                <label>主管新密码<input v-model="password" type="password" autocomplete="new-password" maxlength="128" placeholder="至少 8 位"/></label>
-                <label>确认密码<input v-model="repeat" type="password" autocomplete="new-password" maxlength="128"/></label>
-              </div>
-            </section>
-          </div>
+          <AccountSettings v-if="page==='access'" :token="token"/>
           <div v-if="page==='archive'" class="stack">
             <section>
               <h3>七区域标定与检测参数 <small>ZIP</small></h3>
@@ -139,7 +120,7 @@ onBeforeUnmount(()=>dialog.value?.close())
           <span v-else-if="liveSession && dirty[page] && page!=='access'" class="warn">保存将关闭当前采集会话</span>
         </div>
         <button @click="close" :disabled="busy">{{edits.length?'取消':'关闭'}}</button>
-        <button v-if="page!=='archive'" class="save" @click="save" :disabled="busy||!!issue||!dirty[page]">{{busy?'处理中…':pages[page].action}}</button>
+        <button v-if="pages[page].action" class="save" @click="save" :disabled="busy||!!issue||!dirty[page]">{{busy?'处理中…':pages[page].action}}</button>
       </footer>
     </div>
   </dialog>

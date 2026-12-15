@@ -68,6 +68,6 @@ test('start and stop buttons only control algorithm; video capture stays open', 
   assert.match(client, /'\/api\/video\/detection\/stop'/)
   assert.match(api, /@router\.post\('\/detection\/start'\)/)
   assert.match(api, /@router\.post\('\/detection\/stop'\)/)
-  assert.match(stream, /def set_detection\(self, session_id: str, enabled: bool\)/)
+  assert.match(stream, /def set_detection\(self, session_id: str, enabled: bool, \*, actor=None\)/)
   assert.match(stream, /if not self\._detecting:/)
 })

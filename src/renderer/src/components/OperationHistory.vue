@@ -6,7 +6,7 @@ const props = defineProps<{token:string}>()
 const emit = defineEmits<{close:[]}>()
 const rows = ref<Operation[]>([])
 const more = ref(false), busy = ref(false), error = ref(false)
-const roles = { operator:'晶圆生产员', supervisor:'主管', developer:'开发者' }
+const roles = { anonymous:'未登录',operator:'晶圆生产员', supervisor:'主管', developer:'开发者' }
 async function load(older=false) {
   if (busy.value) return
   busy.value=true
@@ -27,9 +27,9 @@ onMounted(()=>load())
       <header class="modal-header"><h2>操作记录</h2><button class="modal-close" aria-label="关闭" @click="emit('close')">×</button></header>
       <div class="scroll">
         <table>
-          <thead><tr><th>本地时间</th><th>岗位</th><th>操作</th><th>结果</th></tr></thead>
+          <thead><tr><th>本地时间</th><th>账号</th><th>角色</th><th>操作</th><th>结果</th></tr></thead>
           <tbody><tr v-for="r in rows" :key="r.id">
-            <td>{{new Date(r.at).toLocaleString()}}</td><td>{{roles[r.role]}}</td><td>{{r.action}}</td>
+            <td>{{new Date(r.at).toLocaleString()}}</td><td :title="r.account_id??undefined">{{r.username??'—'}}</td><td>{{roles[r.role]}}</td><td>{{r.action}}</td>
             <td :class="{failed:r.status>=400}">{{r.status<400?'成功':'未完成 · '+r.status}}</td>
           </tr></tbody>
         </table>

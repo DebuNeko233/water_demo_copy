@@ -18,7 +18,7 @@ import {
 
 export type StreamStatus = 'idle' | 'connecting' | 'warming' | 'running' | 'error'
 
-export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>undefined) {
+export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>undefined, signedIn=()=>true) {
   const status = ref<StreamStatus>('idle')
   const acquisition = ref<DetectionResult['acquisition']>()
   const result = ref<DetectionResult | null>(null)
@@ -303,9 +303,9 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
   }
 
   // 画面暂停时只读健康状态，不推进帧序列。旧会话返回值不得覆盖新会话。
-  watch([isPlaying, hasSession, sourceKind], (_values, _previous, cleanup) => {
+  watch([isPlaying, hasSession, sourceKind, signedIn], (_values, _previous, cleanup) => {
     const sid = sessionId
-    if (!sid || isPlaying.value || !['live_demo','hantek'].includes(sourceKind.value)) return
+    if (!signedIn() || !sid || isPlaying.value || !['live_demo','hantek'].includes(sourceKind.value)) return
     let cancelled = false
     let poll: ReturnType<typeof setTimeout>
     const check = async () => {

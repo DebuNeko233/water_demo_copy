@@ -93,6 +93,8 @@ export interface AcquisitionStatus {
   quality: string
 }
 export interface WaveResult extends WaveHistory {
+  archive_failed?: boolean
+  archive_disabled?: boolean
   acquisition?: AcquisitionStatus
   triggered_algorithms?: string[]
   algorithms?: Record<string,{triggered: boolean; mode: AlgorithmMode; hits: number[]; reason: string; scores: (number|null)[]}>

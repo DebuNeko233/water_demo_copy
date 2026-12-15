@@ -51,7 +51,7 @@ def station_admin_token(client):
     if token:
         return token
     password = 'Station#11920'
-    response = client.post('/api/users/login', json={'password': password})
+    response = client.post('/api/users/login', json={'username':'admin', 'password': password})
     if response.status_code == 409:
         response = client.post('/api/users/setup', json={'password': password})
     assert response.status_code == 200, response.text
@@ -84,6 +84,7 @@ def test_all_three_stations_capture_persist_and_abstain(monkeypatch, tmp_path):
     monkeypatch.setenv('APP_DATA_DIR', str(tmp_path / 'app-data'))
     source = make_video(tmp_path)
     with TestClient(create_app()) as client:
+        station_admin_token(client)
         assert client.get('/api/stations/profile').json()['ready'] is False
         profile = build_profile(client, source)
         assert profile['ready'] is True
@@ -111,6 +112,7 @@ def test_all_three_stations_capture_persist_and_abstain(monkeypatch, tmp_path):
         assert deleted.status_code == 200
         assert deleted.json()['ready'] is False
     with TestClient(create_app()) as client:
+        station_admin_token(client)
         assert len(client.get('/api/stations/profile').json()['stages']['P1']['references']) == 2
 
 
@@ -118,6 +120,7 @@ def test_auto_video_pauses_until_stable_then_matches_original_detector(monkeypat
     monkeypatch.setenv('APP_DATA_DIR', str(tmp_path / 'profile'))
     source = make_video(tmp_path)
     with TestClient(create_app()) as client:
+        station_admin_token(client)
         blocked = client.post('/api/video/open', json={
             'file_path': str(source), 'stage_mode': 'auto',
             'calibration': {'cx':48, 'cy':26, 'radius':26, 'width':96, 'height':96},
@@ -277,6 +280,7 @@ def test_two_p3_nozzle_appearances_use_one_roi(monkeypatch, tmp_path):
         })
         assert invalid.status_code == 422
     with TestClient(create_app()) as client:
+        station_admin_token(client)
         profile = client.get('/api/stations/profile').json()
         assert len(profile['stages']['P3']['references']) == 6
 
@@ -431,6 +435,7 @@ def test_legacy_single_only_profile_migrates_to_enabled_p1(monkeypatch, tmp_path
     monkeypatch.setenv('APP_DATA_DIR', str(tmp_path / 'legacy'))
     source = make_video(tmp_path)
     with TestClient(create_app()) as client:
+        station_admin_token(client)
         result = client.get('/api/stations/profile').json()
         assert result['enabled_stages'] == ['P1']
         assert result['ready'] is True

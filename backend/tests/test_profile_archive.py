@@ -5,6 +5,7 @@ import zipfile
 import cv2
 import numpy as np
 from fastapi.testclient import TestClient
+from account_client import sign_in
 
 from sample_backend.main import create_app
 from sample_backend.services.water_session import DetectorSettings
@@ -45,7 +46,7 @@ def admin_token(client):
     if existing:
         return existing
     password = "Profile#72914"
-    reply = client.post("/api/users/login", json={"password": password})
+    reply = client.post("/api/users/login", json={'username':'admin', "password": password})
     if reply.status_code == 409:
         reply = client.post("/api/users/setup", json={"password": password})
     assert reply.status_code == 200, reply.text
@@ -118,6 +119,7 @@ def test_backup_contains_roi_png_nozzle_groups_and_approved_settings(monkeypatch
         assert model.ready
     # Both reconstructed data and settings survive app restart.
     with TestClient(create_app()) as reopened:
+        sign_in(reopened,'Profile#72914')
         assert reopened.get("/api/stations/profile").json()["ready"]
         assert reopened.get("/api/users/status").json()["settings"]["sector_count"] == 18
 
@@ -247,4 +249,5 @@ def test_zip_preserves_enabled_station_subset_and_old_zip_defaults(monkeypatch, 
         assert restored.json()['profile']['enabled_stages'] == ['P1', 'P2', 'P3']
 
     with TestClient(create_app()) as app:
+        sign_in(app,'Profile#72914')
         assert app.get('/api/stations/profile').json()['enabled_stages'] == ['P1', 'P2', 'P3']

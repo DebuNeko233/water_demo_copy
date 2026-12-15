@@ -2,6 +2,8 @@
 
 本页演示如何**自己分别启动、调试和停止** Electron + Vue 前端与 Python FastAPI 后端；不使用一键 `pnpm dev`。所有命令都对应本仓库现有的 `package.json` 和 `sample_backend/__main__.py`。
 
+用 `pnpm dev:backend` 启动后端，再用 `pnpm dev:frontend` 启动桌面，自动以 `admin` 进入监控。也可直接运行 `pnpm dev` 或 `pnpm dev:combined`。开发后端通过 `--dev` 启动，每次重载更新本机临时凭据。请使用项目的 `backend/.venv`，勿将开发环境指向生产数据目录。打包版始终显示登录或首次初始化界面。
+
 ## 运行前准备
 
 在**项目根目录**（能看到 `package.json` 和 `backend/` 的目录）安装前端依赖：
