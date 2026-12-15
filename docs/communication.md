@@ -18,7 +18,7 @@ SCAN/BEAM 通过原有源设置、标定、播放和检测接口接入；扩展�
 | GET /api/users/status | 返回 admin_configured，已登录开发者还可获取 settings |
 | POST /api/users/setup | 首次提交 password 创建固定开发者 admin 并登录 |
 | POST /api/users/login | username、password，成功返回 username、role、admin_token。重新登录撤销旧会话 |
-| POST /api/users/logout | 提交 admin_token 并撤销会话，回到登录页 |
+| POST /api/users/logout | 提交 admin_token 并撤销会话，保留主界面布局，清空监控显示并禁用检测操作 |
 | POST /api/users/accounts | 开发者提交 admin_token，返回 id、username、role、protected |
 | POST /api/users/accounts/create | 开发者提交 admin_token、username、password、role。角色为 operator、supervisor、developer 之一 |
 | POST /api/users/accounts/delete | 开发者提交 admin_token、username、id。禁止删除 admin 或自己，拒绝过期账号 ID |

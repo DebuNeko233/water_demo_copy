@@ -41,7 +41,8 @@ def test_requires_session_even_for_other_client_of_same_server():
         key=sign_in(c)
         c.cookies.clear()
         for method,path in [('GET','video/source'),('GET','waveform/profile'),('POST','waveform/open'),
-                            ('POST','video/next'),('POST','video/detection/start'),('POST','users/accounts'),
+                            ('POST','video/next'),('POST','video/detection/start'),
+                            ('POST','video/detection/stop'),('POST','users/accounts'),
                             ('POST','incidents/list'),('POST','users/operations'),('POST','recordings/list')]:
             r=c.request(method,'/api/'+path)
             assert r.status_code==403 and r.json()['detail']=='LOGIN_REQUIRED'

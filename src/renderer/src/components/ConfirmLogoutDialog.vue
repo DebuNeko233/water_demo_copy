@@ -17,7 +17,7 @@ onMounted(() => dialog.value?.showModal())
       <button type="button" class="modal-close" aria-label="取消退出" @click="emit('cancel')">×</button>
     </header>
     <div class="role-form">
-      <p id="logout-dialog-description">退出后将返回登录页，后台实时检测继续运行。</p>
+      <p id="logout-dialog-description">退出后将清空当前画面，正在运行的实时检测会继续。</p>
       <footer class="role-dialog-actions">
         <button type="button" class="btn btn-muted" autofocus @click="emit('cancel')">取消</button>
         <button type="button" class="btn btn-primary" @click="emit('confirm')">确认退出</button>

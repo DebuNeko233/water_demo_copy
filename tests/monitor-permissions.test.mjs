@@ -75,12 +75,17 @@ test('account management and read-only incident endpoints are restricted to exac
   assert.match(preload,/path === '\/api\/users\/logout' && sent === account/)
 })
 
-test('the active monitor requires an account and separately gates history and device actions', () => {
+test('the monitor checks the signed-in role for detection, history and device actions', () => {
   const view=read('src/renderer/src/WaveformMonitor.vue')
-  assert.match(view, /<LoginScreen v-if="!token"[^>]*>\s*<template v-else>\s*<main ref="workspace"/)
+  assert.match(view, /<LoginDialog v-if="loginOpen && !token"/)
+  assert.match(view, /const canDetect=computed\(\(\)=>!!token.value && \(isAdmin.value \|\| user.value\?\.role==='operator'\)\)/)
+  for (const action of ['runDetection','stopDetection','openVideo']) {
+    const handler=view.split('async function '+action+'(')[1].split('\n}')[0]
+    assert.match(handler, /if\(!canDetect.value.*\)return/)
+  }
   assert.match(view, /role==='developer'/)
   assert.match(view, /role==='supervisor'/)
   assert.match(view, /<IncidentHistory v-if="incidentsOpen && canReview"/)
   assert.match(view, /<OperationHistory v-if="operationsOpen&&canReview"/)
-  assert.doesNotMatch(read('src/renderer/src/components/LoginScreen.vue'),/<select/)
+  assert.doesNotMatch(read('src/renderer/src/components/LoginDialog.vue'),/<select/)
 })

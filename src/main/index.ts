@@ -293,11 +293,13 @@ async function runPackagedSmokeTest(): Promise<void> {
         const gear = document.querySelector('button.algorithm-gear[aria-label="系统设置"]')
         const role = document.querySelector('button.role-switch')?.textContent?.trim()
         const fileInput = document.querySelector('input[type="file"]')
-        if (title !== '注入机波形检测系统' || !document.querySelector('.login-screen') ||
-            monitor || role || openVideo || gear || fileInput || document.querySelector('.video-footer')) {
-          throw new Error('Packaged login screen not rendered correctly')
+        const detection = [...document.querySelectorAll('.footer-actions button')]
+        if (title !== '注入机波形检测系统' || monitor !== '检测画面' || role !== '登录' ||
+            detection.length !== 2 || detection.some(button => !button.disabled) ||
+            openVideo || gear || fileInput || document.querySelector('dialog[open], .video-footer')) {
+          throw new Error('Packaged monitor must start signed out with detection disabled')
         }
-        return 'ZeboVision login entry OK'
+        return 'ZeboVision signed-out monitor OK'
       })()`,
       true,
     )

@@ -53,31 +53,36 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     timer = null
   }
 
-  function invalidate(): void {
+  // 换班只清空显示，保留后台检测会话。丢弃退出前已发出的读帧和解码结果。
+  function suspendDisplay(): void {
     pause()
     version += 1
+    status.value = 'idle'
+    result.value = null
+    acquisition.value = undefined
+    renderedFrame.value = ''
+    error.value = ''
+    openIssue.value = null
+  }
+
+  function invalidate(): void {
+    suspendDisplay()
     sessionId = null
     hasSession.value = false
     isDetecting.value = false
     reachedEnd = false
-    status.value = 'idle'
-    result.value = null
     records.value = []
     isLive.value = false
     sourceKind.value = 'file'
-    acquisition.value = undefined
     sourceFrameRate.value = 0
     currentTime.value = 0
     duration.value = 0
     videoWidth.value = 0
     videoHeight.value = 0
-    renderedFrame.value = ''
     actualFrameRate.value = 0
     measuredStart = 0
     measuredFrames = 0
     lastPerformanceLog = 0
-    error.value = ''
-    openIssue.value = null
   }
 
   async function showFrame(packet: AnnotatedFrame, expectedVersion: number): Promise<void> {
@@ -149,7 +154,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
   }
 
   function play(): void {
-    if (isPlaying.value || !sessionId || status.value === 'error' || status.value === 'connecting') return
+    if (!signedIn() || isPlaying.value || !sessionId || status.value === 'error' || status.value === 'connecting') return
     if (reachedEnd) {
       if (developerToken()) void seek(0, true)
       else void open(0, true, isDetecting.value)
@@ -328,6 +333,6 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     currentSession: () => sessionId, status, result, acquisition, error, openIssue, records, renderedFrame, sourceFrameRate,
     currentTime, duration, isLive, sourceKind, videoWidth, videoHeight,
     actualFrameRate, isPlaying, hasSession, isDetecting,
-    open, seek, play, pause, startDetection, stopDetection, invalidate, exportCSV,
+    open, seek, play, pause, startDetection, stopDetection, suspendDisplay, invalidate, exportCSV,
   }
 }

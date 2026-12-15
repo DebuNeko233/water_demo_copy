@@ -4,9 +4,9 @@
 
 基于 Electron + Vue 3 + TypeScript + Python FastAPI + OpenCV 的桌面应用。保留原来的单一主界面、七区域标定和检测流程，支持在系统设置中选择模拟 SCAN/BEAM、导入 CSV、ZWRAW 录制、本地视频、RTSP 或 USB 来源。
 
-正式版首次启动先为开发者 `admin` 设置密码。以后每次启动都需登录。开发模式运行 `pnpm dev` 或 `pnpm dev:combined` 时自动以 `admin` 登录。主动退出后可切换账号。详见[账户与异常复核](docs/incidents-accounts.md)。
+正式版启动直接显示主监控页。点击右上角“登录”后才能使用检测，首次登录时先设置开发者 `admin` 的密码。开发模式运行 `pnpm dev` 或 `pnpm dev:combined` 时自动以 `admin` 登录。主动退出后可切换账号。详见[账户与异常复核](docs/incidents-accounts.md)。
 
-[登录](docs/ui/login.png) · [账户管理](docs/ui/accounts.png) · [异常图片](docs/ui/incident-image.png) · [同步波形](docs/ui/incident-waveform.png) · [主监控](docs/ui/live-monitor.png) · [采集设置](docs/ui/source-settings.png) · [录制与回放](docs/ui/playback.png)（模拟数据，1366 × 768）
+[未登录主界面](docs/ui/signed-out.png) · [登录弹窗](docs/ui/login.png) · [账户管理](docs/ui/accounts.png) · [异常图片](docs/ui/incident-image.png) · [同步波形](docs/ui/incident-waveform.png) · [主监控](docs/ui/live-monitor.png) · [采集设置](docs/ui/source-settings.png) · [录制与回放](docs/ui/playback.png)（模拟数据，1366 × 768）
 
 监控页直接显示判定、七区指标和异常。展开“诊断明细”可查看采样情况和观察结果。开发者还可查看队列、判定延迟和重连次数。采集断开后，结果区显示“离线”，底部提示重连。
 

@@ -4,13 +4,13 @@ import SourceSettings from './components/settings/SourceSettings.vue'
 import DetectionSettings from './components/settings/DetectionSettings.vue'
 import { recordings } from './services/recordings'
 import RecordingTools from './components/RecordingTools.vue'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { REGION_COLORS as colors } from './utils/waveform-colors.mjs'
 import IncidentHistory from './components/IncidentHistory.vue'
 import OperationHistory from './components/OperationHistory.vue'
 import { roles, signIn, type Session } from './services/accounts'
 import { loadAlgorithms, type Algorithm } from './services/waveform-video'
-import LoginScreen from './components/LoginScreen.vue'
+import LoginDialog from './components/LoginDialog.vue'
 import ConfirmLogoutDialog from './components/ConfirmLogoutDialog.vue'
 import WaveformCalibrationOverlay from './components/WaveformCalibrationOverlay.vue'
 import { rawScenarios, type RawScenario } from './services/raw-signal'
@@ -28,6 +28,7 @@ const supervisor=computed(()=>user.value?.role==='supervisor')
 const operationsOpen=ref(false)
 const algorithms=ref<Algorithm[]>([])
 const isAdmin=computed(()=>user.value?.role==='developer')
+const canDetect=computed(()=>!!token.value && (isAdmin.value || user.value?.role==='operator'))
 const canReview=computed(()=>supervisor.value||isAdmin.value)
 const d=useWaveformVideoStream(()=>isAdmin.value?token.value:undefined,()=>!!token.value)
 const scenarios=ref<RawScenario[]>([])
@@ -52,6 +53,7 @@ const source=ref<VideoSourceStatus>({kind:'file',usb_index:0})
 const sourceDraft=ref<VideoSourceSettings>({...DEFAULT_VIDEO_SOURCE})
 const configured=ref<boolean|null>(null)
 const loginBusy=ref(false), loginError=ref('')
+const loginOpen=ref(false)
 const logoutConfirmOpen=ref(false)
 const busy=ref(false), message=ref('')
 const modal=ref<'calibration'|'settings'|null>(null)
@@ -110,9 +112,10 @@ const isWaveLive=computed(()=>['live_demo','hantek'].includes(source.value.kind)
 const sourceLabel=computed(()=>({live_demo:'实时模拟',hantek:'HT6004BX',file:'本地视频',rtsp:'RTSP 摄像头',usb:'USB 摄像头',demo:'模拟数据',csv:'SCAN/BEAM 数据'}[source.value.kind]))
 const sourceIsLive=computed(()=>isWaveLive.value||source.value.kind==='rtsp'||source.value.kind==='usb')
 const openSourceLabel=computed(()=>isWaveLive.value?'连接采集源':sourceIsLive.value?'连接摄像头':source.value.kind==='file'?'打开视频':'打开数据')
-const frozen=computed(()=>isWaveLive.value&&hasSession.value&&!isPlaying.value&&isDetecting.value)
+const frozen=computed(()=>!!token.value&&isWaveLive.value&&hasSession.value&&!isPlaying.value&&isDetecting.value)
 const offline=computed(()=>acquisition.value?.offline ?? (result.value?.reason==='ACQUISITION_OFFLINE'))
 const state=computed(()=>{
+  if(!token.value)return '--'
   if(status.value==='error')return 'ERROR'
   if(offline.value)return '离线'
   if(status.value==='connecting')return '连接中'
@@ -243,14 +246,25 @@ async function confirmLogout(){
 }
 function clearIdentity(){
   ++boot
-  d.pause()
+  d.suspendDisplay()
+  profile.value=null;algorithms.value=[];message.value=''
+  source.value={kind:'file',usb_index:0}
+  seekDraft.value=null;chartMode.value='entropy'
   user.value=undefined;token.value='';operationsOpen.value=false;incidentsOpen.value=false
   logoutConfirmOpen.value=false
   sourceDraft.value={...DEFAULT_VIDEO_SOURCE};csvFile.value=null
   closeModal(false)
   loginError.value=''
 }
+function accountAction(){
+  if(user.value)logoutConfirmOpen.value=true
+  else{
+    if(configured.value!==null)loginError.value=''
+    loginOpen.value=true
+  }
+}
 async function enter(session:Session){
+  loginOpen.value=false
   user.value=session;token.value=session.admin_token;configured.value=true
   await refresh()
   if(hasSession.value && token.value && isDetecting.value)d.play()
@@ -267,7 +281,7 @@ async function authorize(name:string,password:string){
   }finally{loginBusy.value=false}
 }
 async function openVideo(detect=false){
-  if(busy.value||supervisor.value||(!detect&&!isAdmin.value))return
+  if(!canDetect.value||busy.value||(!detect&&!isAdmin.value))return
   message.value=''
   if(!profile.value?.layout){
     if(isAdmin.value) await openCalibration()
@@ -277,14 +291,14 @@ async function openVideo(detect=false){
   await d.open(0,true,detect)
 }
 async function runDetection(){
-  if(busy.value||supervisor.value)return
+  if(!canDetect.value||busy.value||loginBusy.value)return
   if(!hasSession.value){await openVideo(true);return}
   busy.value=true
   try{await d.startDetection();if(!isPlaying.value)d.play()}catch{message.value='启动检测失败'}
   finally{busy.value=false}
 }
 async function stopDetection(){
-  if(supervisor.value||busy.value)return
+  if(!canDetect.value||busy.value||loginBusy.value)return
   busy.value=true
   try{await d.stopDetection()}catch{message.value='停止检测失败'}
   finally{busy.value=false}
@@ -610,7 +624,7 @@ function windowAction(a:'minimize'|'toggleMaximize'|'closeWindow'){void window.d
 function esc(e:KeyboardEvent){if(e.key==='Escape'&&!busy.value){if(operationsOpen.value)operationsOpen.value=false;else if(logoutConfirmOpen.value)logoutConfirmOpen.value=false;else if(modal.value==='calibration')closeModal()}}
 onMounted(()=>{
   workspaceObserver=new ResizeObserver(entries=>{workspaceWidth.value=entries[0].contentRect.width})
-  watch(workspace,(next,old)=>{if(old)workspaceObserver?.unobserve(old);if(next)workspaceObserver?.observe(next)})
+  if(workspace.value)workspaceObserver.observe(workspace.value)
   offSession=window.desktop.backend.onSessionEnded(clearIdentity)
   void bootstrap()
   off=window.desktop.backend.onStatus(s=>{
@@ -630,7 +644,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
       <div class="header-actions">
         <button v-if="canReview" class="btn btn-muted" @click="incidentsOpen=true">异常记录</button>
         <button v-if="canReview" class="btn btn-muted" @click="operationsOpen=true">操作记录</button>
-        <button v-if="user" class="role-switch" :title="user.username+' · '+roles[user.role]+' · 退出登录'" :disabled="busy||loginBusy" @click="logoutConfirmOpen=true" aria-label="退出登录"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>{{user.username}} · {{roles[user.role]}}</span></button>
+        <button class="role-switch" :title="user?user.username+' · '+roles[user.role]+' · 退出登录':'登录'" :disabled="busy||loginBusy||status==='connecting'" @click="accountAction" :aria-label="user?'退出登录':'登录'" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>{{user?user.username+' · '+roles[user.role]:'登录'}}</span></button>
         <button v-if="isAdmin" class="algorithm-gear" title="系统设置" aria-label="系统设置" :disabled="busy" @click="openSettings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4.2 4.2l2.1 2.1m11.4 11.4 2.1 2.1M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></button>
         <div class="window-controls">
           <button title="最小化" @click="windowAction('minimize')">—</button>
@@ -639,8 +653,6 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
         </div>
       </div>
     </header>
-    <LoginScreen v-if="!token" :configured="configured" :error="loginError" :busy="loginBusy" @submit="authorize" @retry="reconnect"/>
-    <template v-else>
     <main ref="workspace" class="workspace" :class="{'wave-resizing':resizingPanels}" :style="{gridTemplateColumns:panelColumns}">
       <section class="panel video-panel">
         <div class="panel-heading"><span class="panel-title">检测画面</span><div class="heading-actions">
@@ -649,9 +661,10 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
           <button v-if="isAdmin" class="btn btn-muted video-open-icon" :title="openSourceLabel" :aria-label="openSourceLabel" :disabled="busy||status==='connecting'" @click="openVideo()"><svg v-if="!sourceIsLive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 8V6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v3"/><path d="M3 9h19l-3 11H5Z"/></svg><svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M5.7 9a7 7 0 0 1 12.1-2L20 12M4 12l2.2 5a7 7 0 0 0 12.1-2"/></svg></button>
         </div></div>
         <div class="video-stage">
-          <img v-if="renderedFrame" class="video-element" :src="renderedFrame" alt="波形检测画面"/>
-          <div v-if="error" class="video-error"><span>{{error}}</span><button class="btn btn-muted" @click="reconnect">重试后端连接</button></div>
-          <span v-else-if="!renderedFrame" class="data-label">{{!profile?.layout?(isAdmin?'请先完成七区域标定':'等待开发者标定'):isAdmin?openSourceLabel:supervisor?'等待现场画面':'等待启动检测'}}</span>
+          <span v-if="!token" class="data-label">登录后可使用检测</span>
+          <img v-else-if="renderedFrame" class="video-element" :src="renderedFrame" alt="波形检测画面"/>
+          <div v-if="token && error" class="video-error"><span>{{error}}</span><button class="btn btn-muted" @click="reconnect">重试后端连接</button></div>
+          <span v-else-if="token && !renderedFrame" class="data-label">{{!profile?.layout?(isAdmin?'请先完成七区域标定':'等待开发者标定'):isAdmin?openSourceLabel:supervisor?'等待现场画面':'等待启动检测'}}</span>
         </div>
         <div v-if="isAdmin" class="video-footer">
           <input v-if="!isLive" class="progress-range" type="range" min="0" :max="duration||1" step=".01" :value="seekDraft??currentTime" :style="{'--progress':progress+'%'}" :disabled="!hasSession||!duration" @input="inputSeek" @change="commitSeek"/>
@@ -675,7 +688,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
           <p v-if="reason" class="status-description" role="status">{{reason}}</p>
         </section>
         <section class="panel wave-metrics">
-          <div class="panel-heading"><span class="panel-title">{{profile?.settings.role_detection?'分区检测指标':'分区熵值'}}</span></div>
+          <div class="panel-heading"><span class="panel-title">{{!profile||profile.settings.role_detection?'分区检测指标':'分区熵值'}}</span></div>
           <div class="wave-metric-grid">
             <div v-for="n in 6" :key="n" class="wave-metric" :class="{bad:result?.bad_regions.includes(n),invalid:result?.invalid_regions.includes(n)}">
               <span :style="{color:colors[n-1]}">区域{{n}}</span><b>{{profile?.settings.role_detection?fmt(result?.role_scores?.[n-1],n<=2?0:2):fmt(result?.entropy[n-1])}}<small v-if="profile?.settings.role_detection"> px</small></b>
@@ -690,7 +703,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
           <div class="wave-baseline">
             <div class="wave-metric" :class="{bad:result?.baseline_bad,invalid:result?.invalid_regions.includes(7)}">
               <strong>区域 7 · 基线</strong>
-              <span>{{!profile?.layout?.baseline?'未标定':result?.algorithms&&!result.algorithms.baseline?'已停用':result?.algorithms?.baseline?.mode==='observe'?'仅观察':result?.baseline_pixels==null?'未检测':result.baseline_bad?'基线越界':'未越界'}}</span>
+              <span>{{!profile?'--':!profile.layout?.baseline?'未标定':result?.algorithms&&!result.algorithms.baseline?'已停用':result?.algorithms?.baseline?.mode==='observe'?'仅观察':result?.baseline_pixels==null?'未检测':result.baseline_bad?'基线越界':'未越界'}}</span>
               <b>{{result?.baseline_pixels ?? '--'}} px</b>
             </div>
           </div>
@@ -757,7 +770,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
       </div>
     </main>
     <footer class="bottom-bar">
-      <div class="file-info">
+      <div v-if="token" class="file-info">
         <strong>{{sourceLabel}}</strong>
         <span v-if="offline" class="offline" role="alert">采集断开，正在重连</span>
         <span v-else-if="sourceNotice">{{sourceNotice}}</span>
@@ -766,14 +779,17 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
         <span v-if="videoWidth && isAdmin && !message && !offline">{{videoWidth}} × {{videoHeight}} · {{sourceFrameRate.toFixed(1)}} FPS</span>
         <span v-if="message" class="wave-message" role="status">{{message}}</span>
       </div>
+      <div v-else class="file-info" role="status">{{configured===null?loginError:''}}</div>
       <div class="footer-actions">
-        <button v-if="!supervisor" class="btn btn-primary" :disabled="busy||isDetecting||status==='connecting'" @click="runDetection">开始检测</button>
-        <button v-if="!supervisor" class="btn btn-danger" :disabled="busy||!isDetecting" @click="stopDetection">停止检测</button>
+        <button v-if="!supervisor" class="btn btn-primary" :disabled="!canDetect||loginBusy||busy||isDetecting||status==='connecting'" @click="runDetection">开始检测</button>
+        <button v-if="!supervisor" class="btn btn-danger" :disabled="!canDetect||loginBusy||busy||!isDetecting" @click="stopDetection">停止检测</button>
         <button v-if="isAdmin" class="btn btn-muted" :disabled="!records.length" @click="d.exportCSV">导出结果</button>
       </div>
     </footer>
     <IncidentHistory v-if="incidentsOpen && canReview" :key="token" :token="token" :live-state="state" @close="incidentsOpen=false"/>
     <OperationHistory v-if="operationsOpen&&canReview" :token="token" @close="operationsOpen=false"/>
+    <LoginDialog v-if="loginOpen && !token" :configured="configured" :error="loginError" :busy="loginBusy"
+      @submit="authorize" @retry="reconnect" @cancel="loginOpen=false"/>
     <ConfirmLogoutDialog v-if="logoutConfirmOpen&&token" @cancel="logoutConfirmOpen=false" @confirm="confirmLogout"/>
     <div v-if="modal==='calibration'&&isAdmin" class="modal-mask">
       <section class="calibration-modal wave-calibration" role="dialog" aria-modal="true" aria-label="七区域标定">
@@ -819,7 +835,6 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
           @ranges="enableRanges" @learn="useNormalSamples" @preset="useSimulationDefaults"/>
       </template>
     </MonitorSettings>
-    </template>
   </div>
 </template>
 <style scoped>

@@ -55,3 +55,13 @@ test('observation hints remain on the controls and UNKNOWN only appears without 
   assert.doesNotMatch(active, /无判定算法|仅观察的算法会显示结果/)
   for (const mode of ['observe', 'off']) assert.match(await render(mode), /无判定算法.*UNKNOWN/)
 })
+
+test('signed-out startup shows the monitor with disabled controls and no login overlay', async () => {
+  const Monitor = (await vite.ssrLoadModule('/src/renderer/src/WaveformMonitor.vue')).default
+  const html = await renderToString(h(Monitor))
+  assert.match(html, /class="panel-title"[^>]*>检测画面/)
+  assert.match(html, /class="role-switch"[^>]*aria-label="登录"/)
+  assert.doesNotMatch(html, /<dialog|系统设置|操作记录|异常记录|导出结果|区域标定|<input/)
+  assert.match(html, /<button [^>]*disabled[^>]*>开始检测<\/button>/)
+  assert.match(html, /<button [^>]*disabled[^>]*>停止检测<\/button>/)
+})
