@@ -26,6 +26,24 @@ function tangent(a,b) {
   return a*b>0 ? 2*a*b/(a+b) : 0
 }
 
+// Use display ranges rather than canvas pixels so resizing cannot change a cut.
+// BEAM can move much faster than SCAN on the steep sides of a normal sweep.
+const maxScanStep=.12, maxBeamStep=.40
+function cutLongSteps({xy,link},previous,[left,right,low,high]) {
+  const sx=1/((right-left)*maxScanStep), sy=1/((high-low)*maxBeamStep)
+  let x=previous?.xy.at(-2), y=previous?.xy.at(-1)
+  if (!previous) link[0]=0
+  for (let j=0;j<link.length;j++) {
+    const nextX=xy[2*j], nextY=xy[2*j+1]
+    if (link[j]) {
+      const dx=(nextX-x)*sx, dy=(nextY-y)*sy
+      if (dx*dx+dy*dy>1) link[j]=0
+    }
+    x=nextX
+    y=nextY
+  }
+}
+
 export class Scope {
  constructor(canvas){
   this.canvas=canvas;
@@ -123,6 +141,8 @@ export class Scope {
  }
  append(path) {
    const last=this.history.length-1
+   // Cut before computing either tangent. Only the decoded display copy changes.
+   cutLongSteps(path,this.history[last],this.data.bounds)
    const connected=this.w && last>=0 && path.link[0]
    // On arrival only the previous tail gains an extra tangent neighbour.
    if (connected) this.edge(last,this.history[last].link.length-1,-1)

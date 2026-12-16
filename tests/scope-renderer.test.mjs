@@ -20,11 +20,11 @@ test('XY history expires, resets and reprojects at device precision',()=>{
   scope.resize()
   assert.equal(scope.w,200)
   const data={format:'xy-f32le-link-v1',bounds:[0,1,0,1],begin:0,reset:true,
-    batches:[{stop:1,paths:[path([.2,.5,.8,.5],[0,0])]}]}
+    batches:[{stop:1,paths:[path([.45,.5,.55,.5],[0,0])]}]}
   scope.update(data)
   assert.equal(scope.sum[80*200+100],0)
   assert.ok(scope.sum.some(x=>x>0))
-  data.batches=[{stop:1,paths:[path([.2,.5,.8,.5],[0,1])]}]
+  data.batches=[{stop:1,paths:[path([.45,.5,.55,.5],[0,1])]}]
   scope.update(data)
   assert.ok(scope.sum[80*200+100]>0)
   window.devicePixelRatio=3
@@ -60,7 +60,7 @@ test('successive packets draw the same polyline as a single path, without stale 
   }
   const data={format:'xy-f32le-link-v1',bounds:[0,1,0,1],begin:0,reset:true}
   const parts=make(), whole=make()
-  const a=[.1,.2,.2,.4],b=[.8,.7,.3,.9]
+  const a=[.3,.2,.38,.4],b=[.44,.7,.53,.9]
   parts.update({...data,batches:[{stop:1,paths:[path(a,[0,1])]}]})
   parts.update({...data,reset:false,batches:[{stop:2,paths:['',path(b,[1,1])]}]})
   whole.update({...data,batches:[{stop:2,paths:[path([...a,...b],[0,1,1,1])]}]})
@@ -86,7 +86,7 @@ const voltage={format:'xy-f32le-link-v1',bounds:[0,1,0,1],begin:0,reset:true}
 
 test('smooth XY passes through all measured points, with no overshoot or gap interpolation',()=>{
   const scope=smallScope()
-  const vertices=[.1,.2, .3,.8, .6,.82, .5,.1, .8,.5, .8,.5, .9,.2]
+  const vertices=[.1,.2, .16,.49, .26,.52, .21,.23, .8,.5, .8,.5, .86,.2]
   const links=[0,1,1,1,0,1,1]
   const trace=[]
   scope.stamp=(x,y)=>trace.push([x,y])
@@ -134,11 +134,44 @@ test('thin XY traces stay continuous and leave space between close parallel swee
   const scope=smallScope()
   // At 2x resolution, rows 58.5 and 61.5 have a clear row between their cores.
   const y=r=>(114-r)/108
-  const xy=[.1,y(58.5),.9,y(58.5),.1,y(61.5),.9,y(61.5)]
-  scope.update({...voltage,batches:[{stop:1,paths:[path(xy,[0,1,0,1])]}]})
+  const sweep=row=>Array.from({length:9},(_,i)=>[.1+i*.1,y(row)]).flat()
+  const links=[0,1,1,1,1,1,1,1,1]
+  scope.update({...voltage,batches:[{stop:1,paths:[path([...sweep(58.5),...sweep(61.5)],[...links,...links])]}]})
   for(let x=25;x<155;x++){
     assert.ok(scope.sum[59*scope.w+x]>0)
     assert.equal(scope.sum[60*scope.w+x],0)
     assert.ok(scope.sum[61*scope.w+x]>0)
   }
+})
+
+test('XY cuts distant points, preserves both endpoints and resumes at the next close point',()=>{
+  const scope=smallScope()
+  const xy=[.2,.5, .8,.5, .87,.5, .87,.95, .86,.6, .76,.35, .74,.35]
+  scope.update({...voltage,batches:[{stop:1,paths:[path(xy,[0,1,1,1,1,1,0])]}]})
+  const line=scope.history[0]
+  assert.deepEqual([...line.link],[0,0,1,0,1,0,0])
+  for (let i=0;i<line.points.length;i+=2) {
+    const x=Math.round(line.points[i]),y=Math.round(line.points[i+1])
+    assert.ok(scope.sum[y*scope.w+x]>0)
+  }
+  assert.equal(scope.sum[60*scope.w+90],0)
+  assert.ok(scope.sum[60*scope.w+146]>0)
+})
+
+test('large jumps at packet seams behave like explicit cuts even after resizing and expiry',()=>{
+  const scope=smallScope(),expected=smallScope()
+  const data={...voltage,bounds:[-3,3,-.2,2.2]}
+  const a=[-2,.2,-1.7,.4,-1.5,.65],b=[1,.9,1.3,1.25,1.55,1.3]
+  scope.update({...data,batches:[{stop:1,paths:[path(a,[0,1,1])]}]})
+  scope.update({...data,reset:false,batches:[{stop:2,paths:[path(b,[1,1,1])]}]})
+  expected.update({...data,batches:[{stop:2,paths:[path([...a,...b],[0,1,1,0,1,1])]}]})
+  assert.deepEqual(scope.sum,expected.sum)
+  window.devicePixelRatio=3
+  scope.resize();expected.resize()
+  assert.deepEqual(scope.sum,expected.sum)
+  scope.update({...data,reset:false,begin:1,batches:[]})
+  expected.update({...data,batches:[{stop:2,paths:[path(b,[0,1,1])]}]})
+  assert.deepEqual(scope.sum,expected.sum)
+  scope.update({...data,reset:false,begin:2,batches:[]})
+  assert.ok(scope.sum.every(v=>v===0))
 })
