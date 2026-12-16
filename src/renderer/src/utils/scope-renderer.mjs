@@ -6,32 +6,11 @@ function bytes(encoded) {
   return out
 }
 
-export function decode(encoded, smooth=true) {
+export function decode(encoded) {
   const buf=bytes(encoded), n=buf.length/9
   if (!Number.isInteger(n)) throw new Error('波形数据长度错误')
-  const raw=new Float32Array(buf.buffer,buf.byteOffset,n*2), link=buf.subarray(n*8)
-  const xy=smooth ? new Float32Array(raw.length) : raw
-  // Demo's weighted local linear fit, bounded by the current uninterrupted stroke.
-  // Use a shorter support at low sample density to retain the corners.
-  for(let start=0; smooth && start<n;) {
-    let end=start+1
-    while(end<n && link[end]) end++
-    const radius=Math.min(13,Math.floor((end-start)/40))
-    for(let j=start;j<end;j++) {
-      let w0=0,w1=0,w2=0,x0=0,x1=0,y0=0,y1=0
-      for(let k=Math.max(start,j-radius); k<Math.min(end,j+radius+1); k++) {
-        const d=k-j,w=radius+1-Math.abs(d)
-        w0+=w; w1+=w*d; w2+=w*d*d
-        x0+=w*raw[2*k]; x1+=w*raw[2*k]*d
-        y0+=w*raw[2*k+1]; y1+=w*raw[2*k+1]*d
-      }
-      const det=w0*w2-w1*w1
-      xy[2*j]=det?(x0*w2-x1*w1)/det:raw[2*j]
-      xy[2*j+1]=det?(y0*w2-y1*w1)/det:raw[2*j+1]
-    }
-    start=end
-  }
-  return {xy,link}
+  const xy=new Float32Array(buf.buffer,buf.byteOffset,n*2)
+  return {xy,link:buf.subarray(n*8)}
 }
 const colorRamp=new Uint8Array(4096*4);
 for(let k=0;k<4096;k++){
@@ -83,20 +62,29 @@ export class Scope {
    rgba[v]=colorRamp[u];rgba[v+1]=colorRamp[u+1];rgba[v+2]=colorRamp[u+2];
   }
  }
- apply(batch,dir) {
+ // Draw only the straight segment interior. Each original point is stamped once.
+ segment(x0,y0,x1,y1,dir) {
+   const n=Math.ceil(Math.max(Math.abs(x1-x0),Math.abs(y1-y0))/.78)
+   for(let k=1;k<n;k++) this.stamp(x0+(x1-x0)*k/n,y0+(y1-y0)*k/n,dir)
+ }
+ // Inter-block segments expire with the older endpoint, including after a resize.
+ bridge(previous,next,dir) {
+   if (!previous || !next?.link[0]) return
    const [left,right,low,high]=this.data.bounds
    const dx=this.w*.925/(right-left), dy=this.h*.9/(high-low)
-   for (const {xy,link} of batch.paths) {
-     let lastX=0,lastY=0
-     for(let i=0;i<link.length;i++) {
-       const x=this.w*.0375+(xy[2*i]-left)*dx, y=this.h*.95-(xy[2*i+1]-low)*dy
-       if (link[i] && i) {
-         const n=Math.ceil(Math.max(Math.abs(x-lastX),Math.abs(y-lastY))/.78)
-         for(let a=1;a<n;a++) this.stamp(lastX+(x-lastX)*a/n,lastY+(y-lastY)*a/n,dir)
-       }
-       this.stamp(x,y,dir)
-       lastX=x; lastY=y
-     }
+   const a=previous.xy,b=next.xy
+   this.segment(this.w*.0375+(a[a.length-2]-left)*dx,this.h*.95-(a[a.length-1]-low)*dy,
+                this.w*.0375+(b[0]-left)*dx,this.h*.95-(b[1]-low)*dy,dir)
+ }
+ apply({xy,link},dir) {
+   const [left,right,low,high]=this.data.bounds
+   const dx=this.w*.925/(right-left), dy=this.h*.9/(high-low)
+   let lastX=0,lastY=0
+   for(let i=0;i<link.length;i++) {
+     const x=this.w*.0375+(xy[2*i]-left)*dx, y=this.h*.95-(xy[2*i+1]-low)*dy
+     if (i && link[i]) this.segment(lastX,lastY,x,y,dir)
+     this.stamp(x,y,dir)
+     lastX=x; lastY=y
    }
  }
  clear() {
@@ -110,7 +98,10 @@ export class Scope {
    if (!this.data || !this.w) return
    if (this.data.format==='time-f32le-v1') return drawTime(this.ctx,this.data,this.w,this.h)
    this.clear()
-   for (const b of this.history) this.apply(b,1)
+   for (let i=0;i<this.history.length;i++) {
+     this.bridge(this.history[i-1],this.history[i],1)
+     this.apply(this.history[i],1)
+   }
    this.paint()
  }
  paint() {
@@ -131,12 +122,21 @@ export class Scope {
    if (reset && this.w) this.clear()
    while(this.history.length && this.history[0].stop<=data.begin) {
      const expired=this.history.shift()
-     if (this.w) this.apply(expired,-1)
+     if (this.w) {
+       this.bridge(expired,this.history[0],-1)
+       this.apply(expired,-1)
+     }
    }
    for (const b of data.batches) {
-     const batch={stop:b.stop,paths:b.paths.map(p=>decode(p,data.mode!=='xy'))}
-     this.history.push(batch)
-     if (this.w) this.apply(batch,1)
+     for (const encoded of b.paths) {
+       if (!encoded) continue
+       const path={stop:b.stop,...decode(encoded)}
+       if (this.w) {
+         this.bridge(this.history.at(-1),path,1)
+         this.apply(path,1)
+       }
+       this.history.push(path)
+     }
    }
    if (this.w) this.paint()
  }
@@ -161,24 +161,27 @@ function drawTime(ctx,data,w,h) {
     ctx.strokeStyle=color; ctx.fillStyle=color; ctx.lineWidth=2
     ctx.fillText(label+'  '+lo.toPrecision(3)+' … '+hi.toPrecision(3)+' '+data.unit,
       8,top+24+(data.mode==='split'?0:i*25))
+    const y=j=>top+row*(hi-values[j*m+i])/(hi-lo)
     let from=0
     ctx.beginPath()
     for (const end of [...data.cuts,n]) {
-      let first=true
-      for(let j=from;j<end;) {
-        const x=Math.floor(j*dx)
-        let a=Infinity,b=-Infinity
-        do {
-          const y=top+row*(hi-values[j*m+i])/(hi-lo)
-          if(data.dots) ctx.fillRect(x,y,2,2)
-          a=Math.min(a,y); b=Math.max(b,y)
-          j++
-        } while(j<end && Math.floor(j*dx)===x)
-        if(data.dots) continue
-        if(first) ctx.moveTo(x,a)
-        else ctx.lineTo(x,a)
-        ctx.lineTo(x,b+.5)
-        first=false
+      if (end<=from) continue
+      ctx.moveTo(from*dx,y(from))
+      if (end===from+1) ctx.fillRect(from*dx,y(from),2,2)
+      for(let j=from+1;j<end;) {
+        // Sparse samples use their exact times. In dense columns emit the extrema
+        // in sample order, including the entering and leaving values.
+        const first=j, column=Math.floor(j*dx)
+        let min=j,max=j
+        while(++j<end && Math.floor(j*dx)===column) {
+          if(values[j*m+i]<values[min*m+i]) min=j
+          if(values[j*m+i]>values[max*m+i]) max=j
+        }
+        ctx.lineTo(first*dx,y(first))
+        const a=Math.min(min,max), b=Math.max(min,max)
+        if(a>first) ctx.lineTo(a*dx,y(a))
+        if(b>a) ctx.lineTo(b*dx,y(b))
+        if(j-1>b) ctx.lineTo((j-1)*dx,y(j-1))
       }
       from=end
     }

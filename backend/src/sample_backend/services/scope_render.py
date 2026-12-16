@@ -1,4 +1,4 @@
-"""录制复核与异常复核共用的数值视图。每条线在触发或消隐边界断开。"""
+"""录制复核与异常复核共用的数值视图。相邻可见样点按采样顺序连线。"""
 from base64 import b64encode
 
 import numpy as np
@@ -16,7 +16,6 @@ def scale(values):
 def render(window, req, *, evidence=None):
     samples, channels, rate, triggers, first, cuts, demo = window
     n = len(samples)
-    dots = not demo and triggers is None
     info = dict(mode=req.mode, unit=evidence['unit'] if evidence else ('a.u.' if demo else 'V'))
     if req.mode in ('split', 'overlay'):
         cols = [channels.index(ch) for ch in req.channels]
@@ -25,7 +24,7 @@ def render(window, req, *, evidence=None):
         # 保留全量 float32 窗口；前端按实际像素宽度分通道求极值。
         data = np.ascontiguousarray(samples[:, cols], dtype='<f4')
         info.update(format='time-f32le-v1', count=n, values=b64encode(data).decode('ascii'),
-                    cuts=[int(i) for i in cuts], dots=dots,
+                    cuts=[int(i) for i in cuts],
                     labels=[('SCAN', 'BEAM')[i] if evidence else 'CH'+str(CHANNELS.index(channels[i])+1)
                             for i in cols],
                     ranges=[scale(data[:, i] if req.mode=='split' else data) for i in range(len(cols))],
@@ -41,7 +40,7 @@ def render(window, req, *, evidence=None):
         valid = samples[:, channels.index(req.ttl)] < .2 if req.ttl else np.ones(n, bool)
         vx, vy = samples[:, x], samples[:, y]
         bounds = [*scale(vx[valid]), *scale(vy[valid])] if valid.any() else [-1,1,-1,1]
-        path = encode(vx, vy, valid, cuts, dots=dots, budget=n)
+        path = encode(vx, vy, valid, cuts, budget=n)
         info.update(format='xy-f32le-link-v1', bounds=bounds, reset=True, begin=0, end=n,
                     batches=[dict(start=0, stop=n, paths=[path])])
     return dict(display=info, start=req.start, count=n, first=first, breaks=len(cuts),

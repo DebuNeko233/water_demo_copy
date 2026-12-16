@@ -270,7 +270,8 @@ def test_raw_part_playback_uses_sibling_trigger_index(session, tmp_path):
     library = PlaybackLibrary(tmp_path/'other')
     item = library.open(None, str(path.with_name('part_0002.zwraw')))
     assert item['indexed'] and item['frames'] == 683 and item['ttl'] == 'Y1'
-    assert library.read(item['handle'], 0, 50)[5] == [3]
+    window = library.read(item['handle'], 0, 50)
+    assert window[3][:, 0].tolist() == [0, 320] and window[5] == []
     path.with_name('capture_index.bin').unlink()
     with pytest.raises(ValueError, match='触发索引已丢失'):
         library.read(item['handle'], 0, 50)

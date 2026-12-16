@@ -15,7 +15,6 @@ export interface TimeDisplay {
   count: number
   values: string
   cuts: number[]
-  dots: boolean
   labels: string[]
   ranges: [number,number][]
   times: [number,number]

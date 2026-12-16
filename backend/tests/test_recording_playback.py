@@ -91,7 +91,7 @@ def test_every_byte_and_index_survives_segment_boundary(tmp_path, hardware):
     source = np.concatenate([b.samples for b in blocks])
     result = library.read(handle, 0, len(source))
     assert result[0].tobytes() == source.tobytes()
-    assert result[5] == (list(range(300, len(source), 300)) if hardware else [])
+    assert result[5] == []  # 触发索引保留，显示连续。
     origin = np.fromfile(
         manifest.parent / 'source_index.bin', dtype='<u8', offset=8
     ).reshape(-1, 3)
@@ -181,6 +181,9 @@ def test_recording_input_independent_of_detector_buffer_and_precache(tmp_path):
     )
     manifest = json.loads((tmp_path / status['id'] / 'metadata.json').read_text())
     assert manifest['break_offsets'] == [300] and manifest['total_frames'] == 600
+    lib = PlaybackLibrary(tmp_path)
+    handle = lib.open(status['id'], None)['handle']
+    assert lib.read(handle, 100, 300)[5] == [200]
 
 
 def test_slow_disk_cannot_block_detection_or_silently_overwrite(tmp_path, monkeypatch):

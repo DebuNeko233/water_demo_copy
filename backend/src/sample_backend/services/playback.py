@@ -172,8 +172,7 @@ class PlaybackLibrary:
                 raise ValueError('录制断点无效')
             demo = rec.metadata.get('source') == 'live_demo'
             cuts = [n - first for n in gaps if first < n < first + len(samples)]
-            if not demo and triggers is not None:
-                cuts.extend((triggers[1:, 0] - first).tolist())
+            # 触发索引用于复核与导出，绘图只在实际采集中断处断开。
             return (
                 samples,
                 rec.channels,
