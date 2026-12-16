@@ -228,6 +228,9 @@ def test_disconnect_clears_live_verdict(tmp_path,monkeypatch):
 
 def test_hardware_region_mode_keeps_verdict_and_releases_on_close(monkeypatch,tmp_path):
     monkeypatch.setenv('APP_DATA_DIR',str(tmp_path))
+    monkeypatch.setattr(acquisition, 'WINDOWS', True)
+    for name in acquisition.CAPTURE_DLLS:
+        (tmp_path/name).touch()
     driver = tmp_path/'fixture'
     driver.touch()
     monkeypatch.setattr(acquisition,'DRIVER',driver)
@@ -267,3 +270,25 @@ def test_reference_invalidated_by_device_range_change(monkeypatch,tmp_path):
         assert changed['reference_invalidated']
         assert not post('video/source/save',admin_token=dev,
                         source=changed['source'])['reference_invalidated']
+
+
+def test_bundled_capture_files_and_platform(monkeypatch):
+    monkeypatch.setattr(acquisition, 'WINDOWS', False)
+    with pytest.raises(InvalidFrame, match='Windows x64'):
+        acquisition.check_capture()
+    monkeypatch.setattr(acquisition, 'WINDOWS', True)
+    acquisition.check_capture()
+    for path in (acquisition.DRIVER, *(acquisition.DRIVER.with_name(n) for n in acquisition.CAPTURE_DLLS)):
+        data = path.read_bytes()
+        assert data[:2] == b'MZ'
+        pe = int.from_bytes(data[60:64], 'little')
+        assert data[pe:pe + 6] == b'PE\0\0\x64\x86'
+
+
+def test_missing_capture_dll_is_reported_before_start(tmp_path, monkeypatch):
+    exe = tmp_path / 'zv_capture.exe'
+    exe.touch()
+    monkeypatch.setattr(acquisition, 'DRIVER', exe)
+    monkeypatch.setattr(acquisition, 'WINDOWS', True)
+    with pytest.raises(InvalidFrame, match='HTHardDll.dll'):
+        Acquisition(VideoSourceSettings(kind='hantek')).start()

@@ -20,6 +20,11 @@ backend/uv.lock
 samples/raw-scan-beam/
 backend/src/sample_backend/services/zv_project.dll
 backend/src/sample_backend/services/zv_project.so
-backend/src/sample_backend/services/hantek/
+backend/src/sample_backend/services/hantek/*
+!backend/src/sample_backend/services/hantek/zv_capture.exe
+!backend/src/sample_backend/services/hantek/HTHardDll.dll
+!backend/src/sample_backend/services/hantek/HTSoftDll.dll
+!backend/src/sample_backend/services/hantek/HTDisplayDll.dll
+!backend/src/sample_backend/services/hantek/MeasDll.dll
 backend/src/sample_backend/services/zv_writer
 backend/src/sample_backend/services/zv_writer.exe

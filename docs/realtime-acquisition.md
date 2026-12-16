@@ -31,13 +31,17 @@
 
 ## 记录时长占比
 
-NORMAL 仍保留 4096 点独立窗口。更新两个仓库后，按下方步骤重建 zv_capture.exe 才能使用新的 0.5 ms 高精度等待。单次触发等待超过 20 ms 后降低轮询频率，计时器不可用时沿用普通 2 ms 休眠。原有驱动 DLL 和协议不变。
+NORMAL 仍保留 4096 点独立窗口。随仓库提供的 zv_capture.exe 已使用 0.5 ms 高精度等待。单次触发等待超过 20 ms 后降低轮询频率，计时器不可用时沿用普通 2 ms 休眠。原有驱动 DLL 和协议不变。
 
 硬件录制在 metadata.json 中增加 host_span_ms 与 recorded_time_pct。使用与 capture_index.bin 相同的主机时间，取第一块至最后一块的完成时间差。分子为首块之后写入的帧数除以设备回报采样率。预录窗口计入录制，时间间隙保留。只有一块、时间倒退或时间跨度为零时不输出估算。该值受主机时钟、调度和批量交付影响，不改变实时判定、连续性标记或参考学习规则。
 
 ## Windows 开发与打包
 
-使用 x64 MSVC 开发者终端。匹配的采集依赖为 [Wave Collector 2fad4c6](https://github.com/DebuNeko233/wave_collector/tree/2fad4c67187a3e7ef5d45fa91eec97d3c449fc75) 下的 native/src/hantek_device.h、native/src/capture_wait.h 和 vendor/hantek。构建时从本机检出目录引用，仓库不重复分发 SDK。只有厂商适配器和运行库进入可选组件，未引入第二个 Electron 窗口。以下示例假设两份仓库同级。
+默认使用仓库中 `backend/src/sample_backend/services/hantek` 的 Windows x64 组件。开发时拉取分支后重启后端。已打包的旧程序需要重新打包或替换同一目录下的五个文件，随包路径是 `resources/backend/runtime/Lib/site-packages/sample_backend/services/hantek`。构建验证会检查打包前后组件是否完整。USB 设备驱动仍需另行安装。
+
+预编译的 zv_capture.exe 取自项目的 HT6004BX_capture_update_win64 更新包，未签名，SHA-256 为 `2b6e4e6437deca0a3eeab5c7c81037d14363c657cf833a356329f2cda27c4086`。配套的 HTHardDll、HTSoftDll、HTDisplayDll 和 MeasDll 原样取自 [Wave Collector x64 SDK](https://github.com/DebuNeko233/wave_collector/tree/2fad4c67187a3e7ef5d45fa91eec97d3c449fc75/vendor/hantek)。厂商再分发许可尚待确认。
+
+如需从源码重编，使用 x64 MSVC 开发者终端。匹配的采集依赖为 [Wave Collector 2fad4c6](https://github.com/DebuNeko233/wave_collector/tree/2fad4c67187a3e7ef5d45fa91eec97d3c449fc75) 下的 native/src/hantek_device.h、native/src/capture_wait.h 和 vendor/hantek。源码构建直接引用本机检出的 SDK 头文件和导入库。只有厂商适配器和运行库进入可选组件，未引入第二个 Electron 窗口。以下示例假设两份仓库同级。
 
 ~~~powershell
 $env:ZEBO_COLLECTOR_ROOT = (Resolve-Path ..\wave_collector).Path

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import threading
 import time
 
@@ -16,6 +17,17 @@ from .wave_errors import InvalidFrame
 
 HEADER = struct.Struct('<4sIIIQQQd')
 DRIVER = Path(__file__).resolve().with_name('hantek') / 'zv_capture.exe'
+CAPTURE_DLLS = ('HTHardDll.dll', 'HTSoftDll.dll', 'HTDisplayDll.dll', 'MeasDll.dll')
+WINDOWS = sys.platform == 'win32'
+
+
+def check_capture():
+    # 文件随仓库分发，在非 Windows 平台不能启动子进程重试。
+    if not WINDOWS:
+        raise InvalidFrame('HT6004BX 实时采集需要 Windows x64，当前可使用录制回放或实时模拟')
+    for name in (DRIVER.name, *CAPTURE_DLLS):
+        if not DRIVER.with_name(name).is_file():
+            raise InvalidFrame(f'HT6004BX 采集组件缺少 {name}，请恢复 services/hantek 目录')
 
 
 @dataclass(frozen=True)
@@ -80,8 +92,8 @@ class Acquisition:
         self.worker = threading.Thread(target=self._run, name='ZeboVision-Acquisition', daemon=True)
 
     def start(self):
-        if self.hardware and not DRIVER.is_file():
-            raise InvalidFrame('未安装 HT6004BX 采集组件，请检查 Windows 采集程序和驱动')
+        if self.hardware:
+            check_capture()
         self.worker.start()
 
     def _device(self):
