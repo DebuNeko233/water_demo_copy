@@ -132,7 +132,7 @@ class LiveWaveCapture:
         # 本地索引每次从 0 开始，不能把相同索引当成同一批数据。
         pipeline.previous = None
         pipeline.base = self.window.start_index
-        pipeline.project(window)
+        pipeline.project(window, received=chunk.received if self.reader.hardware else None, gap=gap)
         self.summary = pipeline.summarize(window)
         self.summary.update(self._diagnose(pipeline, chunk.received-self.started), geometry_updated=True)
         if gap:

@@ -86,8 +86,8 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     if (packet.ended || !packet.display || !packet.result ||
         packet.time_s === undefined) return
     if (expectedVersion !== version) return
-    const {active_rows,active_center_x} = packet.result
-    frameGeometry.value = {active_rows,active_center_x}
+    const {active_layout,active_rows,active_center_x} = packet.result
+    frameGeometry.value = {active_layout,active_rows,active_center_x}
     renderedFrame.value = packet.display
     currentTime.value = packet.time_s
     acquisition.value = packet.result.acquisition

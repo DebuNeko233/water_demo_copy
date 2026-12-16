@@ -99,7 +99,9 @@ def test_snapshot_proposal_requires_confirmation_and_survives_restart(tmp_path, 
         preview = c.post('/api/waveform/open', json={**auth, 'detecting': False}).json()['frame']['result']
         assert preview['status'] == 'PAUSED' and preview['active_rows']
         session = c.post('/api/waveform/open', json={'detecting': True}).json()
-        for field in ('active_center_x', 'active_rows'):
+        snapshot = c.post('/api/video/snapshot', json=auth).json()
+        assert snapshot['auto_calibration']['tracked_layout'] == preview['active_layout']
+        for field in ('active_center_x', 'active_rows', 'active_layout'):
             assert session['frame']['result'][field] == preview[field]
         assert session['frame']['result']['tracked_bounds'] == proposal['height_anchor']
         profile['settings']['height_anchor'] = [100, 600]

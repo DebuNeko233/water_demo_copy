@@ -8,6 +8,7 @@ import numpy as np
 from .collector_recording import BLOCK_FRAMES
 from .recording_session import SampleBlock
 from .dual_trace import diagnose
+from .point_tracking import PointWindow
 from .waveform_projection import accumulate
 
 
@@ -42,6 +43,7 @@ class WaveformPipeline:
         self.count = max(1, math.ceil(duration * self.fps - 1e-9))
         self.density = np.zeros((self.height, self.width), np.int64)
         self.previous = None
+        self.points = PointWindow()
         self.trace = None
         self.limits = self._limits()
         self.trace_interval = None
@@ -94,25 +96,34 @@ class WaveformPipeline:
         return (valid & (x >= s.scan_min) & (x <= s.scan_max)
                 & (y >= s.beam_min) & (y <= s.beam_max))
 
-    def _accumulate(self, first, stop, sign):
+    def _accumulate(self, first, stop, sign, received=None):
         s = self.source
         for block in self.blocks(first, stop):
             x, y, valid = self.gated(block)
             inside = self._visible(x, y, valid)
+            if sign > 0:
+                self.points.add(block.start, x, y, inside, received)
             accumulate(block.samples, self.columns, inside,
                        (s.scan_min, s.scan_max, s.beam_min, s.beam_max), sign, self.density)
 
-    def project(self, window):
+    def project(self, window, *, received=None, gap=False):
         old = self.previous
         lo, hi = window.geometry
         if old and old.geometry == window.geometry:
             return False
-        if old and old.geometry_first <= lo < old.geometry_stop <= hi:
+        rolling = old and old.geometry_first <= lo < old.geometry_stop <= hi
+        if received is not None:
+            if gap:
+                self.points = PointWindow()
+            self.points.trigger(self.base+lo, received, self.source.raw_window_s)
+        else:
+            self.points.begin(self.base+lo, self.base+hi, reset=not rolling)
+        if rolling:
             self._accumulate(old.geometry_first, lo, -1)
             self._accumulate(old.geometry_stop, hi, 1)
         else:
             self.density.fill(0)
-            self._accumulate(lo, hi, 1)
+            self._accumulate(lo, hi, 1, received)
         self.previous = window
         # 七区沿用历史一像素邻域，计数栅格不膨胀。
         self.trace = cv2.dilate((self.density > 0).astype(np.uint8),

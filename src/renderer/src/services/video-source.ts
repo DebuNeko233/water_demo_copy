@@ -78,6 +78,7 @@ export function saveVideoSource(source: VideoSourceSettings, adminToken: string,
 }
 
 export interface AutoCalibration {
+  tracked_layout?: WaveLayout
   layout: WaveLayout
   height_anchor: [number, number]
 }

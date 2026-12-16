@@ -1,0 +1,139 @@
+"""原始电压定位独立于渲染、像素掩码和主判定。"""
+from dataclasses import asdict, replace
+from time import monotonic
+
+import numpy as np
+import pytest
+
+from sample_backend.services.acquisition import Chunk
+from sample_backend.services.live_wave_capture import LiveWaveCapture
+from sample_backend.services.scope_data import snapshot_data
+from sample_backend.services.point_tracking import PointTracker, widths
+from sample_backend.services.raw_signal_simulation import generate
+from sample_backend.services.raw_wave_capture import RawWaveCapture
+from sample_backend.services.video_source import VideoSourceSettings
+from sample_backend.services.video_stream import PythonVideoStream, WaveVideoOpenInput, VideoSeekInput
+from sample_backend.services.waveform_detection import WaveSettings, render_waveform_frame
+from sample_backend.services.waveform_pipeline import WaveformPipeline
+from sample_backend.services.waveform_profile import WaveProfile
+from test_monitor_phase_one import LAYOUT
+
+
+def locate(data):
+    source = VideoSourceSettings(kind='demo')
+    p = WaveformPipeline(source, .5, data=data)
+    p.project(p.window(0))
+    p.trace.fill(False)
+    p.density.fill(0)
+    return p.points.fit(source)
+
+
+def test_voltage_offsets_widths_and_baseline_follow_with_manual_adjustment():
+    data = generate('normal', 42, 1, 10000)[:5000]
+    before = locate(data)
+    changed = data.copy()
+    changed[:, 1] = .8 * changed[:, 1] + .35
+    changed[:, 2] = .08 + .75 * (changed[:, 2] - .2)
+    after = locate(changed)
+    tracker = PointTracker()
+    initial = before.layout
+    adjusted = replace(initial, center_x=initial.center_x+5, inner_half_width=initial.inner_half_width-4,
+                       baseline=replace(initial.baseline, y=initial.baseline.y+3))
+    cfg = WaveSettings(height_anchor=(before.top, before.base), center_anchor=initial.center_x,
+                       width_anchor=widths(initial))
+    assert tracker.follow(before, adjusted, cfg)[1] == adjusted
+    bounds, layout = tracker.follow(after, adjusted, cfg)
+    assert bounds == (after.top, after.base)
+    profile = WaveProfile(layout=adjusted, settings=cfg)
+    proposal = after.suggestion(profile)
+    assert proposal['tracked_layout'] == asdict(layout)
+    assert proposal['layout'] == asdict(after.layout)
+    assert layout.center_x - adjusted.center_x == pytest.approx(35, abs=1)
+    assert layout.top_y > adjusted.top_y + 75
+    assert layout.inner_half_width == after.layout.inner_half_width-4
+    assert layout.outer_half_width < adjusted.outer_half_width - 40
+    assert layout.top_half_width < adjusted.top_half_width - 20
+    assert layout.baseline.y == after.layout.baseline.y + 3
+    assert layout.baseline.y - adjusted.baseline.y == pytest.approx(21, abs=1)
+    assert layout.baseline.width < adjusted.baseline.width - 80
+    assert tracker.follow(None, adjusted, cfg) == (None, layout)
+    assert tracker.follow(before, adjusted, cfg)[1] == adjusted
+    assert PointTracker().follow(None, adjusted, cfg) == (None, None)
+    flat = data.copy()
+    flat[:, 2] = .2
+    flat[100, 2] = 2
+    assert locate(flat) is None
+
+
+def test_preview_seek_detect_and_archive_reuse_raw_layout_without_trace(monkeypatch):
+    orig = RawWaveCapture.advance
+    def erase_image(cap):
+        ok = orig(cap)
+        if ok:
+            cap.pipeline.trace.fill(False)
+        return ok
+    monkeypatch.setattr(RawWaveCapture, 'advance', erase_image)
+    stream = PythonVideoStream()
+    src = VideoSourceSettings(kind='demo', demo_case='intermittent')
+    saved = asdict(LAYOUT)
+    try:
+        def view(t):
+            return stream.seek(VideoSeekInput(session_id=sid, time_s=t))['result']
+        opened = stream.open(WaveVideoOpenInput(), src, LAYOUT, WaveSettings())
+        sid = opened['session_id']
+        initial = opened['frame']['result']['active_layout']
+        moved = view(2.5)['active_layout']
+        assert moved['baseline']['y'] - initial['baseline']['y'] > 30
+        stream.set_detection(sid, True)
+        result = view(2.5)
+        assert result['active_layout'] == moved
+        assert result['pixel_counts'] == [0]*6
+        assert result['raw_check']['mode'] == 'decide'
+        assert asdict(LAYOUT) == saved
+        image = render_waveform_frame(np.zeros((480,640,3),np.uint8), LAYOUT, result)
+        assert image[moved['baseline']['y'], 320].any()
+        assert not image[LAYOUT.baseline.y, 320].any()
+        assert view(0)['active_layout'] == initial
+        fixed = stream.open(WaveVideoOpenInput(), src, LAYOUT, WaveSettings(track_points=False))
+        assert not fixed['frame']['result'].get('active_layout')
+    finally:
+        stream.close()
+
+
+def test_rolling_sample_budget_and_seek_match_full_projection():
+    data = generate('normal', 42, 2, 40000)
+    src = VideoSourceSettings(kind='demo', raw_window_s=1.)
+    a = WaveformPipeline(src, 2, data=data)
+    b = WaveformPipeline(src, 2, data=data)
+    for i in range(7):
+        a.project(a.window(i))
+    b.project(b.window(6))
+    assert a.points.fit(src) == b.points.fit(src)
+    assert a.points.fit(src) is not None
+    assert sum(len(indices) for indices, _, _ in a.points.blocks) <= a.points.budget+2
+
+
+def test_hardware_accumulates_partial_trigger_points_without_crossing_gaps():
+    src = VideoSourceSettings(kind='hantek', scan_channel='Y1', beam_channel='X1', ttlb_channel='X2')
+    cap = LiveWaveCapture(src, start=False)
+    cap.trace_enabled = False
+    data = generate('normal', 42, 1, 10000)[:4000]
+    samples = np.column_stack((data[:, 2], data[:, 1], np.zeros(len(data)))).astype('<f4')
+    samples[::50, 2] = .2
+    samples[::50, 0] = 2.15
+    clock = monotonic()
+    def push(i):
+        block = samples[100*i:100*i+100]
+        cap.accept(Chunk(i, i*100, 10000, block, i*10, clock+i*.01), cap.reader.stats())
+    try:
+        push(0)
+        assert cap.pipeline.points.fit(src) is None
+        for i in range(1, 36):
+            push(i)
+        fit = cap.pipeline.points.fit(src)
+        assert fit and 85 <= fit.top <= 95 and 380 <= fit.base <= 393
+        assert len(snapshot_data(cap)['batches']) == 36
+        push(37)
+        assert cap.pipeline.points.fit(src) is None
+    finally:
+        cap.release()

@@ -21,6 +21,7 @@ export function dragLayout(l:WaveLayout,handle:WaveHandle,dx:number,dy:number): 
 export function withBaseline(l:WaveLayout):WaveLayout
 
 export interface ActiveGeometry {
+  active_layout?: WaveLayout | null
   active_rows?: [number,number,number] | null
   active_center_x?: number | null
 }

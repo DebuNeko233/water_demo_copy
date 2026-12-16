@@ -65,6 +65,8 @@ const snapshotTime=ref(0), snapshotDuration=ref(0)
 const layout=ref<WaveLayout|null>(null)
 const suggestion=ref<AutoCalibration|null>(null)
 const centerAnchor=ref<number|null>(null)
+const widthAnchor=ref<[number,number,number]|null>(null)
+const rawTracking=computed(()=>profile.value?.settings.raw_check.mode==='decide')
 const heightAnchor=ref<[number,number]|null>(null)
 const chartMode=ref<'entropy'|'symmetry'>('entropy')
 const workspace=ref<HTMLElement|null>(null)
@@ -345,7 +347,7 @@ function closeModal(resume=true){
     message.value=''
   }
   snapshotVersion++;modal.value=null;draft.value=null;layout.value=null;snapshot.value=undefined
-  suggestion.value=null;heightAnchor.value=null;centerAnchor.value=null
+  suggestion.value=null;heightAnchor.value=null;centerAnchor.value=null;widthAnchor.value=null
   csvFile.value=null;recordingInfo.value=null;previewError.value='';beforeRecording=null
   defaults.value=null;usingDefaults.value=false
   if(resume&&resumeModal)d.play()
@@ -374,6 +376,12 @@ async function getSnapshot(){
         layout.value=withBaseline(copy(l))
         heightAnchor.value=copy(profile.value?.settings.height_anchor??null)
         centerAnchor.value=heightAnchor.value?(profile.value?.settings.center_anchor??l.center_x):null
+        widthAnchor.value=copy(profile.value?.settings.width_anchor??null)
+        if(rawTracking.value && profile.value?.settings.track_points!==false && suggestion.value){
+          const tracked=suggestion.value.tracked_layout
+          useAutoLayout()
+          if(tracked && validateLayout(tracked))layout.value=copy(tracked)
+        }
       }else{
         layout.value=withBaseline(defaultLayout(s.width,s.height))
         heightAnchor.value=null;centerAnchor.value=null
@@ -397,11 +405,14 @@ function useAutoLayout(){
   layout.value=copy(proposal.layout)
   heightAnchor.value=copy(proposal.height_anchor)
   centerAnchor.value=proposal.layout.center_x
-  message.value='已按当前画面定框。区域1–6跟随高度和整体横移，区域7固定。请核对后保存。'
+  const l=proposal.layout
+  widthAnchor.value=rawTracking.value?[l.outer_half_width,l.inner_half_width,l.top_half_width]:null
+  message.value=rawTracking.value?'已按原始采样点定框，七区随波形更新。请核对后保存。'
+    :'已按当前画面定框。区域1–6跟随高度和整体横移，区域7固定。请核对后保存。'
 }
 function resetLayout(){
   if(layout.value)layout.value=withBaseline(defaultLayout(layout.value.width,layout.value.height))
-  heightAnchor.value=null;centerAnchor.value=null
+  heightAnchor.value=null;centerAnchor.value=null;widthAnchor.value=null
   message.value='已恢复固定框，可拖动调整。'
 }
 async function applyCalibration(){
@@ -417,6 +428,8 @@ async function applyCalibration(){
   p.layout=copy(layout.value)
   p.settings.height_anchor=copy(heightAnchor.value)
   p.settings.center_anchor=centerAnchor.value
+  p.settings.width_anchor=copy(widthAnchor.value)
+  p.settings.track_points=heightAnchor.value!==null
   const t=snapshotTime.value
   busy.value=true
   try{
@@ -846,7 +859,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
         </div>
         <div v-if="message" class="wave-modal-message">{{message}}</div>
         <div class="modal-footer">
-          <span>{{heightAnchor?'自动跟随 · 区域7固定':'固定标定'}}</span>
+          <span>{{heightAnchor?(rawTracking?'原始点跟随 · 区域1–7':'自动跟随 · 区域7固定'):'固定标定'}}</span>
           <div>
             <button class="btn btn-muted" :disabled="busy||!snapshot" @click="useAutoLayout">自动标定</button>
             <button class="btn btn-muted" :disabled="busy||!layout" @click="resetLayout">重置</button>

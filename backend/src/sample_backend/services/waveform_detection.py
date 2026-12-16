@@ -1,4 +1,4 @@
-"""七区可见波形检测。自动跟随高度和整体横移，保留扩展宽度及基线警戒区。"""
+"""七区观察使用原始点跟踪结果。旧七区主判定保留独立警戒框。"""
 from dataclasses import dataclass, field
 import math
 
@@ -92,7 +92,9 @@ class WaveSettings:
     ng_hold_s: float = .2
     recover_hold_s: float = .32
     baseline_min_pixels: int = 12
-    # 旧配置没有锚点，沿用原有固定框。
+    # 原始主判定默认跟随，手动重置可保留固定框。
+    track_points: bool = True
+    width_anchor: tuple[int, int, int] | None = None
     height_anchor: tuple[int, int] | None = None
     raw_check: SampleSettings = field(default_factory=SampleSettings)
     center_anchor: int | None = None
@@ -106,6 +108,10 @@ class WaveSettings:
                 self.height_anchor is None or type(self.center_anchor) is not int
                 or not 0 <= self.center_anchor < 4096):
             raise ValueError('Invalid center anchor')
+        if type(self.track_points) is not bool or (self.width_anchor is not None and (
+                self.height_anchor is None or len(self.width_anchor) != 3 or
+                any(type(v) is not int or not 8 <= v <= 2048 for v in self.width_anchor))):
+            raise ValueError('Invalid point tracking configuration')
         AlgorithmPlan(self.algorithm_modes)
         if (type(self.role_detection) is not bool or len(self.role_reference) not in (0, 4)
                 or any(len(p) != PROFILE_BINS or sum(r is not None for r in p) < .6*PROFILE_BINS
@@ -194,7 +200,7 @@ class WaveformDetector:
         self.bad_since = None
         self.good_since = None
 
-    def process(self, frame, time_s, *, trace_mask=None, signal=None):
+    def process(self, frame, time_s, *, trace_mask=None, signal=None, point_geometry=None):
         size = self.layout.height, self.layout.width
         if trace_mask is not None:
             if trace_mask.shape != size or trace_mask.dtype != bool:
@@ -213,7 +219,10 @@ class WaveformDetector:
         tracking_lost = False
         bounds = tracked = None
         full_trace = trace_mask
-        if cfg.height_anchor is not None:
+        if point_geometry is not None:
+            bounds, tracked = point_geometry
+            layout = tracked or layout
+        elif cfg.height_anchor is not None:
             if full_trace is None:
                 full_trace = extract_trace(frame, cfg)
             bounds, tracked = align_trace(layout, cfg.height_anchor, full_trace, cfg.center_anchor)
@@ -243,7 +252,7 @@ class WaveformDetector:
         # 侧框距 R7 上沿至少 8 px 时，框底本身已避开基线，不再暗中截掉 15%。
         exclude_bottom = layout.baseline is None or layout.bottom_y > layout.baseline.y-8
         features = role_features(masks, cfg.max_fill, exclude_bottom, aligned=cfg.height_anchor is not None)
-        roi = self.layout.baseline if not cfg.role_detection or "baseline" in self.plan.keys else None
+        roi = layout.baseline if not cfg.role_detection or "baseline" in self.plan.keys else None
         if roi is not None and trace_mask is not None:
             baseline_pixels = int(trace_mask[roi.y:roi.y+roi.height, roi.x:roi.x+roi.width].sum())
         else:
@@ -322,7 +331,11 @@ REGION_FILL_OPACITY = 0.16
 
 def render_waveform_frame(frame, layout, result):
     from dataclasses import replace
-    if result.get('active_rows'):
+    if result.get('active_layout'):
+        current = result['active_layout']
+        roi = current.get('baseline')
+        layout = WaveLayout(**{**current, 'baseline': BaselineROI(**roi) if roi else None})
+    elif result.get('active_rows'):
         top, split, bottom = result['active_rows']
         layout = replace(layout, top_y=top, split_y=split, bottom_y=bottom,
                          center_x=result.get("active_center_x", layout.center_x))

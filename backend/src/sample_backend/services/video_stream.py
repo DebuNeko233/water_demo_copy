@@ -10,7 +10,8 @@ from pydantic import BaseModel, Field
 
 from .incident_capture import IncidentCapture
 from .sample_check.stream import SampleStream
-from .waveform_alignment import active_geometry, align_trace
+from .waveform_alignment import active_geometry, align_trace, suggest_calibration
+from .point_tracking import PointTracker
 from .waveform_detection import WaveLayout, WaveSettings, WaveformDetector
 from .wave_errors import InvalidFrame, SessionExpired
 from .video_source import VideoSourceSettings, open_capture, LIVE_SOURCES, LIVE_WAVES
@@ -60,6 +61,7 @@ class PythonVideoStream:
         self._cap = None
         self._detector = None
         self._display = DisplayWindow()
+        self._points = PointTracker()
         self._source_kind = ''
         self._history = deque(maxlen=1500)
         self._sample_stream = None
@@ -169,6 +171,7 @@ class PythonVideoStream:
                     self._incidents.actor = actor
                 self._cap = cap
                 self._detector = detector
+                self._points = PointTracker()
                 check = detector.settings.raw_check
                 if check.mode != 'off':
                     self._sample_stream = SampleStream(check)
@@ -229,6 +232,7 @@ class PythonVideoStream:
             index = min(index, self._frame_count - 1)
         self._cap.seek(index)
         self._display = DisplayWindow()
+        self._points = PointTracker()
         if self._incidents:
             self._incidents.reset()
         self._next_index = index
@@ -350,20 +354,33 @@ class PythonVideoStream:
                 self._live_serial += 1
                 self._live_cv.notify_all()
 
-    def snapshot_raw(self, source: VideoSourceSettings):
+    @staticmethod
+    def calibration(cap, profile):
+        if profile.settings.raw_check.mode == 'decide':
+            fit = cap.pipeline.points.fit(cap.source)
+            return fit.suggestion(profile) if fit else None
+        return suggest_calibration(cap.pipeline.trace)
+
+    def snapshot_raw(self, source: VideoSourceSettings, profile):
         with self._lock:
             if self._source_kind == source.kind and self._cap is not None:
                 if self._cap.previous is None or self._live_error:
                     raise InvalidFrame('没有可用实时采样')
-                return self._cap.pipeline.trace.copy(), snapshot_data(self._cap)
+                return self.calibration(self._cap, profile), snapshot_data(self._cap)
             cap = LiveWaveCapture(source)
             try:
                 cap.trace_enabled = False
                 until = time.monotonic() + (9 if cap.reader.hardware else source.raw_window_s+2)
+                first = None
                 while time.monotonic() < until:
                     cap.read()
                     if cap.previous is not None and cap.quality in ('', 'ACQUISITION_CONTINUITY_UNVERIFIED'):
-                        return cap.pipeline.trace.copy(), snapshot_data(cap)
+                        if profile.settings.raw_check.mode == 'decide' and cap.reader.hardware:
+                            if first is None or cap.previous.received < first:
+                                first = cap.previous.received
+                            if cap.previous.received-first < source.raw_window_s and time.monotonic() < until-.5:
+                                continue
+                        return self.calibration(cap, profile), snapshot_data(cap)
                 raise InvalidFrame('实时标定等待采样超时')
             finally:
                 cap.release()
@@ -391,6 +408,15 @@ class PythonVideoStream:
         sample_stream = self._sample_stream
         # 独立触发限制结论的覆盖范围，不否决已经采到的观测窗。
         blocking = quality if quality != 'ACQUISITION_CONTINUITY_UNVERIFIED' else ''
+        cfg = self._detector.settings
+        point_geometry = None
+        if blocking and blocking != 'ACQUISITION_FILLING':
+            self._points = PointTracker()
+        if cfg.raw_check.mode == 'decide':
+            point_geometry = (None, None)
+            if cfg.track_points:
+                fit = cap.pipeline.points.fit(cap.source) if summary and not blocking else None
+                point_geometry = self._points.follow(fit, self._detector.layout, cfg)
         if blocking:
             if sample_stream and blocking != 'ACQUISITION_FILLING':
                 sample_stream.reset()
@@ -409,7 +435,7 @@ class PythonVideoStream:
                         if realtime and not self._cap.reader.hardware:
                             sample_t = (summary['start_index']+summary['samples'])/self._cap.pipeline.rate
                         data = self._detector.process(frame, sample_t, trace_mask=self._cap.pipeline.trace,
-                                                      signal=summary)
+                                                      signal=summary, point_geometry=point_geometry)
                         data['time_s'] = t
                         summary['geometry_updated'] = True
                     else:
@@ -440,7 +466,10 @@ class PythonVideoStream:
             'abnormal_run_s': 0.0,
         })
         # 单纯预览也使用同一定位逻辑，不启动判定、计时或学习。
-        if not self._detecting and summary and self._detector.settings.height_anchor:
+        if not self._detecting and point_geometry is not None:
+            bounds, tracked = point_geometry
+            result.update(active_geometry(tracked), tracked_bounds=list(bounds) if bounds else None)
+        elif not self._detecting and summary and self._detector.settings.height_anchor:
             _, tracked = align_trace(self._detector.layout, self._detector.settings.height_anchor,
                                      cap.pipeline.trace, self._detector.settings.center_anchor)
             result.update(active_geometry(tracked))

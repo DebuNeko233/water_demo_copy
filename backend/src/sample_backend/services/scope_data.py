@@ -31,6 +31,14 @@ def packet(source, batches, *, reset, begin, end):
 
 
 def snapshot_data(cap):
+    points = cap.pipeline.points
+    if points.received:
+        # 硬件单个触发可能只有半条边，静态标定画面与定位共用同一组门控样点。
+        batches = []
+        for indices, x, y in points.blocks:
+            path = encode(x, y, np.ones(len(x), bool), join=bool(batches))
+            batches.append(dict(start=int(indices[0]), stop=int(indices[-1])+1, paths=[path]))
+        return packet(cap.source, batches, reset=True, begin=batches[0]['start'], end=batches[-1]['stop'])
     return DisplayWindow().offline(cap)
 
 

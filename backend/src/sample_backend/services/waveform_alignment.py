@@ -143,5 +143,6 @@ def align_trace(layout, anchor, mask, center_anchor=None):
 def active_geometry(tracked):
     if tracked is None:
         return {'active_rows': None, 'active_center_x': None}
-    return {'active_rows': [tracked.top_y, tracked.split_y, tracked.bottom_y],
+    return {'active_layout': asdict(tracked),
+            'active_rows': [tracked.top_y, tracked.split_y, tracked.bottom_y],
             'active_center_x': tracked.center_x}

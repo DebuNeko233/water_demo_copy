@@ -2,7 +2,6 @@
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from sample_backend.services.waveform_alignment import suggest_calibration
 from sample_backend.services.scope_data import snapshot_data
 from sample_backend.services.wave_errors import InvalidFrame, SessionExpired
 from sample_backend.services.user_access import AccessDenied
@@ -157,8 +156,9 @@ def waveform_snapshot(req: VideoSnapshotInput, request: Request) -> dict:
         request.app.state.user_access.require_admin(req.admin_token)
         source = request.app.state.video_source.current()
         duration_s = time_s = 0.
+        profile = request.app.state.waveform_profile.current()
         if source.kind in LIVE_WAVES:
-            trace, display = request.app.state.wave_stream.snapshot_raw(source)
+            proposal, display = request.app.state.wave_stream.snapshot_raw(source, profile)
         else:
             cap = open_capture(source)
             try:
@@ -168,12 +168,11 @@ def waveform_snapshot(req: VideoSnapshotInput, request: Request) -> dict:
                 time_s = cap.index / cap.fps
                 if not cap.advance():
                     raise InvalidFrame('所选区间没有样点')
-                trace = cap.pipeline.trace
+                proposal = request.app.state.wave_stream.calibration(cap, profile)
                 display = snapshot_data(cap)
             finally:
                 cap.release()
-        height, width = trace.shape
-        return dict(width=width, height=height, auto_calibration=suggest_calibration(trace),
+        return dict(width=640, height=480, auto_calibration=proposal,
                     duration_s=duration_s, time_s=time_s, display=display)
     except AccessDenied as exc:
         raise HTTPException(exc.status_code, detail=exc.code) from exc

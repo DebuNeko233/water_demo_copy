@@ -89,3 +89,15 @@ test('preview and detection share active geometry without moving the baseline gu
   assert.equal(activeLayout(saved,{active_rows:[170,160,280]}),saved)
   assert.equal(activeLayout(null,{active_rows:rows}),null)
 })
+
+test('raw point tracking replaces all seven rectangles without mutating the saved layout',()=>{
+  const saved=Object.freeze(defaultLayout(640,480))
+  const live={...saved,center_x:330,outer_half_width:230,inner_half_width:170,top_half_width:130,
+    top_y:60,split_y:88,bottom_y:300,baseline:{x:100,y:330,width:460,height:19}}
+  const current=activeLayout(saved,{active_layout:live})
+  assert.deepEqual(rectangles(current),rectangles(live))
+  assert.equal(current.baseline.y,330)
+  assert.equal(saved.baseline.y,388)
+  assert.equal(activeLayout(saved,{active_layout:{...live,width:800}}),saved)
+  assert.equal(activeLayout(saved,{active_layout:{...live,baseline:{...live.baseline,y:470}}}),saved)
+})
