@@ -5,6 +5,8 @@
 
 ## Active task
 
+2026-12-16 “录制与回放”改为直接打开 [Wave Collector](recording-playback.md)，四页共用同一工作区。保存后可直接回看，切页暂停回放，保留进度。共享录制允许返回检测，独立采集需先停止。已用实时模拟完成录制、回看、XY 和区间 CSV 导出联调。未修改设备协议或检测算法。
+
 2026-12-16 [Wave Collector](recording-playback.md) 已接入开发者“录制与回放”。实时会话共享同一份只读原始数据和录制状态，支持时域、XY 和注入机预览。独立采集、分割及离线重绘使用随包的 zw_acq.exe，和监控端互斥访问 HT6004BX。单通道可作时域复核，检测仍要求独立 SCAN、BEAM。Linux 原生模拟、前后端及浏览器联调已覆盖主要流程。Windows 打包及 USB 实采待测。
 
 2026-12-16 [Windows x64 采集组件](realtime-acquisition.md)随仓库和 Python wheel 提供。启动前检查平台与五个文件，发行运行时验证覆盖打包前后路径。保留 ZEBO_COLLECTOR_ROOT 可选重编路径，Windows 设备驱动和 USB 实采待验证。

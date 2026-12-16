@@ -43,10 +43,27 @@ test('live monitoring keeps actionable warnings outside collapsed diagnostics', 
 })
 
 test('playback reserves its footer for feedback and retains recording integrity warnings', () => {
-  const playback = renderer('components/RecordingTools.vue')
+  const playback = renderer('components/RecordingTools.vue') + renderer('collector/PlaybackPanel.vue') + renderer('collector/Collector.vue')
   assert.match(playback, /<footer v-if="problem \|\| notice" role="status">/)
   assert.doesNotMatch(playback, /回看不影响现场检测|只读回放 ·|选择左侧录制/)
   for (const issue of ['部分录制', '无触发索引', '处断点', '写入失败', '采集离线']) {
     assert.ok(playback.includes(issue), issue)
   }
+})
+
+test('recording tools open one Wave Collector workspace with persistent playback', () => {
+  const shell = renderer('components/RecordingTools.vue')
+  const collector = renderer('collector/Collector.vue')
+  const player = renderer('collector/PlaybackPanel.vue')
+  assert.match(shell, /<div v-if="open" class="collector-frame">[\s\S]*?<Collector ref="workbench"/)
+  assert.doesNotMatch(shell + collector, /scope-mask|返回录制与回放/)
+  for (const label of ['实时采集','录制回放','CSV 导出','显示设置']) {
+    assert.ok(collector.includes("label:'" + label + "'"), label)
+  }
+  assert.match(collector, /<PlaybackPanel v-show="page==='playback'"/)
+  assert.match(collector, /@click="reviewLatest".*回看本次录制/)
+  assert.match(player, /if\(!visible\)\{pause\(\);return\}/)
+  assert.match(player, /physical:item.source!=='external'/)
+  assert.match(collector, /generation!==pollGeneration/)
+  assert.match(shell, /if\(props.detecting\|\|active.value/)
 })

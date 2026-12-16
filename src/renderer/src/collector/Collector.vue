@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { recordings, type MonitorBlock, type RecorderStatus } from '../services/recordings'
+import { recordings, type MonitorBlock, type RecorderStatus, type RecentCapture } from '../services/recordings'
 import { ElMessage, ElButton, ElCheckbox, ElCheckboxGroup, ElIcon, ElInput, ElInputNumber, ElSelect,
   ElOption, ElSegmented, ElSlider, ElSwitch } from 'element-plus'
 import 'element-plus/dist/index.css'
 import './collector.css'
+import PlaybackPanel from './PlaybackPanel.vue'
 import {
-  Monitor, Scissor, DataLine, FolderOpened, VideoPlay, VideoPause,
+  Monitor, Back, FolderOpened, VideoPlay, VideoPause,
   Download, ArrowDown, ArrowUp, Setting, Aim, Delete
 } from '@element-plus/icons-vue'
 import type { AcqEvent, RecordingConfig, ExportConfig } from '../../../shared/collector'
@@ -38,9 +39,12 @@ const splitter = reactive<ExportConfig>({
   input: '', output: '', mask: 3, start: 0, count: 0, pointsPerFile: 100000, unit: 'mV'
 })
 
-const props=defineProps<{token:string;session:string|null;recorder?:RecorderStatus;changing:boolean}>()
-const emit = defineEmits<{ back: []; review: [path:string]; toggleRecord:[] }>()
-const page = ref<'capture' | 'splitter' | 'settings'>('capture')
+const props=defineProps<{
+  token:string;session:string|null;recorder?:RecorderStatus;changing:boolean;detecting:boolean;recent:RecentCapture[]
+}>()
+const pre=defineModel<boolean>('pre',{required:true})
+const emit=defineEmits<{back:[];toggleRecord:[];disconnect:[];remember:[item:RecentCapture]}>()
+const page=ref<'capture'|'playback'|'settings'|'splitter'>('capture')
 const scopeMode = ref<'overlay' | 'stack' | 'xy' | 'injector'>('overlay')
 const injector = reactive<InjectorConfig>({ ...injectorDefaults, ttlMode:'active_low', ttlThresholdV:0.2 })
 const xyAppearance = reactive<InjectorConfig>({
@@ -182,10 +186,10 @@ function onPointWheel(e: WheelEvent) {
 const ttlReady = computed(() => {
   const ids = [injector.xChannel, injector.yChannel, injector.ttlChannel]
   const mask = previewSourceMask.value ?? selectedMask.value
-  return new Set(ids).size === 3 && ids.every(id => mask & (1 << id))
+  return new Set(ids).size === 3 && ids.every(id => id>=0 && (mask & (1 << id)))
 })
 const ttlStatusText = computed(() => {
-  if (!ttlReady.value) return '请在通道设置中启用 X / Y / TTL 三路输入'
+  if (!ttlReady.value) return shared.value ? '当前采集缺少 TTLB，请切换到 XY 查看' : '请在通道设置中启用 X / Y / TTL 三路输入'
   if (injector.ttlMode === 'sync_pulse') return '同步脉冲模式尚未标定，禁止电平门控'
   if (injector.ttlMode === 'unverified')
     return injector.debugCandidate === 'none' ? 'TTLB 未校验：默认不绘制可见轨迹' :
@@ -235,8 +239,8 @@ const selectedMask = computed(() => channels.reduce((v, ch) => v | (ch.enabled ?
 const rates = computed(() => supportedSampleRates(form.source, selectedMask.value))
 const rateOptions = computed(() => rates.value.map(rate => ({ value: rate, label: formatRate(rate) })))
 const displayRate = computed(() => formatRate(actualRate.value || form.rate))
-const statusText = computed(() => stopping.value ? (displayOnly.value ? '正在停止' : '正在保存') : live.value ? (displayOnly.value ? '仅显示中' : '采集中') : replaying.value ? '回放中' : '就绪')
-const statusTone = computed(() => stopping.value ? 'busy' : live.value ? 'active' : 'idle')
+const statusText = computed(() => stopping.value ? (displayOnly.value ? '正在停止' : '正在保存') : live.value ? (displayOnly.value ? '仅预览' : '录制中') : replaying.value ? '回放中' : '就绪')
+
 const previewFrameCount = ref(0)
 const previewStart = ref(0)
 const preview = ref<[number, number][][]>([])
@@ -276,6 +280,7 @@ function onScopeWheel(event: WheelEvent) {
   }
 }
 function onScopeKeydown(event: KeyboardEvent) {
+  if (event.key==='Escape' && event.target===document.body) { escape(event);return }
   if (page.value !== 'capture' ||
       event.ctrlKey || event.metaKey || event.altKey || event.repeat) return
   const target = event.target
@@ -390,7 +395,7 @@ function drawScope() {
     if (scopeMode.value === 'injector' &&
         (injector.ttlMode === 'unverified' || injector.ttlMode === 'sync_pulse' || !ttlReady.value))
       ctx.fillText(ttlStatusText.value, 16, 23)
-    else if (!cloudHasData.value) {
+    else if (!cloudHasData.value && (shared.value||live.value||replaying.value||lastReplayPath.value)) {
       ctx.textAlign = 'center'
       ctx.fillStyle = a.background === 'dark' ? '#91a9bb' : '#506070'
       ctx.fillText('等待有效同步点', width / 2, height / 2)
@@ -424,7 +429,7 @@ function drawScope() {
     ctx.fillStyle = '#5d7289'
     ctx.textAlign = 'center'
     ctx.font = '13px "Microsoft YaHei UI", system-ui, sans-serif'
-    ctx.fillText('等待采样数据', width / 2, height / 2)
+    if(shared.value || live.value || starting.value)ctx.fillText('等待采样数据', width / 2, height / 2)
     ctx.textAlign = 'left'
     return
   }
@@ -622,7 +627,9 @@ function handleEvent(event: AcqEvent & { start_index?: number }) {
         log(`记录时长占比约 ${event.recorded_time_pct.toFixed(2)}% · 跨触发连续性未验证`)
       if (!displayOnly.value && event.folder && written.value > 0) {
         completed.value = event.folder + '/metadata.json'
+        emit('remember',{path:completed.value,created:Date.now(),rate:actualRate.value,frames:written.value,source:form.source})
         splitter.input=event.folder
+        splitter.start=splitter.count=0
         exportSelections.value=previewChannels.slice()
         lastReplayPath.value = event.folder
         lastReplayMode.value = scopeMode.value === 'xy' ? 'xy' : 'injector'
@@ -695,7 +702,9 @@ watch([xyAppearance, xyWindow, injectorWindow, xyGrid, injectorGrid], () => {
   scheduleDraw()
 }, { deep: true })
 watch(injector, () => {
-  try { localStorage.setItem('wave-collector-injector-settings', JSON.stringify(injector)) }
+  // 保存门控和余辉设置时，不能把监控会话的物理接线写入独立采集配置。
+  const saved = shared.value ? { ...injector, ...ownMapping } : injector
+  try { localStorage.setItem('wave-collector-injector-settings', JSON.stringify(saved)) }
   catch { /* Settings storage may be unavailable */ }
   scheduleDraw()
 }, { deep: true })
@@ -717,11 +726,92 @@ watch(page, async () => {
   scheduleDraw()
 })
 
-const shared = computed(()=>Boolean(props.session))
+const shared = ref(Boolean(props.session))
 const savingMonitor = computed(()=>props.recorder?.state==='recording')
-let cancelled=false, serial=0, epoch=-1
+const finishing = computed(()=>props.recorder?.state==='stopping')
+const inputSource=computed(()=>shared.value?'monitor':form.source)
+const hardwareBlocked=computed(()=>!shared.value&&form.source==='hantek'&&props.recorder?.hardware_connected)
+const monitorLabel=computed(()=>props.recorder?.hardware_connected?'HT6004BX':'实时模拟')
+const playback=ref<InstanceType<typeof PlaybackPanel>>()
+const dialog=ref<HTMLElement>()
+const pages=[
+  {key:'capture',label:'实时采集',icon:Monitor},
+  {key:'playback',label:'录制回放',icon:VideoPlay},
+  {key:'splitter',label:'CSV 导出',icon:Download},
+  {key:'settings',label:'显示设置',icon:Setting}
+] as const
+const recordIssue=computed(()=>{
+  const state=props.recorder
+  if(!state)return ''
+  if(state.disconnected)return '采集离线，等待重连'
+  if(!['partial','error'].includes(state.state))return ''
+  const reasons:Record<string,string>={
+    acquisition_gap:'采集中断',disk_full:'磁盘空间不足',queue_full:'写盘积压',rate_changed:'采样率变化',
+    archive_limit:'达到录制上限',source_closed:'采集源已关闭',empty:'无有效样点',write_failed:'请检查存储设备'
+  }
+  const reason=reasons[state.reason]
+  return [state.state==='partial'?'部分录制':'写入失败',reason,state.gaps?state.gaps+' 处断点':''].filter(Boolean).join(' · ')
+})
+const reviewReady=computed(()=>shared.value
+  ? !!props.recorder?.id && ['complete','partial'].includes(props.recorder.state)
+  : !!completed.value)
+function reviewLatest(){
+  if(!reviewReady.value||playback.value?.saving)return
+  page.value='playback'
+  if(shared.value)playback.value?.review({id:props.recorder!.id})
+  else playback.value?.review({selected:completed.value,physical:true})
+}
+let cancelled=false, serial=0, epoch=-1, pollGeneration=0
 let pollTimer:ReturnType<typeof setTimeout>|undefined
 const sharedWarning=ref('')
+// 跟随检测时只读已启用的物理通道，切回独立采集恢复原先的选择。
+function independentMapping(){
+  return {xChannel:injector.xChannel, yChannel:injector.yChannel, ttlChannel:injector.ttlChannel}
+}
+let ownMapping=independentMapping()
+let ownXY=[xyX.value, xyY.value]
+let ownRate=form.rate
+let ownChannels:Channel[]=[]
+function snapshotInput(){
+  ownMapping=independentMapping()
+  ownXY=[xyX.value,xyY.value]
+  ownRate=form.rate
+  ownChannels=channels.map(ch=>({...ch}))
+}
+function changeSource(value:'monitor'|'hantek'|'mock'){
+  if(busy.value || props.changing || savingMonitor.value || finishing.value || inputSource.value===value)return
+  if(value==='monitor'&&!props.session)return
+  if(value==='monitor')snapshotInput()
+  else if(shared.value){
+    ownChannels.forEach((ch,i)=>Object.assign(channels[i],ch))
+    Object.assign(injector,ownMapping)
+    xyX.value=ownXY[0]
+    xyY.value=ownXY[1]
+    form.rate=ownRate
+  }
+  shared.value=value==='monitor'
+  if(value!=='monitor')form.source=value
+  serial=0;epoch=-1
+  errorText.value=sharedWarning.value=lastReplayPath.value=''
+  actualRate.value=captured.value=written.value=pending.value=elapsed.value=previewFrameCount.value=0
+  sessionPath.value=''
+  freeDiskGb.value=null
+  previewSourceMask.value=null
+  scopeDisplay.held=pointHeld.value=needsReplay.value=false
+  previewChannels=[]
+  preview.value=[]
+  clearScope()
+  resetInjectorView()
+}
+function resumePreview(){
+  clearTimeout(pollTimer)
+  const generation=++pollGeneration
+  if(shared.value && page.value==='capture' && props.session)void pollMonitor(generation)
+}
+watch([page,shared,()=>props.session],resumePreview)
+watch(()=>props.session,session=>{
+  if(!session && shared.value)sharedWarning.value='监控会话已断开，请重新连接或选择其他采集源'
+})
 function showBlock(block:MonitorBlock) {
   if (!serial || epoch!==block.epoch || actualRate.value!==block.rate) {
     clearScope()
@@ -735,7 +825,7 @@ function showBlock(block:MonitorBlock) {
     previewSourceMask.value=block.mask
     xyX.value=injector.xChannel=roles[0]
     xyY.value=injector.yChannel=roles[1]
-    injector.ttlChannel=roles[2]===-1 ? channels.find(c=>!c.enabled)!.id : roles[2]
+    injector.ttlChannel=roles[2]===-1 ? (channels.find(c=>!c.enabled)?.id ?? -1) : roles[2]
     actualRate.value=block.rate
     form.source=block.hardware?'hantek':'mock'
     epoch=block.epoch
@@ -773,12 +863,12 @@ function showBlock(block:MonitorBlock) {
     }
   }
 }
-async function pollMonitor(){
+async function pollMonitor(generation:number){
   if(cancelled || !props.session)return
   if(page.value==='capture' && !document.hidden) {
     try{
       const frame=await recordings(props.token,'preview',{session_id:props.session,after:serial})
-      if(cancelled)return
+      if(cancelled||generation!==pollGeneration)return
       if(frame && 'offline' in frame){
         sharedWarning.value='设备离线，等待重新连接'
         if(serial){clearScope();resetInjectorView();serial=0}
@@ -786,9 +876,9 @@ async function pollMonitor(){
         sharedWarning.value=''
         showBlock(frame)
       }
-    }catch{sharedWarning.value='无法读取监控采样，请返回检测页检查会话'}
+    }catch{if(generation===pollGeneration)sharedWarning.value='无法读取监控采样，请返回检测页检查会话'}
   }
-  if(!cancelled)pollTimer=setTimeout(pollMonitor,sharedWarning.value?500:34)
+  if(!cancelled&&generation===pollGeneration)pollTimer=setTimeout(()=>pollMonitor(generation),sharedWarning.value?500:34)
 }
 
 let crtTimer: ReturnType<typeof setInterval> | undefined
@@ -872,7 +962,9 @@ onMounted(async () => {
     resizeObserver.observe(scopeViewport.value)
   }
   scheduleDraw()
-  if(shared.value) void pollMonitor()
+  snapshotInput()
+  dialog.value?.focus()
+  resumePreview()
   const api = window.desktop.collector
   if (!api || typeof api.status !== 'function' || typeof api.onEvent !== 'function') {
     log('Electron 预加载桥接不可用；请启动桌面程序而非直接打开网页', 'error')
@@ -909,9 +1001,13 @@ async function pickFolder(target: 'record' | 'export') {
 async function pickInput(directory=false) {
   if (!bridgeReady.value) return ElMessage.error('桌面桥接不可用')
   const path = await window.desktop.collector.chooseInput(directory)
-  if (path) splitter.input = path
+  if (path) {
+    splitter.input=path
+    splitter.start=splitter.count=0
+  }
 }
 async function beginRecord(save = true) {
+  if(shared.value||hardwareBlocked.value||busy.value)return
   if (!bridgeReady.value || !nativeAvailable.value) return ElMessage.error('原生采集程序不可用')
   if (replaying.value) return ElMessage.warning('请先完成离线回放')
   if (!selectedMask.value) return ElMessage.warning('请开启至少一个通道')
@@ -1003,6 +1099,7 @@ async function stopRecord() {
   catch (e) { stopping.value = false; log(String(e), 'error'); ElMessage.error(String(e)) }
 }
 async function exportCsv() {
+  if (busy.value) return
   if (!bridgeReady.value) return ElMessage.error('桌面桥接不可用')
   if (!splitter.input || !splitter.output) return ElMessage.warning('请设置输入记录和导出目录')
   const mask = exportSelections.value.reduce((m, id) => m | (1 << id), 0)
@@ -1014,43 +1111,50 @@ async function exportCsv() {
   } catch (e) { log(String(e), 'error'); ElMessage.error(String(e)) }
   finally { exporting.value = false }
 }
-const busy = computed(()=>live.value || starting.value || exporting.value || replaying.value || stopping.value)
+const busy=computed(()=>live.value||starting.value||exporting.value||replaying.value||stopping.value||!!playback.value?.saving)
+const canStart=computed(()=>bridgeReady.value&&nativeAvailable.value&&!!rates.value.length&&!!selected.value.length&&!hardwareBlocked.value&&!busy.value)
+function returnToMonitor(){
+  if(props.changing)return
+  if(live.value||starting.value||stopping.value){
+    page.value='capture'
+    ElMessage.warning(displayOnly.value?'请先停止独立预览':'请先停止独立录制并等待保存完成')
+  }else if(busy.value) ElMessage.warning('请等待当前操作完成')
+  else emit('back')
+}
+function escape(event:KeyboardEvent){
+  if(event.defaultPrevented || document.querySelector('.collector-frame [aria-expanded="true"][role="combobox"]'))return
+  event.stopPropagation()
+  returnToMonitor()
+}
 defineExpose({busy})
 </script>
 
 <template>
-  <div class="application" role="dialog" aria-modal="true" aria-label="Wave Collector" @keydown.esc.stop>
-    <aside class="rail">
-      <div class="brand-symbol" aria-label="Wave Collector"><el-icon :size="24" class="brand-icon"><DataLine /></el-icon></div>
-      <div class="rail-navigation">
-        <button class="rail-link" :class="{ selected: page === 'capture' }" title="采集" aria-label="采集" @click="page = 'capture'">
-          <el-icon :size="20" class="rail-icon"><Monitor /></el-icon>
-        </button>
-        <button class="rail-link" :class="{ selected: page === 'splitter' }" title="分割器" aria-label="分割器" @click="page = 'splitter'">
-          <el-icon :size="20" class="rail-icon"><Scissor /></el-icon>
-        </button>
-        <button class="rail-link" :class="{ selected: page === 'settings' }" title="注入机设置" aria-label="注入机设置" @click="page = 'settings'">
-          <el-icon :size="20" class="rail-icon"><Setting /></el-icon>
-        </button>
-      </div>
-      <div class="rail-bottom">WC</div>
-    </aside>
-
+  <div ref="dialog" tabindex="-1" class="application" role="dialog" aria-modal="true" aria-label="Wave Collector" @keydown.esc="escape">
     <div class="app-content">
       <header class="app-topbar">
-        <div class="app-heading">
-          <h1>{{ page === 'capture' ? '波形采集' : page === 'splitter' ? '记录分割' : '注入机显示设置' }}</h1>
-          <span class="header-divider"></span>
-          <span class="hardware-name">{{ shared ? '共享监控 · ' : '' }}{{ form.source === 'hantek' ? 'HT6004BX' : '模拟设备' }}</span>
-        </div>
+        <h1 class="wc-brand">
+          <svg viewBox="0 0 36 32" width="34" height="32" fill="none" aria-hidden="true">
+            <path d="M2 17h6l4-11 6 21 5-17 4 7h7" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>Wave Collector
+        </h1>
+        <nav aria-label="波形工具">
+          <button v-for="tab in pages" :key="tab.key" :aria-current="page===tab.key?'page':undefined"
+            @click="page=tab.key"><el-icon><component :is="tab.icon"/></el-icon>{{tab.label}}</button>
+        </nav>
         <div class="topbar-actions">
-          <el-button v-if="completed && !busy" size="small" @click="emit('review',completed)">回看本次录制</el-button>
-          <el-button size="small" :disabled="busy" :title="busy?'任务结束后返回':''" @click="emit('back')">返回录制与回放</el-button>
-          <span v-if="page === 'capture'" class="header-rate">{{ displayRate }}</span>
-          <span class="capture-state" :class="statusTone"><i></i>{{ page === 'capture' ? shared ? savingMonitor ? '录制中' : '实时预览' : statusText : '离线处理' }}</span>
+          <button v-if="live||savingMonitor||finishing||stopping" class="task-badge" @click="page='capture'">
+            <i></i>{{finishing||stopping?'正在保存':displayOnly?'预览中':'录制中'}}
+          </button>
+          <button class="wc-btn back" :disabled="changing" @click="returnToMonitor">
+            <el-icon><Back/></el-icon>返回检测
+          </button>
         </div>
       </header>
-
+      <slot/>
+      <div v-if="shared&&recordIssue" class="warning-bar" role="alert">{{recordIssue}}</div>
+      <PlaybackPanel v-show="page==='playback'" ref="playback" :token="token" :recent="recent" :visible="page==='playback'"
+        :revision="(recorder?.id??'')+recorder?.state" @remember="emit('remember',$event)"/>
       <div v-if="page === 'capture'" class="capture-layout">
         <div class="capture-main">
           <div v-if="errorText" class="inline-alert">{{ errorText }} <button aria-label="关闭错误" @click="errorText = ''">×</button></div>
@@ -1060,7 +1164,7 @@ defineExpose({busy})
           </div>
           <section class="scope-surface">
             <div class="scope-toolbar">
-              <div class="scope-label"><span class="live-indicator" :class="{ running: live || (shared && !sharedWarning) }"></span>示波视图</div>
+              <div class="scope-label"><span class="live-indicator" :class="{ running: live || (shared && !sharedWarning && !!actualRate) }"></span>{{shared?monitorLabel:form.source==='hantek'?'HT6004BX':'模拟设备'}}<b>{{actualRate?displayRate:shared?'等待采样':'待采集'}}</b></div>
               <div class="scope-toolbar-end">
                 <div v-if="scopeMode === 'xy'" class="xy-pickers">
                   <label class="xy-picker">X
@@ -1106,6 +1210,13 @@ defineExpose({busy})
               </div>
             </div>
             <div ref="scopeViewport" class="scope-viewport" :class="{ 'point-viewport': isPointMode }">
+              <div v-if="!shared&&!live&&!starting&&!replaying&&!previewFrameCount&&!cloudHasData&&!lastReplayPath" class="idle-preview">
+                <svg viewBox="0 0 80 34" width="78" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M1 17h12l6-8 8 16 10-23 10 30 8-20 7 5h17"/>
+                </svg>
+                <strong>{{hardwareBlocked?'设备正由检测使用':'等待采集'}}</strong>
+                <button class="wc-btn" @click="page='playback'"><el-icon><FolderOpened/></el-icon>打开录制回放</button>
+              </div>
               <canvas ref="scopeCanvas" class="scope-canvas"
                 :style="isPointMode ? { transform: 'translate(' + dragPreview.x + 'px,' + dragPreview.y + 'px)' } : undefined"
                 :class="{ 'point-canvas': isPointMode }"
@@ -1140,16 +1251,17 @@ defineExpose({busy})
             <div class="metric"><small>已预览</small><strong>{{formatCount(captured)}}</strong><span>帧</span></div>
             <div class="metric"><small>录制写入</small><strong>{{formatCount(recorder?.frames??0)}}</strong><span>帧</span></div>
             <div class="metric"><small>写盘队列</small><strong>{{recorder?.queued??0}}</strong><span>/ {{recorder?.capacity}}</span></div>
-            <div class="metric"><small>预览窗口</small><strong>{{formatCount(previewFrameCount)}}</strong><span>帧</span></div>
+            <div v-if="savingMonitor||finishing" class="metric"><small>录制时长</small><strong>{{actualRate?formatSeconds((recorder?.frames??0)/actualRate):'--'}}</strong></div>
+            <div v-else class="metric"><small>录制断点</small><strong>{{recorder?.gaps??0}}</strong><span>处</span></div>
           </div>
           <div v-else class="record-metrics">
-            <div class="metric"><small>已采集</small><strong>{{ formatCount(captured) }}</strong><span>frames</span></div>
-            <div class="metric"><small>{{ displayOnly ? '显示模式' : '已写入' }}</small><strong>{{ displayOnly ? 'LIVE' : formatCount(written) }}</strong><span>{{ displayOnly ? '无存盘' : 'frames' }}</span></div>
+            <div class="metric"><small>已采集</small><strong>{{ formatCount(captured) }}</strong><span>帧</span></div>
+            <div class="metric"><small>{{ displayOnly ? '显示模式' : '已写入' }}</small><strong>{{ displayOnly ? 'LIVE' : formatCount(written) }}</strong><span>{{ displayOnly ? '无存盘' : '帧' }}</span></div>
             <div class="metric"><small>缓冲队列</small><strong>{{ pending }}</strong><span>/ 128<span v-if="crtFullFrame"> · 显示 {{ displayPending }}/32</span></span></div>
             <div class="metric"><small>记录时长</small><strong>{{ formatSeconds(elapsed) }}</strong></div>
           </div>
 
-          <section class="event-area" :class="{ expanded: showLog }">
+          <section v-if="history.length" class="event-area" :class="{ expanded: showLog }">
             <button class="events-toggle" @click="showLog = !showLog">
               <span>事件记录 <em>{{ history.length }}</em></span>
               <el-icon :size="14" class="events-chevron"><component :is="showLog ? ArrowUp : ArrowDown" /></el-icon>
@@ -1166,33 +1278,48 @@ defineExpose({busy})
         <aside class="control-aside">
           <div class="control-scroll">
             <section class="settings-group">
-              <h2>{{shared?'监控采集':'采集'}}</h2>
-              <template v-if="!shared">
-              <div class="field"><label>设备</label>
-                <el-select v-model="form.source" :disabled="live || starting">
-                  <el-option label="模拟设备" value="mock" />
-                  <el-option label="HT6004BX" value="hantek" />
+              <div class="group-heading"><h2>采集源</h2>
+                <small v-if="shared" class="follow">{{detecting?'检测中':'已连接'}}</small>
+              </div>
+              <div class="field">
+                <el-select :model-value="inputSource" aria-label="采集源" @change="changeSource"
+                  :disabled="busy||savingMonitor||finishing||changing">
+                  <el-option v-if="session||shared" :label="'跟随检测 · '+monitorLabel" value="monitor" :disabled="!session"/>
+                  <el-option label="HT6004BX · 独立采集" value="hantek"/>
+                  <el-option label="模拟设备" value="mock"/>
                 </el-select>
               </div>
-              <div class="field"><label>采样率</label>
-                <el-select v-model="form.rate" :disabled="live || !rates.length" filterable>
-                  <el-option v-for="item in rateOptions" :key="item.value" :label="item.label" :value="item.value" />
-                </el-select>
+              <div v-if="hardwareBlocked" class="device-note">
+                <span v-if="detecting">设备正在检测中。请跟随检测录制，或先返回检测页停止检测。</span>
+                <template v-else>监控已连接此设备。<button class="wc-btn" :disabled="!session||changing" @click="emit('disconnect')">断开监控设备</button></template>
               </div>
-              </template>
-              <div v-if="!shared || form.source==='hantek'" class="field"><label>电压单位</label>
-                <el-segmented v-model="form.unit" :options="['V', 'mV']" :disabled="live" block />
+              <div class="numeric-fields">
+                <div class="field"><label>采样率</label>
+                  <div v-if="shared" class="source-value">{{actualRate?displayRate:'等待读取'}}</div>
+                  <el-select v-else v-model="form.rate" :disabled="live || starting || !rates.length" filterable>
+                    <el-option v-for="item in rateOptions" :key="item.value" :label="item.label" :value="item.value" />
+                  </el-select>
+                </div>
+                <div class="field"><label>显示单位</label>
+                  <div v-if="shared&&!recorder?.hardware_connected" class="source-value">a.u.</div>
+                  <el-segmented v-else v-model="form.unit" :options="['V', 'mV']" block/>
+                </div>
               </div>
             </section>
 
             <section class="settings-group">
               <div class="group-heading"><h2>通道</h2><small>{{ selected.length }} / 4</small></div>
-              <div v-for="ch in channels" :key="ch.id" class="channel-control" :class="{ off: !ch.enabled }">
-                <span class="channel-swatch" :style="{ background: ch.color }"></span>
-                <span class="channel-index">CH{{ ch.id + 1 }}</span>
-                <el-input v-model="ch.name" size="small" :disabled="shared || live" maxlength="60" :aria-label="`CH${ch.id+1} 名称`" />
-                <el-switch v-model="ch.enabled" size="small" :disabled="shared || live" :aria-label="`CH${ch.id+1} 开关`" />
+              <div v-if="shared" class="shared-channels">
+                <div v-for="ch in selected" :key="ch.id" :style="{'--ch':ch.color}"><i></i>CH{{ch.id+1}} <b>{{ch.name}}</b></div>
               </div>
+              <template v-else>
+                <div v-for="ch in channels" :key="ch.id" class="channel-control" :class="{off:!ch.enabled}">
+                  <span class="channel-swatch" :style="{background:ch.color}"></span>
+                  <span class="channel-index">CH{{ch.id+1}}</span>
+                  <el-input v-model="ch.name" size="small" :disabled="live||starting" maxlength="60" :aria-label="`CH${ch.id+1} 名称`"/>
+                  <el-switch v-model="ch.enabled" size="small" :disabled="live||starting" :aria-label="`CH${ch.id+1} 开关`"/>
+                </div>
+              </template>
             </section>
 
             <section v-if="!shared && form.source === 'hantek'" class="settings-group">
@@ -1306,45 +1433,53 @@ defineExpose({busy})
               </div>
             </section>
           </div>
-          <div v-if="shared" class="capture-actions">
-            <el-button :type="savingMonitor?'danger':'primary'" size="large" :disabled="changing||!recorder||recorder.state==='stopping'||(!savingMonitor&&!!sharedWarning)" @click="emit('toggleRecord')">
-              {{savingMonitor?'停止录制':recorder?.state==='stopping'?'正在写入':'开始录制'}}
-            </el-button>
-            <span class="action-hint">{{recorder?.state==='error'||recorder?.state==='partial'?'录制需检查，请返回查看详情':'预览最新采样块 · 录制与检测共用数据'}}</span>
-          </div>
-          <div v-else class="capture-actions">
-            <div v-if="!live" class="capture-start-row">
-              <el-button type="primary" size="large" :icon="VideoPlay" :disabled="!bridgeReady || !nativeAvailable || !rates.length || !selected.length || replaying" @click="beginRecord(true)">开始采集</el-button>
-              <el-button size="large" class="display-only-button" :disabled="!bridgeReady || !nativeAvailable || !rates.length || !selected.length || replaying" @click="beginRecord(false)">仅显示</el-button>
+          <div class="capture-actions">
+            <div v-if="reviewReady&&!starting&&!live" class="saved-row">
+              <span>{{shared&&recorder?.state==='partial'?'部分保存':'录制已保存'}}</span>
+              <button class="wc-btn" :disabled="playback?.saving" @click="reviewLatest"><el-icon><VideoPlay/></el-icon>回看本次录制</button>
             </div>
-            <el-button v-else type="danger" size="large" :icon="VideoPause" :loading="stopping" @click="stopRecord">{{ displayOnly ? '停止显示' : '停止并保存' }}</el-button>
-            <span v-if="sessionPath && !displayOnly" :title="sessionPath" class="record-location">{{ sessionPath }}</span>
-            <span v-else class="action-hint">{{ live ? (displayOnly ? '实时显示 · 不保存' : '正在写入') : '设备就绪后可开始' }}</span>
+            <template v-if="shared">
+              <div class="pre-row">
+                <el-checkbox v-model="pre" :disabled="savingMonitor||finishing||changing" title="最近 1 秒内，最多 64 块">预录 1 秒</el-checkbox>
+                <span>{{savingMonitor?'返回检测后继续录制':'最多 64 块'}}</span>
+              </div>
+              <el-button :type="savingMonitor?'danger':'primary'" size="large"
+                :disabled="changing||!recorder||finishing||(!savingMonitor&&(!session||!!sharedWarning||!actualRate))"
+                @click="emit('toggleRecord')"><i class="record-dot" :class="{stop:savingMonitor}"></i>
+                {{savingMonitor?'停止录制':finishing?'正在写入':'开始录制'}}
+              </el-button>
+            </template>
+            <div v-else-if="!live" class="capture-start-row">
+              <el-button type="primary" size="large" :loading="starting&&!displayOnly" :disabled="!canStart" @click="beginRecord(true)"><i class="record-dot"></i>开始录制</el-button>
+              <el-button size="large" class="display-only-button" :loading="starting&&displayOnly" :disabled="!canStart" @click="beginRecord(false)">仅预览</el-button>
+            </div>
+            <el-button v-else type="danger" size="large" :loading="stopping" @click="stopRecord"><i class="record-dot stop"></i>{{displayOnly?'停止预览':'停止并保存'}}</el-button>
+            <span v-if="!shared&&sessionPath&&!displayOnly" :title="sessionPath" class="record-location">{{sessionPath}}</span>
           </div>
         </aside>
       </div>
 
       <main v-else-if="page === 'settings'" class="splitter-page injector-settings-page">
         <div class="injector-settings-heading">
-          <h2>原厂 CRT 显示重建</h2>
+          <h2>注入机显示设置</h2>
           <p>仅使用 CRT 输出 X Disp / Y Disp / TTLB，不连接高压偏转极板。TTL 有效极性和电平必须由现场工程师确认。</p>
         </div>
         <div class="splitter-layout">
           <section class="split-panel">
-            <div class="split-head"><h3>通道映射与 TTL 门控</h3></div>
+            <div class="split-head"><h3>通道映射与 TTL 门控</h3><span v-if="shared">通道跟随检测</span></div>
             <div class="numeric-fields">
-              <div class="field"><label>水平 X Disp</label><el-select v-model="injector.xChannel" :disabled="live">
+              <div class="field"><label>水平 X Disp</label><el-select v-model="injector.xChannel" :disabled="shared || live || starting">
                 <el-option v-for="ch in channels" :key="ch.id" :label="`CH${ch.id+1}`" :value="ch.id" />
               </el-select></div>
-              <div class="field"><label>纵向 Y Disp</label><el-select v-model="injector.yChannel" :disabled="live">
+              <div class="field"><label>纵向 Y Disp</label><el-select v-model="injector.yChannel" :disabled="shared || live || starting">
                 <el-option v-for="ch in channels" :key="ch.id" :label="`CH${ch.id+1}`" :value="ch.id" />
               </el-select></div>
-              <div class="field"><label>TTLB 模拟输入</label><el-select v-model="injector.ttlChannel" :disabled="live">
+              <div class="field"><label>TTLB 模拟输入</label><el-select v-model="injector.ttlChannel" :disabled="shared || live || starting">
                 <el-option v-for="ch in channels" :key="ch.id" :label="`CH${ch.id+1}`" :value="ch.id" />
               </el-select></div>
               <div class="field"><label>TTL 模拟阈值 (V)</label><el-input-number v-model="injector.ttlThresholdV" :step="0.1" :precision="3" :min="-20" :max="20" /></div>
             </div>
-            <div class="field"><label>TTLB 处理模式（默认未校验）</label>
+            <div class="field"><label>TTLB 门控</label>
               <el-select v-model="injector.ttlMode">
                 <el-option label="未校验 · 不显示可信轨迹" value="unverified" />
                 <el-option label="显示有效 = 高电平（实测确认后）" value="active_high" />
@@ -1361,7 +1496,7 @@ defineExpose({busy})
             <div class="field"><label>TTL 延时（采样点，正值读取较晚 TTL）</label>
               <el-input-number v-model="injector.ttlDelaySamples" :disabled="live" :min="-2048" :max="2048" :step="1" controls-position="right" />
             </div>
-            <p class="injector-note">TTL 当前仅支持同设备模拟通道同步采集；不假设 J13 TTLB 的电压、极性或是否为电平消隐。更改通道/延时须重新开始录制。</p>
+            <p class="injector-note">仅支持同设备同步模拟通道。设置只影响波形显示。</p>
           </section>
           <section class="split-panel">
             <div class="split-head"><h3>固定 XY 标定与余辉</h3></div>
@@ -1388,16 +1523,17 @@ defineExpose({busy})
           <span>TTL 诊断候选不代表工艺合格</span>
           <div class="injector-footer-actions">
             <el-button @click="scopeMode = 'injector'; clearPointCloud()">清屏</el-button>
-            <el-button type="primary" @click="scopeMode = 'injector'; page = 'capture'">返回注入机显示</el-button>
+            <el-button type="primary" @click="scopeMode = 'injector'; page = 'capture'">查看注入机波形</el-button>
           </div>
         </div>
       </main>
-      <main v-else class="splitter-page">
+      <main v-else-if="page==='splitter'" class="splitter-page">
+        <div class="injector-settings-heading"><h2>导出波形 CSV</h2><p>读取 ZWRAW 文件或同一录制目录，按帧范围分割。</p></div>
         <div v-if="errorText" class="inline-alert">{{ errorText }}</div>
         <div class="splitter-layout">
           <section class="split-panel">
             <div class="split-head"><h3>输入 / 输出</h3></div>
-            <div class="field"><label>采集记录</label><div class="path-input"><el-input readonly v-model="splitter.input" placeholder=".zwraw 文件或记录目录" :title="splitter.input" /><el-button aria-label="选择输入文件" @click="pickInput()" >文件</el-button><el-button aria-label="选择输入目录" @click="pickInput(true)">目录</el-button></div></div>
+            <div class="field"><label>录制文件或目录</label><div class="path-input input-pickers"><el-input readonly v-model="splitter.input" placeholder=".zwraw 文件或记录目录" :title="splitter.input" /><el-button aria-label="选择输入文件" @click="pickInput()" >文件</el-button><el-button aria-label="选择输入目录" @click="pickInput(true)">目录</el-button></div></div>
             <div class="field"><label>导出位置</label><div class="path-input"><el-input readonly v-model="splitter.output" placeholder="CSV 保存目录" :title="splitter.output" /><el-button :icon="FolderOpened" aria-label="选择输出目录" @click="pickFolder('export')" /></div></div>
           </section>
           <section class="split-panel">
@@ -1413,11 +1549,17 @@ defineExpose({busy})
               <div class="field"><label>单位</label><el-segmented v-model="splitter.unit" :options="['V', 'mV']" block /></div></div>
           </section>
         </div>
-        <div class="splitter-footer"><span>zhuru-wave-v1 格式 · 按相同样本帧导出</span><el-button type="primary" size="large" :icon="Download" :loading="exporting" :disabled="!bridgeReady" @click="exportCsv">导出 CSV</el-button></div>
+        <div class="splitter-footer"><span>{{live?'请先停止独立采集':'zhuru-wave-v1 · 所选通道按帧同步导出'}}</span><el-button type="primary" size="large" :icon="Download" :loading="exporting" :disabled="!bridgeReady||!nativeAvailable||busy||!splitter.input||!splitter.output||!exportSelections.length" @click="exportCsv">导出 CSV</el-button></div>
       </main>
 
-      <footer v-if="shared" class="app-statusbar"><span>共享监控 · {{form.source==='hantek'?'HT6004BX':'实时模拟'}} · 采样配置跟随检测页</span><span>显示参数仅影响预览</span></footer>
-      <footer v-else class="app-statusbar"><span class="status-connection" :class="{ ok: bridgeReady && nativeAvailable }"><i></i>{{ bridgeReady && nativeAvailable ? '采集服务已就绪' : '采集服务未连接' }}</span><span v-if="live && !displayOnly && freeDiskGb !== null">剩余 {{ freeDiskGb.toFixed(1) }} GB</span><span>Wave Collector · HT6004BX SDK</span></footer>
+      <footer class="app-statusbar">
+        <span class="status-connection" :class="{ok:shared?!!actualRate&&!sharedWarning:bridgeReady&&nativeAvailable}"><i></i>
+          {{shared?(sharedWarning?'监控断开':actualRate?'跟随检测 · '+monitorLabel:'等待监控采样'):bridgeReady&&nativeAvailable?statusText:'采集组件未连接'}}
+        </span>
+        <span v-if="live && !displayOnly && freeDiskGb!==null">可用空间 {{freeDiskGb.toFixed(1)}} GB</span>
+        <span v-if="page==='capture'">空格 暂停画面　 A 自动适配　 G 网格</span>
+        <span v-else-if="page==='settings'">显示参数不改变原始数据</span>
+      </footer>
     </div>
   </div>
 </template>

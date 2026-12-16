@@ -13,12 +13,20 @@ export interface RecorderStatus {
   disconnected: boolean
   hardware_connected: boolean
 }
+export interface RecentCapture {
+  path:string
+  created:number
+  frames:number
+  rate:number
+  source:string
+}
 export interface RecordingItem {
   id: string
   created: number
   readable: boolean
   complete: boolean
   frames?: number
+  rate?: number
   source?: string
 }
 export interface Playback {
