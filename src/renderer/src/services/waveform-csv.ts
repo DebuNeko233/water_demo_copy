@@ -8,7 +8,8 @@ export function waveformCSV(records: WaveResult[]): string {
     'trace_groups','trace_centers','trace_shares','trace_gaps','trace_repeats','trace_confidence'] as const
   // 一帧可能完成多个独立观测窗。各列用分号按同一顺序写出，保持原有一帧一行。
   const rawFields = ['start','stop','first_sample','end_sample','phase','quality','hit','status',
-    'depression','notch','imbalance','flank','multi_hit','nest_score','drop_v','span_change','speed_change'] as const
+    'depression','notch','imbalance','flank','multi_hit','nest_score','drop_v','span_change','speed_change',
+    'inner_shift_hit','fine_gap_v'] as const
   const raw = records.some(x=>x.raw_check)
   const flagged = records.some(x=>x.continuity_unverified)
   const columns = ['frame', 'time_s', 'status', ...[1,2,3,4,5,6].map(n=>'entropy_'+n),

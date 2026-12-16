@@ -22,6 +22,20 @@ def consistent(ref, other):
     )
 
 
+def fine_gap(levels, scan_step):
+    """小间距双轨需要三层同时支持，不能仅凭中层分成两组就报警。"""
+    reports = []
+    for pairs in levels:
+        report = classify(pairs, fine_step=scan_step)
+        if report['trace_confidence'] not in ('medium', 'high'):
+            return None
+        reports.append(report)
+    low, half, high = reports
+    if consistent(half, low) and consistent(half, high):
+        return half['trace_gap']
+    return None
+
+
 def evaluate(blocks, steps, cfg):
     """每块是独立触发，或已验证的连续采样段。门控沿用数据层。"""
     out = {'hit': None, 'quality': 'invalid'}
@@ -80,6 +94,11 @@ def evaluate(blocks, steps, cfg):
     hit = half['trace_confidence'] in ('medium', 'high') and any(
         consistent(half, r) for r in (low, high)
     )
+    if not hit and min(out['n30'], out['n50'], out['n70']) >= 24:
+        gap = fine_gap(levels, steps[0] if steps else 0.0)
+        if gap is not None:
+            out['fine_gap_v'] = gap
+            hit = True
     out['multi_hit'] = bool(hit)
     if not hit and not shape:
         return dict(out, quality='coverage')

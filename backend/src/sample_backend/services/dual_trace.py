@@ -77,17 +77,20 @@ def _fit(center, centers, minimum):
         centers = updated
 
 
-def _evidence(center, width, typical, centers, label, sizes):
+def _evidence(center, width, typical, centers, label, sizes, min_gap, fine):
     groups = len(centers)
     gaps = np.diff(centers)
-    if gaps.min() < .025*typical or np.ptp(centers) > .35*typical:
+    if gaps.min() < min_gap or np.ptp(centers) > .35*typical:
         return
     # 各组以距离最近的邻居为准，避免远端组掩盖中间两组的混叠。
     local = np.minimum(np.r_[gaps[0], gaps], np.r_[gaps, gaps[-1]])
     residual = np.abs(center-centers[label])/local[label]
     spread = max(np.percentile(residual[label == i], 80) for i in range(groups))
     # 小样本中随机散点也容易留下空隙，需同时要求更紧的组内分布和空谷。
-    if len(center) < 100:
+    if fine:
+        # 只在三个高度和三个时段都能复现双轨时使用该组内容差。
+        limit, max_valley = .27, .08
+    elif len(center) < 100:
         limit, max_valley = .14, 0.
     elif groups == 2:
         limit, max_valley = .30, .12
@@ -115,6 +118,8 @@ def _evidence(center, width, typical, centers, label, sizes):
         return
     # 按可比轮廓序号三等分，检查各段是否都能独立观察到全部组。
     repeats = sum(len(np.unique(part[part >= 0])) == groups for part in np.array_split(core, 3))
+    if fine and (repeats != 3 or len(runs) < 6):
+        return
     if repeats == 3 and sizes.min() >= 12 and spread <= .20 and valley <= .05:
         grade = 'high'
     elif repeats >= 2 and sizes.min() >= 5 and spread <= .30 and valley <= .12:
@@ -127,7 +132,7 @@ def _evidence(center, width, typical, centers, label, sizes):
                 trace_switches=len(runs)-1, trace_repeats=repeats, trace_confidence=grade)
 
 
-def classify(pairs):
+def classify(pairs, *, fine_step=None):
     """返回可分辨的重复中心组，仅作为复核证据。"""
     report = dict(trace_state='insufficient', trace_count=0, trace_gap=None,
                   trace_fraction=None, trace_switches=None, trace_groups=0,
@@ -141,17 +146,19 @@ def classify(pairs):
     center, width = center[use], width[use]
     n = len(center)
     report['trace_count'] = n
-    if n < 16:
+    fine = fine_step is not None
+    if n < (24 if fine else 16):
         return report
     report['trace_state'] = 'no_evidence'
-    for groups in (4, 3, 2):
-        if np.ptp(center) < (groups-1)*.025*typical:
+    min_gap = max(.0125*typical, 3*fine_step) if fine else .025*typical
+    for groups in ((2,) if fine else (4, 3, 2)):
+        if np.ptp(center) < (groups-1)*min_gap:
             continue
-        minimum = max(3, int(np.ceil((.20 if groups == 2 else .10)*n)))
+        minimum = max(6 if fine else 3, int(np.ceil((.20 if groups == 2 else .10)*n)))
         for initial in _initial_centers(center, groups, minimum):
             fit = _fit(center, initial, minimum)
             if fit is not None:
-                evidence = _evidence(center, width, typical, *fit)
+                evidence = _evidence(center, width, typical, *fit, min_gap, fine)
                 if evidence:
                     return {**report, **evidence}
     return report

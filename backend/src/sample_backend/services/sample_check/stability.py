@@ -58,16 +58,43 @@ def protrusion(pairs, cfg):
     return float(count / len(votes)) if count >= 3 else 0.0
 
 
+def shifted_inner(levels, cfg):
+    """外伸票不足时，检查各高度窄轮廓是否相对稳定的宽轮廓整体偏向同一侧。"""
+    offsets = []
+    for pairs in levels:
+        if len(pairs) < 16:
+            return False
+        c, w = np.asarray(pairs, dtype=float).T
+        wide = np.percentile(w, 85)
+        inner = c[(w >= 0.35 * wide) & (w <= 0.75 * wide)]
+        outer = c[(w >= 0.90 * wide) & (w <= 1.10 * wide)]
+        if min(len(inner), len(outer)) < 8:
+            return False
+        center = np.median(outer)
+        if np.percentile(np.abs(outer - center), 80) > 0.03 * wide:
+            return False
+        delta = inner - center
+        offset = np.median(delta)
+        limit = max(0.08, 3 * cfg.protrusion / 100) * wide
+        if np.mean(np.sign(offset) * delta >= limit) < 0.80:
+            return False
+        offsets.append(offset)
+    return bool(np.ptp(offsets) <= 0.20 * np.min(np.abs(offsets)))
+
+
 def nesting(levels, cfg):
     scores = [protrusion(p, cfg) for p in levels]
     supported = sorted((x for x in scores if x is not None), reverse=True)
     score = supported[1] if len(supported) >= 2 else None
+    threshold = cfg.nesting / 100
+    shifted = score is not None and threshold / 2 <= score < threshold and shifted_inner(levels, cfg)
     return {
         'nest30': scores[0],
         'nest50': scores[1],
         'nest70': scores[2],
         'nest_score': score,
-        'nest_hit': score is not None and score >= cfg.nesting / 100,
+        'inner_shift_hit': shifted,
+        'nest_hit': shifted or (score is not None and score >= threshold),
     }
 
 
@@ -83,6 +110,15 @@ class Stability:
         self.recent = []
         self.anchor = None
 
+    def compatible(self, previous, current, step):
+        base, height, span, slope = previous
+        limit = max(self.limits.base_drop * max(height, current[1]) / 100, 3 * step)
+        return (
+            abs(current[0] - base) < limit
+            and abs(current[2] / span - 1) < self.limits.scan_span / 100
+            and (not slope or not current[3] or abs(current[3] / slope - 1) < self.limits.scan_speed / 100)
+        )
+
     def check(self, row, phase, hit):
         if phase != 'measuring' or hit is None:
             self.reset()
@@ -94,6 +130,10 @@ class Stability:
             if hit or row['height'] <= 0:
                 self.startup.clear()
                 return hit
+            # 首两窗不一致时保留最新一窗，不能把瞬态与稳态取平均当基准。
+            if self.startup and not self.compatible(self.startup[-1], value, row.get('adc_step', 0)):
+                self.startup = [value]
+                return None
             self.startup.append(value)
             if len(self.startup) == 2:
                 self.anchor = self.combine(self.startup)

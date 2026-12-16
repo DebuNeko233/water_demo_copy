@@ -48,22 +48,28 @@ class Cycle:
 
 @dataclass
 class Confirmation:
-    history: list = field(default_factory=list)
+    history: list[tuple[bool, float | None]] = field(default_factory=list)
     alarm: bool = False
 
-    def push(self, hit):
+    def push(self, hit, gap=None):
         if hit is None:
             self.history.clear()
             self.alarm = False
             return None
-        self.history = (self.history + [bool(hit)])[-3:]
-        if sum(self.history) >= 2:
+        # 仅靠弱双轨确认时，两个窗口必须复现相近的中心间距。
+        previous = self.history[-2:]
+        if hit and any(
+            was_hit and (gap is None or prior is None or abs(gap - prior) <= 0.20 * max(gap, prior))
+            for was_hit, prior in previous
+        ):
             self.alarm = True
-        elif self.history == [False] * 3:
+        self.history = previous + [(bool(hit), gap)]
+        flags = [flag for flag, _ in self.history]
+        if flags == [False] * 3:
             self.alarm = False
         if self.alarm:
             return True
-        return False if self.history[-2:] == [False, False] else None
+        return False if flags[-2:] == [False, False] else None
 
 
 class Decisions:
@@ -84,7 +90,8 @@ class Decisions:
             self.confirm = Confirmation()
             result = True
         else:
-            result = self.confirm.push(hit)
+            gap = None if row.get('stability_hit') else row.get('fine_gap_v')
+            result = self.confirm.push(hit, gap)
         if phase == 'measuring' and result is None:
             phase = 'confirming'
         if result is True and self.since is None:

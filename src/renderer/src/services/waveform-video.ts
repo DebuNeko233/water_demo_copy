@@ -34,6 +34,8 @@ interface SampleWindow {
   imbalance?: number
   flank?: number
   nest_score?: number
+  inner_shift_hit?: boolean
+  fine_gap_v?: number
   drop_v?: number
   span_change?: number
   speed_change?: number
