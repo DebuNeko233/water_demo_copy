@@ -1,9 +1,30 @@
 <script setup lang="ts">
 import WaveScope from './WaveScope.vue'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { defineAsyncComponent, computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { recordings, type Playback, type RecorderStatus, type RecordingItem, type ScopeFrame } from '../services/recordings'
 
-const props = defineProps<{token:string; session:string|null; live:boolean}>()
+const props = defineProps<{token:string; session:string|null; live:boolean;detecting:boolean}>()
+const emit=defineEmits<{disconnected:[]}>()
+async function disconnect(){
+  if(props.detecting||active.value||!props.session||changing.value)return
+  changing.value=true
+  try{
+    await window.desktop.backend.request('POST','/api/video/stop',{admin_token:props.token,session_id:props.session})
+    emit('disconnected')
+  }catch{notice.value='设备断开失败，请检查当前会话'}
+  finally{changing.value=false;void status()}
+}
+const Collector=defineAsyncComponent(()=>import('../collector/Collector.vue'))
+const station=ref(false), sharedSession=ref<string|null>(null)
+const workbench=ref<{busy:boolean}>()
+function back(){
+  if(!workbench.value?.busy)station.value=false
+}
+async function review(selected:string){
+  back()
+  mode.value='split'
+  await load({selected,physical:true})
+}
 const open = ref(false), pre = ref(true), changing = ref(false), saving = ref(false)
 const state = ref<RecorderStatus>()
 const catalog = ref<RecordingItem[]>([])
@@ -73,7 +94,7 @@ async function show(){
   open.value=true
   await Promise.all([refresh(),status()])
 }
-async function load(file:{id:string}|{selected:string}){
+async function load(file:{id:string}|{selected:string;physical?:boolean}){
   pause()
   const id=++requestId
   loading.value=true
@@ -84,6 +105,7 @@ async function load(file:{id:string}|{selected:string}){
     const data=await recordings(props.token,'open',file)
     if(id!==requestId)return
     selected.value=data
+    if(data.channels.length<2)mode.value='split'
     x.value=data.x;y.value=data.y;ttl.value=data.ttl
     channels.value=data.channels.slice()
     start.value=0
@@ -116,7 +138,7 @@ async function draw(){
   const began=performance.now()
   try{
     const next=await recordings(props.token,'view',{handle:data.handle,mode:mode.value,start:start.value,
-      count:count.value,channels:channels.value.slice(),x:x.value,y:y.value,ttl:ttl.value})
+      count:count.value,channels:channels.value.slice(),...(pair.value?{x:x.value,y:y.value,ttl:ttl.value}:{})})
     if(id!==requestId)return
     frame.value=next
     if(playing.value){
@@ -175,7 +197,7 @@ async function folder(){
   try {await window.desktop.system.openRecordings(props.token)}
   catch {notice.value='无法打开录制目录'}
 }
-function escape(e:KeyboardEvent){if(e.key==='Escape'&&open.value)close()}
+function escape(e:KeyboardEvent){if(e.key==='Escape'&&open.value){if(station.value)back();else close()}}
 onMounted(()=>{
   void status()
   statusTimer=setInterval(status,1000)
@@ -191,10 +213,17 @@ onBeforeUnmount(()=>{
     {{active?(state?.disconnected?'录制断流':'● 录制中'):warn?'录制需检查':problem?'录制状态未知':'录制与回放'}}
   </button>
   <Teleport to="body">
-    <div v-if="open" class="scope-mask" @click.self="close">
+    <div v-if="open&&station" class="collector-frame">
+      <Collector ref="workbench" :token="token" :session="sharedSession" :recorder="state" :changing="changing"
+        @toggle-record="toggleRecording" @back="back" @review="review"/>
+    </div>
+    <div v-else-if="open" class="scope-mask" @click.self="close">
       <section class="scope" role="dialog" aria-modal="true" aria-label="录制与波形回放">
         <header><strong>录制与波形回放</strong>
-          <button class="right" @click="folder">录制目录</button><button aria-label="关闭回放" @click="close">关闭</button>
+          <button v-if="state?.hardware_connected&&session" :disabled="detecting||active||changing||state.state==='stopping'" title="停止检测和录制后可释放设备" @click="disconnect">断开监控设备</button>
+          <button class="right primary" @click="pause();sharedSession=live?session:null;station=true">Wave Collector</button>
+          <button v-if="live&&session" @click="pause();sharedSession=null;station=true">独立采集</button>
+          <button @click="folder">录制目录</button><button aria-label="关闭回放" @click="close">关闭</button>
         </header>
         <div class="capture bar">
           <button :disabled="changing||!state||state.state==='stopping'||(!active&&(!live||!session))"
@@ -224,7 +253,7 @@ onBeforeUnmount(()=>{
           <main>
             <div v-if="!selected" class="empty">{{loading?'正在读取…':catalog.length?'选择录制文件':'暂无本机录制'}}</div>
             <template v-else>
-              <div class="bar"><button v-for="(title,key) in modes" :key="key" :class="{selected:mode===key}" @click="mode=key;draw()">{{title}}</button>
+              <div class="bar"><button v-for="(title,key) in modes" :key="key" :disabled="selected.channels.length<2&&(key==='xy'||key==='crt')" :class="{selected:mode===key}" @click="mode=key;draw()">{{title}}</button>
                 <span class="right">{{selected.rate.toLocaleString()}} Sa/s · {{selected.segments}} 段 · {{(selected.frames/selected.rate).toFixed(3)}} s · {{selected.unit}}</span>
               </div>
               <div class="bar">
@@ -270,6 +299,8 @@ onBeforeUnmount(()=>{
 </template>
 
 <style scoped>
+.collector-frame{position:fixed;inset:0;z-index:1250;overflow:auto;background:#0c111b;-webkit-app-region:no-drag}
+.collector-frame>:deep(.application){min-width:1040px}
 .scope-mask{position:fixed;inset:0;z-index:1200;background:#020a14b8;display:grid;place-items:center;-webkit-app-region:no-drag}
 .scope{display:flex;flex-direction:column;width:min(1380px,96vw);height:min(920px,94vh);background:#0b1928;border:1px solid #33506a;border-radius:12px;overflow:hidden;box-shadow:0 20px 60px #0008;font-size:13px;color:#dceafa;font-variant-numeric:tabular-nums}
 header,.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}

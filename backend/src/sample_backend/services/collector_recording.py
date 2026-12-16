@@ -53,20 +53,22 @@ def read_header(path, *, session=False):
 
 
 class CollectorRecording:
-    def __init__(self, path, scan_channel='X1', beam_channel='Y1', ttlb_channel='', *, session=False):
+    def __init__(self, path, scan_channel='X1', beam_channel='Y1', ttlb_channel='', *, session=False, physical_only=False):
         self.path = Path(path)
         self.values = None
         try:
             header = read_header(self.path, session=session)
             self.header = header
             channels = header.channels
-            if scan_channel == beam_channel or scan_channel not in channels or beam_channel not in channels:
+            if physical_only and (not session or len(channels)!=1):
+                raise ValueError('仅单通道时域回放可省略映射')
+            if not physical_only and (scan_channel == beam_channel or scan_channel not in channels or beam_channel not in channels):
                 raise ValueError('请选择录制文件中存在的两个不同通道作为 SCAN 和 BEAM')
             if ttlb_channel and (ttlb_channel not in channels or ttlb_channel in (scan_channel, beam_channel)):
                 raise ValueError('TTLB 必须是录制中独立于 SCAN、BEAM 的有效通道')
             self.ttlb_column = channels.index(ttlb_channel) if ttlb_channel else None
             self.rate, self.frames, self.start_index = header.rate, header.frames, header.start
-            self.columns = [channels.index(scan_channel), channels.index(beam_channel)]
+            self.columns = [0] if physical_only else [channels.index(scan_channel), channels.index(beam_channel)]
             self.values = np.memmap(self.path, dtype='<f4', mode='r', offset=HEADER.size,
                                     shape=(header.frames, len(channels)))
         except (OSError, struct.error) as exc:

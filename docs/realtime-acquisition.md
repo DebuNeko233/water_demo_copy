@@ -37,11 +37,13 @@ NORMAL 仍保留 4096 点独立窗口。随仓库提供的 zv_capture.exe 已使
 
 ## Windows 开发与打包
 
-默认使用仓库中 `backend/src/sample_backend/services/hantek` 的 Windows x64 组件。开发时拉取分支后重启后端。已打包的旧程序需要重新打包或替换同一目录下的五个文件，随包路径是 `resources/backend/runtime/Lib/site-packages/sample_backend/services/hantek`。构建验证会检查打包前后组件是否完整。USB 设备驱动仍需另行安装。
+默认使用仓库中 `backend/src/sample_backend/services/hantek` 的 Windows x64 组件。开发时拉取分支后重启后端。已打包的旧程序需要重新打包或替换同一目录下的两个 EXE 和四个 DLL，随包路径是 `resources/backend/runtime/Lib/site-packages/sample_backend/services/hantek`。构建验证会检查打包前后组件是否完整。USB 设备驱动仍需另行安装。
 
 预编译的 zv_capture.exe 取自项目的 HT6004BX_capture_update_win64 更新包，未签名，SHA-256 为 `2b6e4e6437deca0a3eeab5c7c81037d14363c657cf833a356329f2cda27c4086`。配套的 HTHardDll、HTSoftDll、HTDisplayDll 和 MeasDll 原样取自 [Wave Collector x64 SDK](https://github.com/DebuNeko233/wave_collector/tree/2fad4c67187a3e7ef5d45fa91eec97d3c449fc75/vendor/hantek)。厂商再分发许可尚待确认。
 
-如需从源码重编，使用 x64 MSVC 开发者终端。匹配的采集依赖为 [Wave Collector 2fad4c6](https://github.com/DebuNeko233/wave_collector/tree/2fad4c67187a3e7ef5d45fa91eec97d3c449fc75) 下的 native/src/hantek_device.h、native/src/capture_wait.h 和 vendor/hantek。源码构建直接引用本机检出的 SDK 头文件和导入库。只有厂商适配器和运行库进入可选组件，未引入第二个 Electron 窗口。以下示例假设两份仓库同级。
+[Wave Collector 2fad4c6](https://github.com/DebuNeko233/wave_collector/tree/2fad4c67187a3e7ef5d45fa91eec97d3c449fc75) 的示波组件和采集协议集成于 src/renderer/src/collector、src/shared 和 src/main/collector.ts。独立采集与离线工具使用 HT6004BX_capture_update_win64 更新包中的 zw_acq.exe，SHA-256 为 `cc9f7a19f05f2e4dc5e896d2cbfda4267836ae86cba8196846f4259db86eef47`。本机如需重编此文件，在配套 Wave Collector 仓库执行 `pnpm build:native`，将 resources/bin/zw_acq.exe 拷贝至上述 hantek 目录。共享预览继续使用监控接收的采样块，不再打开设备。
+
+如需从源码重编监控采集进程，使用 x64 MSVC 开发者终端。匹配的采集依赖为 [Wave Collector 2fad4c6](https://github.com/DebuNeko233/wave_collector/tree/2fad4c67187a3e7ef5d45fa91eec97d3c449fc75) 下的 native/src/hantek_device.h、native/src/capture_wait.h 和 vendor/hantek。源码构建直接引用本机检出的 SDK 头文件和导入库。只有厂商适配器和运行库进入可选组件，未引入第二个 Electron 窗口。以下示例假设两份仓库同级。
 
 ~~~powershell
 $env:ZEBO_COLLECTOR_ROOT = (Resolve-Path ..\wave_collector).Path

@@ -5,6 +5,7 @@ const reads = new Set([
 ])
 const writes = new Set([
   '/api/incidents/list', '/api/incidents/detail', '/api/incidents/view',
+  '/api/video/stop', '/api/recordings/preview',
   '/api/recordings/start', '/api/recordings/stop', '/api/recordings/status', '/api/recordings/list',
   '/api/recordings/open', '/api/recordings/view', '/api/recordings/export',
   '/api/users/setup', '/api/users/login', '/api/users/logout', '/api/users/operations',

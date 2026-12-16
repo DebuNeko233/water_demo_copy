@@ -21,6 +21,8 @@
     "test:scripts": "node --test"
   },
   "dependencies": {
+    "@element-plus/icons-vue": "^2.3.1",
+    "element-plus": "^2.10.4",
     "vue": "^3.5.44",
     "ws": "^8.22.0"
   },

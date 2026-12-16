@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { collectorOwnsDevice, registerCollector, stopCollector } from './collector'
 import { monitorRequestAllowed } from './monitor-api'
 import { BackendManager } from './backend-manager'
 import { EventStream } from './event-stream'
@@ -32,6 +33,7 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 function publishStatus(status: BackendStatus): void {
+  if(status==='offline'||status==='failed')void stopCollector()
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('backend:status', status)
   }
@@ -75,6 +77,11 @@ async function requireDeveloper(token: unknown): Promise<void> {
 }
 
 function registerIpc(): void {
+  let opening = 0
+  registerCollector(()=>mainWindow, checkSender, requireDeveloper, async token=>{
+    const info = await backend.request('POST','/api/recordings/status',{admin_token:token},token) as {hardware_connected:boolean}
+    return opening > 0 || info.hardware_connected !== false
+  })
   ipcMain.handle('backend:status', (event) => {
     checkSender(event)
     return backend.status
@@ -96,12 +103,24 @@ function registerIpc(): void {
     if (!/^[a-f0-9]{64}$/.test(key)) throw new Error('Development login unavailable')
     return backend.request('POST', '/api/users/dev-login', { key })
   })
-  ipcMain.handle('backend:request', (event, method: unknown, apiPath: unknown, body?: unknown, account?: string) => {
+  ipcMain.handle('backend:request', async (event, method: unknown, apiPath: unknown, body?: unknown, account?: string) => {
     checkSender(event)
     if ((method !== 'GET' && method !== 'POST') || typeof apiPath !== 'string' || !monitorRequestAllowed(method, apiPath)) {
       throw new Error('Invalid API request')
     }
-    return backend.request(method, apiPath, body, account)
+    const connecting = apiPath === '/api/waveform/open' || apiPath === '/api/video/snapshot'
+    if (connecting && collectorOwnsDevice()) throw new Error('请先停止 Wave Collector 采集')
+    if (connecting) opening++
+    try {
+      const response = await backend.request(method, apiPath, body, account)
+      if (apiPath === '/api/users/logout') await stopCollector()
+      return response
+    } catch(error) {
+      if(String(error).includes('LOGIN_REQUIRED'))await stopCollector()
+      throw error
+    } finally {
+      if (connecting) opening--
+    }
   })
   ipcMain.handle('system:select-file', async (event, token?: unknown) => {
     checkSender(event)
@@ -218,7 +237,9 @@ function createWindow(show = true): BrowserWindow {
     void mainWindow.loadFile(path.join(mainDirectory, '../renderer/index.html'))
   }
   const createdWindow = mainWindow
-  mainWindow.on('closed', () => { mainWindow = null })
+  mainWindow.webContents.on('render-process-gone',()=>{void stopCollector()})
+  mainWindow.webContents.on('did-start-loading',()=>{void stopCollector()})
+  mainWindow.on('closed', () => { mainWindow = null; void stopCollector() })
   return createdWindow
 }
 
@@ -239,7 +260,7 @@ app.on('before-quit', (event) => {
   event.preventDefault()
   closing = true
   stream.stop()
-  void backend.stop().finally(() => {
+  void Promise.allSettled([stopCollector(),backend.stop()]).finally(() => {
     allowQuit = true
     app.quit()
   })

@@ -288,6 +288,9 @@ def test_permissions_live_playback_and_logout(tmp_path, monkeypatch):
         post('video/detection/start', session_id=sid)
         for _ in range(3):
             post('video/next', session_id=sid)
+        frame = call('preview', session_id=sid)
+        assert frame['mask'] == 3 and frame['mapping'] == ['X1', 'Y1', '']
+        assert len(base64.b64decode(frame['values'])) > 0
         post('video/detection/stop', session_id=sid)
         assert call('status')['state'] == 'recording'
         post('video/detection/start', session_id=sid)
@@ -310,6 +313,7 @@ def test_permissions_live_playback_and_logout(tmp_path, monkeypatch):
         sup = post('users/login', username='supervisor', password='test-supervisor')['admin_token']
         for route, body in [
             ('status', {}),
+            ('preview', {'session_id': sid}),
             ('list', {}),
             ('start', {'session_id': sid}),
             ('stop', {'id': key}),
@@ -433,3 +437,52 @@ def test_interrupted_segment_never_publishes(tmp_path, monkeypatch):
     assert finished(hub)['reason'] == 'write_failed'
     assert not (tmp_path / key / 'metadata.json').exists()
     assert reader.take(0)[0].sequence == 0
+
+
+def test_shared_preview_is_non_consuming_and_does_not_replay_offline_blocks(tmp_path):
+    hub = RecordingHub(tmp_path)
+    reader = Acquisition(VideoSourceSettings(
+        kind='hantek', scan_channel='X2', beam_channel='X1', ttlb_channel='Y2'))
+    hub.attach(reader)
+    assert hub.status()['hardware_connected']
+    assert hub.latest(reader, 0) is None
+    hub.start(reader, False)
+    block = chunk(0, cols=3)
+    hub.offer(reader, block)
+    snap = hub.latest(reader, 0)
+    assert snap['mask'] == 13 and snap['mapping'] == ['X2', 'X1', 'Y2']
+    assert snap['values'] is block.samples and not snap['values'].flags.writeable
+    assert hub.latest(reader, snap['serial']) is None
+    assert hub.latest(reader, 0)['values'] is block.samples
+    hub.stop(hub.status()['id'])
+    key = finished(hub)['id']
+    lib = PlaybackLibrary(tmp_path)
+    handle = lib.open(key, None)['handle']
+    assert lib.read(handle, 0, 300)[0].tobytes() == snap['values'].tobytes()
+    reader.offline = True
+    assert hub.latest(reader, 0) == {'offline': True}
+    reader.offline = False
+    reader.restarts += 1
+    assert hub.latest(reader, 0) is None
+    hub.detach(reader)
+    assert not hub.status()['hardware_connected']
+    with pytest.raises(ValueError):
+        hub.latest(reader, 0)
+
+
+def test_collector_single_channel_time_review_keeps_detector_strict(tmp_path):
+    from sample_backend.services.collector_recording import HEADER, CollectorRecording
+    path = tmp_path / 'part_0001.zwraw'
+    samples = np.arange(1000, dtype='<f4')
+    path.write_bytes(HEADER.pack(b'ZWRAW01\0', 1, 8, 1, 1, 20000, 0, len(samples), 42, b'') + samples.tobytes())
+    manifest = tmp_path / 'metadata.json'
+    manifest.write_text(json.dumps(dict(format='zwraw-v1', actual_rate_hz=20000, channel_mask=8,
+        segments=[dict(file=path.name, frames=len(samples), start_index=0)])))
+    (tmp_path / 'crt_display_settings.json').write_text(json.dumps(
+        dict(format='nv6200a-crt-display-v1', xChannel=0, yChannel=1)))
+    lib = PlaybackLibrary(tmp_path)
+    rec = lib.open(None, str(manifest), physical=True)
+    assert rec['channels'] == ['Y2'] and rec['y'] == rec['ttl'] == ''
+    assert np.array_equal(lib.read(rec['handle'], 0, len(samples))[0][:, 0], samples)
+    with pytest.raises(ValueError):
+        CollectorRecording(path)

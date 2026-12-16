@@ -265,6 +265,13 @@ class PythonVideoStream:
                 return dict(self._live_packet, display=self._display.live(self._cap, time.monotonic()))
             return self._next_file_locked(req)
 
+    def preview_recording(self, sid, after):
+        with self._lock:
+            self._verify(sid)
+            if self._recorder is None or not isinstance(self._cap, LiveWaveCapture):
+                raise ValueError('没有实时采集')
+            return self._recorder.latest(self._cap.reader, after)
+
     def start_recording(self, sid, pre):
         with self._lock:
             self._verify(sid)

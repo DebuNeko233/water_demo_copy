@@ -49,7 +49,7 @@ test('recording controls require the developer UI and use fixed IPC and POST end
   const tools = read('src/renderer/src/components/RecordingTools.vue')
   assert.match(monitor, /<RecordingTools v-if="isAdmin"/)
   assert.doesNotMatch(tools, /setWaveDetection|openWaveVideo|saveVideoSource|saveWaveProfile/)
-  for (const verb of ['start','stop','status','list','open','view','export']) {
+  for (const verb of ['start','stop','status','preview','list','open','view','export']) {
     assert.ok(allowed('POST', '/api/recordings/'+verb))
     assert.ok(!allowed('GET', '/api/recordings/'+verb))
   }

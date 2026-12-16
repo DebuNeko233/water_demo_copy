@@ -19,6 +19,7 @@ class RecordingHub:
         self.root = root
         self.cv = Condition()
         self.reader = self.worker = None
+        self.serial = 0
         self.recent = deque(maxlen=64)
         self.pending = deque()
         self.capacity = capacity
@@ -65,6 +66,7 @@ class RecordingHub:
                 self.recent.clear()
                 self._finish('rate_changed')
             self.recent.append(item)
+            self.serial += 1
             if self.info['state'] != 'recording':
                 return
             if len(self.pending) >= self.capacity:
@@ -72,6 +74,25 @@ class RecordingHub:
                 return
             self.pending.append(item)
             self.cv.notify()
+
+    def latest(self, reader, after):
+        """只借用最新的只读块。显示不消费检测或录制队列。"""
+        with self.cv:
+            if reader is not self.reader or reader.stop.is_set():
+                raise ValueError('实时来源已变化')
+            if reader.offline:
+                return {'offline': True}
+            if not self.recent or self.serial == after:
+                return None
+            block, epoch = self.recent[-1]
+            if epoch != reader.restarts:
+                return None
+            source = reader.source
+            mapping = [source.scan_channel, source.beam_channel, source.ttlb_channel]
+            return dict(serial=self.serial, mask=reader.mask, epoch=epoch,
+                        mapping=mapping if reader.hardware else ['X1', 'Y1', ''],
+                        hardware=reader.hardware, rate=block.rate, start=block.start,
+                        values=block.samples)
 
     def start(self, reader, pre):
         with self.cv:
@@ -116,6 +137,7 @@ class RecordingHub:
         with self.cv:
             return dict(
                 self.info,
+                hardware_connected=self.reader is not None and self.reader.source.kind == 'hantek',
                 queued=len(self.pending),
                 capacity=self.capacity,
                 disconnected=self._disconnected() and self.info['state'] == 'recording',

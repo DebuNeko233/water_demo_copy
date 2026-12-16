@@ -32,7 +32,9 @@ class RecordingSession:
             self.root = cache.with_suffix('.session')
         self.index = self.single = None
         self.metadata = {}
-        self.roles = (source.scan_channel, source.beam_channel, source.ttlb_channel)
+        # 单通道只允许在外部时域回放中读取，不可作为检测来源。
+        self.physical_only = source is None and external
+        self.roles = () if self.physical_only else (source.scan_channel, source.beam_channel, source.ttlb_channel)
         manifest = self.root/'metadata.json'
         if manifest.exists():
             self.metadata = _json(manifest)
@@ -50,7 +52,7 @@ class RecordingSession:
         self.starts = [h.start for _, h in self.parts]
         self.rate, self.start_index = header.rate, header.start
         try:
-            first = CollectorRecording(self.parts[0][0], *self.roles, session=True)
+            first = CollectorRecording(self.parts[0][0], *self.roles, session=True, physical_only=self.physical_only)
             self.columns, self.ttlb_column = first.columns, first.ttlb_column
             if len(self.parts) == 1:
                 self.single = first
@@ -86,7 +88,7 @@ class RecordingSession:
         pos, stop = self.start_index + lo, self.start_index + hi
         while pos < stop:
             path, h = self.parts[bisect_right(self.starts, pos)-1]
-            part = self.single or CollectorRecording(path, *self.roles, session=True)
+            part = self.single or CollectorRecording(path, *self.roles, session=True, physical_only=self.physical_only)
             try:
                 if part.header != h:
                     raise ValueError('录制分段已变化，请重新导入')

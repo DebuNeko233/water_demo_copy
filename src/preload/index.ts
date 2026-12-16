@@ -4,7 +4,31 @@ import type { BackendEvent, BackendStatus, DesktopBridge } from '../shared/bridg
 // 只把经过明确设计的白名单方法提供给 Vue，不暴露原始 ipcRenderer。
 let account: string | undefined
 let expired: (()=>void) | undefined
+// 采集命令只允许经已登录的开发者会话发送，渲染器不能指定子程序路径。
+const collectorCall = (action: string,...args:unknown[]) =>
+  ipcRenderer.invoke('collector:'+action,account,...args)
 const desktop: DesktopBridge = {
+  collector: {
+    chooseDirectory:()=>collectorCall('directory'),
+    chooseInput:directory=>collectorCall('input',directory),
+    chooseReplay:()=>collectorCall('replay-file'),
+    status:()=>collectorCall('status'),
+    capabilities:(source,mask)=>collectorCall('capabilities',source,mask),
+    record:cfg=>collectorCall('record',cfg),
+    display:cfg=>collectorCall('display',cfg),
+    stop:()=>collectorCall('stop'),
+    updateCrt:cfg=>collectorCall('crt-update',cfg),
+    exportCsv:cfg=>collectorCall('export',cfg),
+    replay:cfg=>collectorCall('replay',cfg),
+    onEvent(callback){
+      const handler=(_:Electron.IpcRendererEvent,data:import('../shared/collector').AcqEvent)=>{
+        try { if(account)callback(data) }
+        finally { if (data.transport_id)ipcRenderer.send('collector:ack',data.transport_id) }
+      }
+      ipcRenderer.on('collector:event',handler)
+      return ()=>ipcRenderer.removeListener('collector:event',handler)
+    }
+  },
   backend: {
     onSessionEnded(listener) {
       expired=listener

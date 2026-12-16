@@ -11,6 +11,7 @@ export interface RecorderStatus {
   reason: string
   native: boolean
   disconnected: boolean
+  hardware_connected: boolean
 }
 export interface RecordingItem {
   id: string
@@ -42,7 +43,18 @@ export interface ScopeFrame {
   breaks: number
   triggers: number|null
 }
+export interface MonitorBlock {
+  serial:number
+  hardware:boolean
+  mask:number
+  epoch:number
+  mapping:[string,string,string]
+  rate:number
+  start:number
+  values:string
+}
 interface Responses {
+  preview: MonitorBlock | {offline:true} | null
   start: RecorderStatus
   stop: RecorderStatus
   status: RecorderStatus

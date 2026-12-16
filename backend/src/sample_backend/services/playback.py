@@ -68,7 +68,9 @@ class PlaybackLibrary:
                 )
         return sorted(entries, key=lambda r: r['created'], reverse=True)
 
-    def open(self, key, selected):
+    def open(self, key, selected, *, physical=False):
+        if physical and (key or not selected or Path(selected).name.lower() != 'metadata.json'):
+            raise ValueError('按物理通道回看需要外部录制清单')
         if bool(key) == bool(selected):
             raise ValueError('请选择一个录制')
         if key:
@@ -86,20 +88,18 @@ class PlaybackLibrary:
         ):
             if not path.with_name('metadata.json').is_file():
                 raise ValueError('本机录制尚未发布清单')
-        file, info = inspect_recording(str(path))
+        file, info = inspect_recording(str(path), manual=physical)
         whole = info['part'] == '*'
         if whole and path.suffix.lower() == '.zwraw':
             # 整次回放须监测清单本身的变更，不能只监测最初点击的分段。
             path = path.with_name('metadata.json')
         channels = info['channels']
-        if len(channels) < 2:
-            raise ValueError('回放需要至少两个通道')
         mapping = info['mapping'] or {
             'scan_channel': channels[0],
-            'beam_channel': channels[1],
+            'beam_channel': channels[1] if len(channels)>1 else '',
             'ttlb_channel': '',
         }
-        source = VideoSourceSettings(kind='csv', **mapping)
+        source = VideoSourceSettings(kind='csv', **mapping) if len(channels)>1 else None
         manifest = path if whole else None
         with closing(RecordingSession(file, source, manifest=manifest, external=True)) as rec:
             demo = rec.metadata.get('source') == 'live_demo'
@@ -124,9 +124,9 @@ class PlaybackLibrary:
                 'channels': channels,
                 'segments': len(rec.parts),
                 'unit': 'a.u.' if demo else 'V',
-                'x': source.scan_channel,
-                'y': source.beam_channel,
-                'ttl': source.ttlb_channel,
+                'x': mapping['scan_channel'],
+                'y': mapping['beam_channel'],
+                'ttl': mapping['ttlb_channel'],
                 'complete': rec.metadata.get('complete'),
                 'indexed': rec.index is not None,
                 'independent': not demo,

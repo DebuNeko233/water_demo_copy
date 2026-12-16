@@ -72,8 +72,9 @@ for name in modules:
             name + ' unexpectedly loaded from external Python: ' + str(resolved)
         )
 # 检查独立运行时和打包后的组件目录，无需连接示波器。
-from sample_backend.services.acquisition import check_capture
+from sample_backend.services.acquisition import DRIVER, check_capture
 check_capture()
+assert DRIVER.with_name('zw_acq.exe').is_file(), 'Missing Wave Collector worker'
 import numpy as np
 import cv2
 for extension, codec in (('.avi', 'MJPG'), ('.mp4', 'mp4v')):

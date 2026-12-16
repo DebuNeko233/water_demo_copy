@@ -1,5 +1,6 @@
 """开发者录制与复核接口。所有文件输出由后端生成，不接受客户端写入路径。"""
 
+from base64 import b64encode
 from contextlib import contextmanager
 from typing import Literal
 
@@ -24,11 +25,17 @@ class Start(Developer):
     pre: bool = True
 
 
+class Preview(Developer):
+    session_id: str = Field(min_length=1, max_length=64)
+    after: int = Field(default=0, ge=0, lt=2**53)
+
+
 class Stop(Developer):
     id: str = Field(pattern='^[a-f0-9]{32}$')
 
 
 class Open(Developer):
+    physical: bool = False
     id: str | None = Field(default=None, pattern='^[a-f0-9]{32}$')
     selected: str | None = Field(default=None, min_length=1, max_length=4096)
 
@@ -69,6 +76,16 @@ def authorized(req, request, *, heavy=False):
         raise HTTPException(422, '请检查实时会话、录制完整性、通道和样点区间') from exc
 
 
+@router.post('/preview')
+def preview(req: Preview, request: Request):
+    with authorized(req, request) as app:
+        result = app.wave_stream.preview_recording(req.session_id, req.after)
+        if result and 'values' in result:
+            # 在采集和会话锁外编码，保留物理通道顺序、原始 float32 及触发边界。
+            result['values'] = b64encode(result['values'].astype('<f4', copy=False).tobytes()).decode('ascii')
+        return result
+
+
 @router.post('/start')
 def start(req: Start, request: Request):
     with authorized(req, request) as app:
@@ -98,7 +115,7 @@ def catalog(req: Developer, request: Request):
 @router.post('/open')
 def open_recording(req: Open, request: Request):
     with authorized(req, request, heavy=True) as app:
-        return app.playback.open(req.id, req.selected)
+        return app.playback.open(req.id, req.selected, physical=req.physical)
 
 
 @router.post('/view')

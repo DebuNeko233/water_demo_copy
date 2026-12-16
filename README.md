@@ -1,6 +1,7 @@
 # ZeboVision 注入机波形检测系统
 [监测系统整体架构](docs/monitor-architecture.md) · [分阶段实施方案](docs/monitor-roadmap.md) · [当前进度](docs/current-status.md)
 
+开发者从“录制与回放 → [Wave Collector](docs/recording-playback.md)”进入示波和分割工具。实时检测时默认读取当前采集，使用独立采集可单独调整硬件和分段参数。更新依赖后用 `pnpm install`、`pnpm dev` 启动。
 
 基于 Electron + Vue 3 + TypeScript + Python FastAPI + OpenCV 的桌面应用。保留原来的单一主界面、七区域标定和检测流程，支持在系统设置中选择实时采集、模拟 SCAN/BEAM、CSV 和 ZWRAW 录制。查看[数值绘图与测试样例](docs/scope-data.md)。
 
