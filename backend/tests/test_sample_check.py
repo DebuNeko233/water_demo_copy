@@ -178,7 +178,7 @@ def test_recording_gap_is_not_changeover(request):
         for _ in range(5):
             packet = post(c, 'video/next', session_id=sid, batch_frames=6)
         result = packet['result']
-        assert result['reason'] == 'ACQUISITION_CONTINUITY_UNVERIFIED'
+        assert result['continuity_unverified'] and result['reason'] == 'RAW_INVALID'
         assert result['raw_check']['quality'] == 'trigger_gap'
         assert result['status'] == 'UNKNOWN'
 
@@ -221,3 +221,99 @@ def test_sample_changeover_not_resumed_after_gap():
         result = engine.feed(pipe, pipe.summarize(pipe.window(i)))
     assert result['phase'] == 'standby'
     assert result['baseline_s'] == 0
+
+
+def test_indexed_recording_reports_and_archives_confirmed_ng(tmp_path, monkeypatch):
+    import json
+    from sample_backend.services.collector_recording import HEADER
+    monkeypatch.setenv('APP_DATA_DIR', str(tmp_path/'app'))
+    monkeypatch.delenv('ZV_INCIDENT_ARCHIVE', raising=False)
+    # 一次异常横跨文件边界。物理列为 BEAM、TTLB、SCAN，测试归档映射。
+    data = generate('normal', 42, 9, 10000)
+    data[30000:50000, 2] -= .18
+    samples = np.column_stack((data[:, 2], np.zeros(len(data)), data[:, 1])).astype('<f4')
+    parts = []
+    for n, (a, b) in enumerate(((0, 45123), (45123, len(data))), 1):
+        name = f'part_{n:04d}.zwraw'
+        head = HEADER.pack(b'ZWRAW01\0', 1, 7, 3, 1, 10000., a, b-a, 0, bytes(8))
+        (tmp_path/name).write_bytes(head + samples[a:b].tobytes())
+        parts.append(dict(file=name, start_index=a, frames=b-a))
+    meta = dict(format='zwraw-v1', channel_names=['BEAM', 'TTLB', 'SCAN'], channel_mask=7,
+                actual_rate_hz=10000, total_frames=len(data), segments=parts)
+    (tmp_path/'metadata.json').write_text(json.dumps(meta))
+    index = np.array([(i, 1000, i//10) for i in range(0, len(data), 1000)], dtype='<u8')
+    (tmp_path/'capture_index.bin').write_bytes(b'ZWIDX01\0' + index.tobytes())
+    with TestClient(create_app()) as c:
+        token = post(c, 'users/setup', password='RawChecks-test-2026')['admin_token']
+        post(c, 'video/source/save', admin_token=token, source={'kind': 'csv'},
+             csv_path=str(tmp_path/name))
+        post(c, 'waveform/profile/save', admin_token=token, profile={'layout': asdict(LAYOUT)})
+        opened = post(c, 'waveform/open', detecting=True)
+        results = [opened['frame']['result']]
+        while len(results) < 270:
+            packet = post(c, 'video/next', session_id=opened['session_id'], batch_frames=6)
+            assert not packet['ended']
+            results.extend([*packet['samples'], packet['result']])
+        assert all(r['continuity_unverified'] and r['status'] == r['raw_check']['status']
+                   for r in results)
+        assert results[90]['status'] == results[-1]['status'] == 'OK'
+        alarms = [r for r in results if r['status'] == 'NG']
+        assert alarms and all(r['triggered_algorithms'] == ['raw_check'] for r in alarms)
+        assert alarms[-1]['abnormal_run_s'] >= 1
+        c.app.state.incidents.jobs.join()
+        page = post(c, 'incidents/list', admin_token=token)
+        assert not page['failed']
+        event, = page['rows']
+        assert event['outcome'] == 'recovered' and event['evidence'] == 'complete'
+        query = dict(admin_token=token, id=event['id'])
+        detail = post(c, 'incidents/detail', **query)
+        assert detail['continuity_unverified'] and detail['wave']['geometry'] == [40000, 50000]
+        for offset in [0, 5123, 9999]:
+            v = post(c, 'incidents/view', **query, start=offset, count=10, cursor=0, mode='split')
+            assert v['sample'] == 40000 + offset
+            np.testing.assert_allclose([v['scan'], v['beam']], data[40000+offset, 1:])
+
+
+def test_hardware_confirmed_window_archives_once_and_gap_resets(tmp_path):
+    import time
+    from sample_backend.services.incident_store import IncidentStore
+    from sample_backend.services.video_stream import PythonVideoStream
+    from sample_backend.services.waveform_detection import WaveformDetector
+    store = IncidentStore(tmp_path/'incidents')
+    stream = PythonVideoStream(incidents=store)
+    cfg = WaveProfile(layout=LAYOUT).settings
+    cap = LiveWaveCapture(VideoSourceSettings(kind='hantek', scan_channel='Y1',
+                                             beam_channel='X1', ttlb_channel='X2'), start=False)
+    cap.trace_enabled = False
+    stream._source_kind = 'hantek'
+    stream._live_started = time.monotonic()
+    stream._cap = cap
+    stream._detector = WaveformDetector(LAYOUT, cfg)
+    stream._sample_stream = SampleStream(cfg.raw_check)
+    data = generate('normal', 42, 7, 10000)
+    data[30000:60000, 2] -= .2
+    samples = np.column_stack((data[:, 2], data[:, 1], np.zeros(len(data)))).astype('<f4')
+
+    def step(i):
+        chunk = Chunk(i, i*1000, 10000, samples[i*1000:(i+1)*1000], i*100, time.monotonic())
+        cap.accept(chunk, cap.reader.stats())
+        return stream._next_locked(with_preview=False, received=True)['result']
+
+    try:
+        results = [step(i) for i in range(61)]
+        assert results[20]['status'] == 'OK'
+        assert results[50]['status'] == results[60]['status'] == 'NG'
+        assert results[60]['abnormal_run_s'] == 1
+        gap = step(62)
+        assert gap['status'] == 'UNKNOWN' and gap['reason'] == 'ACQUISITION_GAP'
+        assert step(63)['status'] == 'WARMUP'
+        store.jobs.join()
+        event, = store.page(None, 5)['rows']
+        assert event['outcome'] == 'interrupted' and event['evidence'] == 'complete'
+        view = store.view(event['id'], 0, 10000, 'split', 20)
+        assert view['sample'] == 40020 and view['count'] == 10000
+        np.testing.assert_allclose([view['scan'], view['beam']], data[40020, 1:])
+        assert not store.failed
+    finally:
+        stream.close()
+        store.shutdown()

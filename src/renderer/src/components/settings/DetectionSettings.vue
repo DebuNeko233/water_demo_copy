@@ -34,7 +34,7 @@ const deciding = computed(()=>props.algorithms.filter(a=>s.value.algorithm_modes
       </div>
       <small v-if="s.raw_check.mode==='decide'">SCAN / BEAM 直接判定，七区只展示。</small>
       <small v-else>七区负责判定。原始波形{{s.raw_check.mode==='observe'?'仅观察':'已停用'}}。</small>
-      <p class="warn" v-if="unverified">采集连续性未验证，观测窗结果仅供复核。</p>
+      <p class="warn" v-if="unverified">采集连续性未验证，结果仅覆盖已采窗口。</p>
     </section>
     <section>
       <h3>七区判定 <small>{{deciding}} / {{algorithms.length}} 参与判定</small></h3>

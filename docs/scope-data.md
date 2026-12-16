@@ -19,4 +19,4 @@
 python tools/make_zwraw_samples.py /path/to/wave_demo_stability/samples /path/to/output
 ```
 
-每组 10 秒，10 kSa/s。选择 metadata.json 或同目录 part_0001.zwraw。CH1 为 SCAN，CH2 为 BEAM，CH3 为 TTLB，低于 0.2 V 有效。合成门控和触发索引用于测试跨触发连线。不能从触发间隔推断硬件无死区，独立触发总状态保留 UNKNOWN，原始波形观测结果可在诊断明细查看。用 continuous.csv 在原始波形参与判定模式下核对总状态。样例及软件测量不能替代现场设备验收。
+每组 10 秒，10 kSa/s。选择 metadata.json 或同目录 part_0001.zwraw。CH1 为 SCAN，CH2 为 BEAM，CH3 为 TTLB，低于 0.2 V 有效。合成门控和触发索引用于测试跨触发连线。不能从触发间隔推断硬件无死区，独立触发的原始主判定结果只覆盖已采窗口。用 continuous.csv 在原始波形参与判定模式下核对总状态。样例及软件测量不能替代现场设备验收。

@@ -82,7 +82,9 @@ def test_import_replay_restart_reject_and_cleanup(tmp_path, monkeypatch):
         assert client.post('/api/waveform/profile/save', json={'admin_token': token, 'profile': profile}).status_code == 200
         frame = client.post('/api/waveform/open', json={'detecting': True}).json()
         assert frame['duration_s'] == 2 and frame['frame']['display']['batches']
-        assert frame['frame']['result']['reason'] == 'ACQUISITION_CONTINUITY_UNVERIFIED'
+        result = frame['frame']['result']
+        assert result['continuity_unverified'] and result['status'] == 'UNKNOWN'
+        assert result['raw_check']['quality'] == 'missing_index'
         assert client.post('/api/video/source/save', json={**req, 'csv_path': str(tmp_path / 'absent.zwraw')}).status_code == 422
         assert client.post('/api/video/source/config', json={'admin_token': token}).json() == source
         assert client.post('/api/video/source/save', json={**req, 'source': {**source, 'scan_channel': 'X2'}, 'csv_path': None}).status_code == 422

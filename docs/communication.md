@@ -176,7 +176,7 @@ Vue 组件
 
 - POST `/api/video/snapshot` 新增 `auto_calibration`。成功时包含标准七区 `layout` 和以原图像素计的 `height_anchor: [top_y, baseline_y]`，不可用时为 null。读取快照不会写配置。
 - POST `/api/waveform/profile/save` 在 `profile.settings.height_anchor` 保存锚点，例为 `[91,389]`。缺省或 null 表示固定框。自动标定可同时保存水平中心 `profile.settings.center_anchor`，用于保留手动调整的横向偏移。旧自动标定未保存该字段时以布局中心为准。自动标定需要合法区域7和图像内至少相隔24像素的两个锚点。
-- 检测结果中的 `tracked_bounds` 为当前顶部、基线行。预览与检测均返回 `active_rows`（区域1–6实际顶部、分界和底部行）和 `active_center_x`（实际中心列）。不可用时为 null。定位失败返回 `HEIGHT_UNAVAILABLE`，不输出可学习的轮廓特征。基线越界或采集连续性未验证时保留原有优先级。
+- 检测结果中的 `tracked_bounds` 为当前顶部、基线行。预览与检测均返回 `active_rows`（区域1–6实际顶部、分界和底部行）和 `active_center_x`（实际中心列）。不可用时为 null。定位失败返回 `HEIGHT_UNAVAILABLE`，不输出可学习的轮廓特征。连续性提示独立于判定结果。
 - 数据来源设置的 `ttlb_channel` 为空字符串时关闭门控。原生 ZWRAW 可选 X1、Y1、X2、Y2，映射物理 CH1–CH4，必须存在且与 SCAN、BEAM 不同，低于 0.2 V 有效。更换门控通道会使旧参考失效。
 
 ## Wave Collector 录制元数据
@@ -250,6 +250,8 @@ POST /api/waveform/acquisition/status 请求体为 {"session_id":"wave-…"}。�
 | queue_ms、processing_ms | 从接收到开始消费、从接收到分析完成的毫秒数。显示端另记帧请求与解码耗时，两者不代表采样到屏幕的端到端测量 |
 | queued、capacity、dropped、gaps、restarts、offline | 排队块数、容量、丢块、断点、重试次数、断线状态 |
 | quality | 正常可用时为空。等待为 ACQUISITION_WAITING，离线为 ACQUISITION_OFFLINE，缺口为 ACQUISITION_GAP，窗口未满为 ACQUISITION_FILLING，触发连续性未证实为 ACQUISITION_CONTINUITY_UNVERIFIED。停检显示 PAUSED |
+
+帧结果的 `continuity_unverified` 标记独立触发或采集端导入数据。该标记不覆盖 `status`、`reason`、异常计时或归档。结果导出包含此类数据时，追加同名 CSV 列。真实缺口 ACQUISITION_GAP 会重置检测历史。
 
 采集程序到后端的私有管道使用小端 48 字节头（Python struct 格式 <4sIIIQQQd）。依次为 ZVB1、版本 1、物理通道位掩码、行数、序号、起始样点、主机完成 Unix 毫秒、实际 Sa/s，随后按通道位从低到高交错排列 float32 伏特。详见[实施与验证](realtime-acquisition.md)。
 

@@ -44,3 +44,14 @@ test('raw windows keep host boundaries and multiple decisions even when the prim
   assert.equal(row[header.indexOf('raw_status')],'WARMUP;NG')
   assert.equal(row[header.indexOf('status')],'UNKNOWN')
 })
+
+test('independent trigger exports preserve both the verdict and the continuity flag',()=>{
+  const frame={time_s:5,frame_index:150,status:'NG',entropy:Array(6).fill(null),
+    symmetry:Array(3).fill(null),abnormal_run_s:1,bad_regions:[],bad_pairs:[],invalid_regions:[],
+    continuity_unverified:true,reason:'RAW_MEASURING'}
+  const [header,row]=waveformCSV([frame]).split('\r\n').map(line=>line.split(','))
+  assert.equal(row.length,header.length)
+  assert.equal(row[header.indexOf('status')],'NG')
+  assert.equal(row[header.indexOf('continuity_unverified')],'true')
+  assert.equal(row[header.indexOf('abnormal_run_s')],'1.000000')
+})

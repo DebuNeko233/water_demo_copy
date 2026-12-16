@@ -69,11 +69,8 @@ class DisplayWindow:
         reset = self.last is None or not lo <= self.last <= hi
         if reset:
             self.join = False
-            meta = pipe.recording.metadata if pipe.recording else {}
-            gaps = meta.get('break_offsets', [])
-            if not isinstance(gaps, list) or not all(type(n) is int and 0 <= n < 2**63 for n in gaps):
-                raise ValueError('录制断点无效')
-            self.gaps = np.asarray(sorted(gaps), dtype=np.int64)
+            gaps = getattr(pipe.recording, 'break_offsets', ())
+            self.gaps = np.asarray(gaps, dtype=np.int64)
         start = lo if reset else self.last
         batches = []
         # 首次/跳转时拆成短段，后续可按时间移除过期的余辉。

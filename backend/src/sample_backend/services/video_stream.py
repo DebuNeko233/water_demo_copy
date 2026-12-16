@@ -387,12 +387,13 @@ class PythonVideoStream:
         data = None
         summary = getattr(self._cap, 'summary', None)
         realtime = isinstance(self._cap, LiveWaveCapture)
-        quality = self._cap.quality if realtime else ''
+        quality = cap.quality
         sample_stream = self._sample_stream
-        if quality and quality not in ('ACQUISITION_CONTINUITY_UNVERIFIED','ACQUISITION_FILLING'):
-            if sample_stream:
+        # 独立触发限制结论的覆盖范围，不否决已经采到的观测窗。
+        blocking = quality if quality != 'ACQUISITION_CONTINUITY_UNVERIFIED' else ''
+        if blocking:
+            if sample_stream and blocking != 'ACQUISITION_FILLING':
                 sample_stream.reset()
-        if quality:
             self._detector.reset()
             self._history.clear()
         if self._detecting:
@@ -413,10 +414,6 @@ class PythonVideoStream:
                         summary['geometry_updated'] = True
                     else:
                         data = self._detector.process(None, t, trace_mask=cap.empty_mask)
-                    if quality or getattr(self._cap, 'continuity_unverified', False):
-                        data.update(status='UNKNOWN', reason=quality or 'ACQUISITION_CONTINUITY_UNVERIFIED',
-                                    abnormal_run_s=0.0)
-                        self._detector.reset()
                 except ValueError as exc:
                     raise InvalidFrame(str(exc)) from exc
                 self._history.append({'time_s': t, 'entropy': data['entropy'],
@@ -425,13 +422,13 @@ class PythonVideoStream:
                     self._history.popleft()
             if summary:
                 data['signal'] = summary
-                if sample_stream and quality in ('','ACQUISITION_CONTINUITY_UNVERIFIED','ACQUISITION_FILLING'):
-                    sample_stream.apply(data, self._cap.pipeline, summary, realtime)
-                    # 主机时间仅供分窗。独立触发无法证明采集持续，结果只供复核。
-                    if quality or self._cap.continuity_unverified:
-                        data.update(status='UNKNOWN', reason=quality or 'ACQUISITION_CONTINUITY_UNVERIFIED',
-                                    triggered_algorithms=[], abnormal_run_s=0.0)
-        self._live_overlay_result = data
+                if sample_stream and blocking in ('', 'ACQUISITION_FILLING'):
+                    sample_stream.apply(data, cap.pipeline, summary, realtime)
+            if blocking:
+                data.update(status='UNKNOWN', reason=blocking,
+                            triggered_algorithms=[], abnormal_run_s=0.0)
+                self._detector.reset()
+        self._live_overlay_result = None if blocking else data
         result = (dict(data) if data is not None else {
             'role_detection': self._detector.settings.role_detection,
             'role_scores': [None]*6, 'role_features': None,
@@ -448,6 +445,7 @@ class PythonVideoStream:
                                      cap.pipeline.trace, self._detector.settings.center_anchor)
             result.update(active_geometry(tracked))
         result.update(session_id=self._id, frame_index=index,
+                      continuity_unverified=cap.continuity_unverified,
                       history_ready=result['status'] not in ('WARMUP', 'UNKNOWN', 'PAUSED'),
                       history=list(self._history))
         analyzed = time.perf_counter()

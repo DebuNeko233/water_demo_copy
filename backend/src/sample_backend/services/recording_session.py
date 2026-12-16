@@ -36,6 +36,10 @@ class RecordingSession:
         manifest = self.root/'metadata.json'
         if manifest.exists():
             self.metadata = _json(manifest)
+        gaps = self.metadata.get('break_offsets', [])
+        if not isinstance(gaps, list) or not all(type(n) is int and 0 <= n < 2**63 for n in gaps):
+            raise ValueError('录制断点无效')
+        self.break_offsets = sorted(gaps)
         if not whole and cache.is_file():
             self.parts = [(cache, read_header(cache))]
             self.frames = self.parts[0][1].frames

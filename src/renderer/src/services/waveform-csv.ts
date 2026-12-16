@@ -10,9 +10,10 @@ export function waveformCSV(records: WaveResult[]): string {
   const rawFields = ['start','stop','first_sample','end_sample','phase','quality','hit','status',
     'depression','notch','imbalance','flank','multi_hit','nest_score','drop_v','span_change','speed_change'] as const
   const raw = records.some(x=>x.raw_check)
+  const flagged = records.some(x=>x.continuity_unverified)
   const columns = ['frame', 'time_s', 'status', ...[1,2,3,4,5,6].map(n=>'entropy_'+n),
     'symmetry_12','symmetry_34','symmetry_56','baseline_configured','baseline_pixels','baseline_bad', 'abnormal_run_s',
-    'bad_regions','bad_pairs','invalid_regions','reason','role_detection','expansion_left_pixels','expansion_right_pixels','side_left_error_px','side_right_error_px','top_left_error_px','top_right_error_px',...signalFields, ...(raw?['raw_mode',...rawFields.map(k=>'raw_'+k)]:[])]
+    'bad_regions','bad_pairs','invalid_regions','reason','role_detection','expansion_left_pixels','expansion_right_pixels','side_left_error_px','side_right_error_px','top_left_error_px','top_right_error_px',...signalFields, ...(raw?['raw_mode',...rawFields.map(k=>'raw_'+k)]:[]),...(flagged?['continuity_unverified']:[])]
   const number = (v: number | null) => v === null ? '' : v.toFixed(6)
   return [columns.join(','), ...records.map(x => [
     x.frame_index, x.time_s.toFixed(6), x.status, ...x.entropy.map(number),
@@ -25,6 +26,7 @@ export function waveformCSV(records: WaveResult[]): string {
       return Array.isArray(value) ? value.join(';') : value ?? ''
     }),
     ...(raw?[x.raw_check?.mode??'',...rawFields.map(k =>
-      (x.raw_check?.windows??[]).map(w=>w[k]??'').join(';'))]:[])
+      (x.raw_check?.windows??[]).map(w=>w[k]??'').join(';'))]:[]),
+    ...(flagged?[x.continuity_unverified??false]:[])
   ].join(','))].join('\r\n')
 }

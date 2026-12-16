@@ -226,7 +226,7 @@ def test_disconnect_clears_live_verdict(tmp_path,monkeypatch):
         assert r['status']=='UNKNOWN' and r['abnormal_run_s']==0
 
 
-def test_hardware_never_confirms_and_releases_on_close(monkeypatch,tmp_path):
+def test_hardware_region_mode_keeps_verdict_and_releases_on_close(monkeypatch,tmp_path):
     monkeypatch.setenv('APP_DATA_DIR',str(tmp_path))
     driver = tmp_path/'fixture'
     driver.touch()
@@ -248,8 +248,9 @@ def test_hardware_never_confirms_and_releases_on_close(monkeypatch,tmp_path):
         sid=first['session_id']
         for packet in [first['frame'], post('video/next',session_id=sid)]:
             r=packet['result']
-            assert r['status']=='UNKNOWN' and r['abnormal_run_s']==0.
-            assert r['reason']=='ACQUISITION_CONTINUITY_UNVERIFIED'
+            assert r['status']=='OK' and r['abnormal_run_s']==0.
+            assert r['continuity_unverified'] and r['raw_check']['mode']=='observe'
+            assert r['acquisition']['quality']=='ACQUISITION_CONTINUITY_UNVERIFIED'
             assert r['signal']['geometry_samples']==400
         post('video/stop',session_id=sid,admin_token=dev)
         assert stopped.wait(1)

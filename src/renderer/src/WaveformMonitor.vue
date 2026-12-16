@@ -151,17 +151,16 @@ const reason=computed(()=>{
   if(r.reason==='ACQUISITION_WAITING') return '等待新的采集块'
   if(r.reason==='ACQUISITION_FILLING') return '正在填充形态窗口'
   if(r.reason==='ACQUISITION_GAP') return '采样中断，已重置连续计时'
-  if(r.reason==='ACQUISITION_CONTINUITY_UNVERIFIED'&&r.raw_check)
-    return '观测窗 '+rawLabel.value+' · 采集连续性未验证，仅供复核'
   if(r.raw_check?.mode==='decide')return r.raw_check.phase==='measuring'?'原始波形判定':rawLabel.value
   if(r.reason==='NO_DECISION_RULE') parts.push('未启用参与判定的算法')
   if(r.reason==='ALGORITHM_ERROR') parts.push('检测算法执行失败，结果不可用')
   if(r.reason==='INPUT_UNAVAILABLE') parts.push('判定所需输入缺失')
   if(r.reason==='INVALID_TRACE') parts.push('未识别到完整波形')
-  if(r.reason==='ACQUISITION_CONTINUITY_UNVERIFIED') parts.push('采集窗口连续性未验证，仅显示分区指标')
   if(r.baseline_bad) parts.push('基线越过区域7警戒线')
   if(r.reason==='HEIGHT_UNAVAILABLE') parts.push('无法稳定定位顶部或基线，请检查波形和显示量程')
-  if(r.reason==='REFERENCE_REQUIRED') parts.push(r.role_detection?'未建立正常轮廓参考':'未标定正常熵值范围')
+  if(r.reason==='REFERENCE_REQUIRED') parts.push(r.continuity_unverified
+    ?'七区缺少参考，可在检测参数中选择原始波形主判定'
+    :r.role_detection?'未建立正常轮廓参考':'未标定正常熵值范围')
   if(r.invalid_regions.length) parts.push('无有效波形：'+r.invalid_regions.map(n=>`区域${n}`).join('、'))
   for(const key of r.triggered_algorithms??[]){
     if(!r.algorithms?.[key]?.hits.length) parts.push((algorithms.value.find(a=>a.key===key)?.title??key)+'异常')
@@ -424,7 +423,7 @@ async function applyCalibration(){
     profile.value=await saveWaveProfile(p,token.value)
     closeModal(false);d.invalidate()
     await d.open(sourceIsLive.value?0:t,true,false)
-    message.value=result.value?.reason==='ACQUISITION_CONTINUITY_UNVERIFIED'||source.value.notice?.includes('连续性')?'标定已保存，当前采集数据仅供复核':(p.settings.role_detection?p.settings.role_reference.length:p.settings.entropy_ranges.length)?'标定已保存':p.settings.raw_check.mode==='decide'&&['csv','demo','live_demo'].includes(source.value.kind)?'标定已保存，原始波形可直接检测':'标定已保存，请用已确认正常的数据建立正常参考'
+    message.value=source.value.notice?.includes('连续性')?'标定已保存，按已采窗口检测':(p.settings.role_detection?p.settings.role_reference.length:p.settings.entropy_ranges.length)?'标定已保存':p.settings.raw_check.mode==='decide'&&['csv','demo','live_demo'].includes(source.value.kind)?'标定已保存，原始波形可直接检测':'标定已保存，请用已确认正常的数据建立正常参考'
   }catch{message.value='标定保存失败'}
   finally{busy.value=false}
 }
@@ -574,7 +573,7 @@ function useNormalSamples(){
   }
   const observations=records.value.filter(x=>x.signal?.geometry_updated!==false)
   const last=observations.at(-1)
-  if(last?.reason==='ACQUISITION_CONTINUITY_UNVERIFIED'){message.value='该采集片段连续性未验证，暂不用于建立正常参考';return}
+  if(last?.continuity_unverified){message.value='该采集片段连续性未验证，暂不用于建立正常参考';return}
   if(!last||!isDetecting.value){message.value='请先播放已确认正常的数据并开始检测';return}
   if(source.value.kind==='hantek'||last.acquisition?.quality){message.value='当前采集质量不支持建立参考';return}
   const recent=observations.filter(x=>x.time_s>=last.time_s-5&&x.time_s<=last.time_s
@@ -738,7 +737,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
               <b>{{result?.baseline_pixels ?? '--'}} px</b>
             </div>
           </div>
-          <div v-if="result?.raw_check?.mode==='observe'&&result.reason!=='ACQUISITION_CONTINUITY_UNVERIFIED'" class="algorithm-note">原始波形 · 仅观察 · {{rawLabel}}</div>
+          <div v-if="result?.raw_check?.mode==='observe'" class="algorithm-note">原始波形 · 仅观察 · {{rawLabel}}</div>
           <div v-for="a in alerts" :key="a.key" class="algorithm-note">{{a.title}} · {{a.status}}</div>
           <div v-if="isAdmin && acquisition?.dropped" class="algorithm-note">丢块 {{acquisition.dropped}}</div>
           <div v-if="result?.signal?.trace_state==='candidate'" class="trace-diagnostic">
@@ -749,7 +748,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
             <div>{{fmt(result.signal.trace_begin_s,2)}}–{{fmt(result.signal.trace_end_s,2)}} s · {{result.signal.trace_count}} 条可比轮廓</div>
             <div>切换 {{result.signal.trace_switches}} 次 · 全部分组在 {{result.signal.trace_repeats}}/3 段中复现</div>
             <div class="trace-row">
-              <span>中心 {{result.reason==='ACQUISITION_CONTINUITY_UNVERIFIED'?'V':source.kind==='demo'?'a.u.':'（原单位）'}}</span>
+              <span>中心 {{result.continuity_unverified?'V':source.kind==='demo'?'a.u.':'（原单位）'}}</span>
               <span>占比</span><span>与前组间距</span>
             </div>
             <div v-for="(center,i) in result.signal.trace_centers" :key="i" class="trace-row">

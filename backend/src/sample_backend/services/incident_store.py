@@ -53,7 +53,8 @@ def snapshot(detector, result):
     reference = settings['role_reference'] if settings['role_detection'] else settings['entropy_ranges']
     if 'raw_check' in rules:
         reference = None
-    return dict(raw_check=result.get('raw_check'), profile=profile, reference=digest(reference) if reference else None,
+    return dict(continuity_unverified=result.get('continuity_unverified', False),
+                raw_check=result.get('raw_check'), profile=profile, reference=digest(reference) if reference else None,
                 hits=hits, regions=result['bad_regions'], pairs=result['bad_pairs'],
                 reports=result['algorithms'], baseline_pixels=result['baseline_pixels'],
                 entropy=result['entropy'], symmetry=result['symmetry'], frame=result['frame_index'],
@@ -244,6 +245,7 @@ class IncidentStore:
                            (event_id,))
         return dict(id=event_id, at=row['at'], source=row['source'], outcome=row['outcome'],
                     ended=row['ended'], duration=row['duration'], evidence=state, images=images,
+                    continuity_unverified=info.get('continuity_unverified', False),
                     raw_check=info.get('raw_check'), actor=info.get('actor'), rules=info['profile']['rules'], operations=audit.near(row['at']),
                     wave=None if 'wave' in missing else info.get('wave'),
                     **{k: info[k] for k in ('hits','regions','pairs','time_s','frame','version',

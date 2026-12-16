@@ -28,7 +28,8 @@ function source(kind) {
 
 test('hardware shows the continuity warning with channel controls and accessible bounds', async () => {
   const html = await source('hantek')
-  assert.match(html, /独立触发连续性未验证.*UNKNOWN/)
+  assert.match(html, /独立触发连续性未验证/)
+  assert.doesNotMatch(html, /独立触发连续性未验证.*UNKNOWN/)
   assert.match(html, /V\/div/)
   for (const axis of ['SCAN', 'BEAM']) {
     for (const bound of ['下限', '上限']) assert.ok(html.includes('aria-label="'+axis+' '+bound+'"'))
@@ -73,7 +74,7 @@ test('raw decision settings distinguish the video fallback and unverified window
   }))
   assert.match(html,/主判定/)
   assert.match(html,/七区只展示/)
-  assert.match(html,/观测窗结果仅供复核/)
+  assert.match(html,/结果仅覆盖已采窗口/)
 })
 
 test('a selected ZWRAW part exposes the full duration and individual segments', async () => {

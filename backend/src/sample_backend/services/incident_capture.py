@@ -59,11 +59,16 @@ class IncidentCapture:
         self.store.submit_followup(self.store.save_wave, clip.uid, meta, clip.matrix)
 
     def _live(self, cap, raw):
-        # 仅连续模拟可作主判定。独立触发保持 UNKNOWN，不缓存大吞吐硬件流。
         chunk = cap.previous
-        if cap.reader.hardware or chunk is None:
+        if chunk is None:
             return
         self.recent.append(chunk)
+        if cap.reader.hardware:
+            # 只保留有界的触发块引用。完成判定时当前块已属于下一窗。
+            oldest = chunk.start - MAX_POINTS
+            while len(self.recent) > 4097 or self.recent[0].start + len(self.recent[0].samples) <= oldest:
+                self.recent.popleft()
+            return
         # 原始检测最多合并两个一秒窗，可能远长于显示窗口。
         keep = 2. if raw else cap.source.raw_window_s
         oldest = chunk.start+len(chunk.samples)-round((keep+CONTEXT)*chunk.rate)
@@ -75,19 +80,53 @@ class IncidentCapture:
                 self._flush(clip)
                 self.pending.remove(clip)
 
+    def _trigger_wave(self, uid, cap, live, lo, hi):
+        # 独立触发只归档判定窗。时间列是采样序号折算值，不能当作跨触发实时时间。
+        pipe = cap.pipeline
+        if live:
+            first = max(lo, self.recent[0].start)
+            blocks = self.recent
+        else:
+            first = max(lo, pipe.base + pipe.lo)
+            blocks = pipe.blocks(first - pipe.base, min(hi, first + MAX_POINTS) - pipe.base)
+        stop = min(hi, first + MAX_POINTS)
+        if first >= stop:
+            self.store.submit_followup(self.store.save_wave, uid, {'truncated': True}, None)
+            return
+        values = np.empty((stop - first, 3), dtype='<f8')
+        pos = first
+        for block in blocks:
+            if block.start >= stop:
+                break
+            end = min(stop, block.start + len(block.samples))
+            if end <= pos:
+                continue
+            if block.start > pos:
+                break
+            rows = block.samples[pos - block.start:end - block.start]
+            for k, column in enumerate(pipe.columns, 1):
+                values[pos - first:end - first, k] = rows[:, column]
+            pos = end
+        values[:pos-first, 0] = np.arange(first, pos) / pipe.rate
+        meta = dict(first=first, rate=pipe.rate, geometry=[lo, hi], truncated=first != lo or pos != hi)
+        self.store.submit_followup(self.store.save_wave, uid, meta, values[:pos-first] if pos > first else None)
+
     def _signal(self, uid, cap, live, raw):
         summary = cap.summary
         lo = int(summary['geometry_start'])
         hi = lo+int(summary['geometry_samples'])
         if raw:
             lo, hi = raw['first_sample'], raw['end_sample']
+        if cap.pipeline.recording is not None and cap.continuity_unverified:
+            self._trigger_wave(uid, cap, live, lo, hi)
+            return
         rate = float(cap.pipeline.rate)
         pad = round(CONTEXT*rate)
         if live:
             first = max(lo-pad, self.recent[0].start)
             self.pending.append(Pending(uid, first, hi+pad, rate, (lo, hi), list(self.recent)))
             return
-        # 普通 CSV 保留原始时间列。独立触发的导入录制不会进入 NG。
+        # CSV 保留导入时的时间列。
         base = cap.pipeline.base
         first, stop = max(base, lo-pad), min(base+len(cap.data), hi+pad)
         if stop-first > MAX_POINTS:
@@ -107,8 +146,9 @@ class IncidentCapture:
             if raw and raw['mode'] != 'decide':
                 raw = None
             if live:
-                if cap.quality and cap.quality != 'ACQUISITION_FILLING':
+                if cap.quality not in ('', 'ACQUISITION_FILLING', 'ACQUISITION_CONTINUITY_UNVERIFIED'):
                     self.reset()
+                    return
                 self._live(cap, raw)
             self.last = result['time_s']
             if status != 'NG':

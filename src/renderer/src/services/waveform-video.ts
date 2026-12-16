@@ -129,6 +129,7 @@ export interface AcquisitionStatus {
   quality: string
 }
 export interface WaveResult extends WaveHistory {
+  continuity_unverified?: boolean
   raw_check?: SampleWindow & {mode: AlgorithmMode; windows: SampleWindow[]}
   archive_failed?: boolean
   archive_disabled?: boolean

@@ -83,11 +83,11 @@ class VideoSourceStore:
             result = {'kind': source.kind}
             if source.kind in ('demo', 'csv'):
                 result['notice'] = ('模拟数据 · 非实测' if source.kind == 'demo' else
-                                    '采集连续性未验证，仅供复核' if source.raw_collector else '导入 SCAN/BEAM 数据')
+                                    '采集连续性未验证 · 仅判定已采窗口' if source.raw_collector else '导入 SCAN/BEAM 数据')
             if source.kind == 'live_demo':
                 result['notice'] = '实时模拟 · 非实测'
             if source.kind == 'hantek':
-                result['notice'] = 'HT6004BX 独立触发 · 连续性未验证，仅供复核'
+                result['notice'] = 'HT6004BX 独立触发 · 连续性未验证'
             return result
 
     def save(self, settings: VideoSourceSettings, csv_text: str | None = None, csv_path: str | None = None,

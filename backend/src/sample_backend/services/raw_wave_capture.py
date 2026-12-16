@@ -1,5 +1,7 @@
 """把同步原始采样映射到固定像素坐标，复用原有播放与七区域检测。"""
 
+from bisect import bisect_left
+
 import numpy as np
 from loguru import logger
 
@@ -19,6 +21,7 @@ class RawWaveCapture:
         self.source = source
         base = 0
         self.continuity_unverified = False
+        self.quality = ''
         self.recording = None
         if calibration_data is not None:
             self.data = calibration_data.copy()
@@ -86,6 +89,14 @@ class RawWaveCapture:
         window = self.pipeline.window(self.index)
         changed = self.pipeline.project(window)
         self.summary = self.pipeline.summarize(window)
+        self.quality = ''
+        if self.recording and self.recording.break_offsets:
+            # 只在新消费的区间重置一次，文件分段本身不算丢块。
+            gaps = self.recording.break_offsets
+            first = self.summary['start_index']
+            pos = bisect_left(gaps, first)
+            if pos < len(gaps) and gaps[pos] < first + self.summary['samples']:
+                self.quality = 'ACQUISITION_GAP'
         if self.trace_enabled:
             try:
                 self.summary.update(self.pipeline.dual_trace(self.index))

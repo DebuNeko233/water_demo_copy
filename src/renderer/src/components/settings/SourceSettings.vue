@@ -64,7 +64,7 @@ const rates = [50000,125000,250000,500000,1250000,2500000,5000000,12500000]
   </section>
   <section v-else>
     <template v-if="kind==='hantek'">
-      <h3>HT6004BX <small class="warn">独立触发连续性未验证 · 仅供复核 · UNKNOWN</small></h3>
+      <h3>HT6004BX <small class="warn">独立触发连续性未验证</small></h3>
       <label>采样档位 (Sa/s)<select v-model.number="source.device_rate">
         <option v-for="rate in rates" :key="rate" :value="rate">{{rate.toLocaleString()}}</option>
       </select></label>

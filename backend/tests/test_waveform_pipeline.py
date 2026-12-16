@@ -167,7 +167,7 @@ def test_20ms_gap_and_order_information():
     assert len({tuple(r[2]) for r in results}) == 3
 
 
-def test_http_batch_no_hsv_frozen_history_unknown(session, monkeypatch):
+def test_http_batch_no_hsv_frozen_history_warmup(session, monkeypatch):
     path, _ = session
     def fail(*args):
         raise AssertionError('原始波形不应经 HSV 反向识别')
@@ -190,7 +190,7 @@ def test_http_batch_no_hsv_frozen_history_unknown(session, monkeypatch):
         batch = post('video/next', session_id=sid, batch_frames=4)
         results = [opened['frame']['result'], *batch['samples'], batch['result']]
         assert [r['signal']['start_index'] for r in results] == [0, 34, 67, 100, 134]
-        assert all(r['status']=='UNKNOWN' and r['abnormal_run_s']==0 for r in results)
+        assert all(r['status']=='WARMUP' and r['continuity_unverified'] and r['abnormal_run_s']==0 for r in results)
         assert len(results[-1]['history']) == 1
         assert sum(r['signal']['geometry_updated'] for r in results) == 1
         assert post('video/seek', admin_token=token, session_id=sid, time_s=.08)['result']['signal']['geometry_updated']
@@ -327,3 +327,27 @@ def test_direct_part_can_switch_to_one_segment_or_reject_incomplete_set(session)
     with pytest.raises(ValueError):
         VideoSourceStore().save(VideoSourceSettings(kind='csv'), csv_path=str(picked))
     assert VideoSourceStore().current().raw_id == saved.raw_id
+
+
+def test_recorded_loss_resets_once_but_a_segment_boundary_does_not(session):
+    path, _ = session
+    metadata = json.loads(path.read_text())
+    metadata['break_offsets'] = [401]
+    path.write_text(json.dumps(metadata))
+    with TestClient(create_app()) as client:
+        def post(route, **body):
+            response = client.post('/api/'+route, json=body)
+            assert response.status_code == 200, response.text
+            return response.json()
+        token = post('users/setup', password='RecordedGap-test-2026')['admin_token']
+        post('video/source/save', admin_token=token, source={'kind': 'csv'}, csv_path=str(path))
+        layout = asdict(WaveLayout(640, 480, 320, 72, 192, 360, 256, 220, 140))
+        post('waveform/profile/save', admin_token=token, profile={'layout': layout})
+        opened = post('waveform/open', detecting=True)
+        rows = [opened['frame']['result']]
+        for _ in range(3):
+            packet = post('video/next', session_id=opened['session_id'], batch_frames=6)
+            rows.extend([*packet['samples'], packet['result']])
+        assert [r['frame_index'] for r in rows if r['reason']=='ACQUISITION_GAP'] == [12]
+        assert rows[12]['status']=='UNKNOWN' and rows[12]['abnormal_run_s']==0
+        assert rows[13]['status']=='WARMUP'

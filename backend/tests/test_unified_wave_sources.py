@@ -115,7 +115,8 @@ def test_collector_units_and_unknown_continuity_use_same_regions(monkeypatch, tm
         session = post(c, '/api/waveform/open', {'detecting': True})
         result = session['frame']['result']
         assert not session['is_live'] and abs(session['duration_s']-.1) < 1e-9
-        assert result['status'] == 'UNKNOWN' and result['reason'] == 'ACQUISITION_CONTINUITY_UNVERIFIED'
+        assert result['continuity_unverified'] and result['raw_check']['mode'] == 'observe'
+        assert result['status'] == 'UNKNOWN' and result['reason'] == 'REFERENCE_REQUIRED'
         assert len(result['entropy']) == 6  # 空扩展框允许无熵值，不影响连续性判定。
         assert len(result['symmetry']) == 3 and result['baseline_pixels'] == 0
         assert '连续性' in c.get('/api/video/source').json()['notice']

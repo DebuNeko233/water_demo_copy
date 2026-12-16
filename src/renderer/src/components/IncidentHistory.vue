@@ -108,6 +108,7 @@ onBeforeUnmount(()=>{request++;dialog.value?.close()})
         <template v-if="selected">
           <div class="summary">
             <h3>{{selected.hits.join('、') || '波形异常'}}</h3>
+            <span v-if="selected.continuity_unverified" class="warn">仅覆盖已采窗口 · 连续性未验证</span>
             <span>#{{selected.id}} · 帧 {{selected.frame}}</span>
             <span v-if="selected.duration!==null">确认后 {{selected.duration.toFixed(2)}} s</span>
             <span v-if="evidence[selected.evidence]" class="warn">{{evidence[selected.evidence]}}</span>

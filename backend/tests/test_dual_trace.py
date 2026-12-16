@@ -93,7 +93,7 @@ def test_frame_seek_and_window_invariance(scenario):
 
 
 @pytest.mark.parametrize('indexed', [True, False])
-def test_api_session_split_preserves_unknown(tmp_path, monkeypatch, indexed):
+def test_api_session_split_waits_for_complete_window_or_reports_missing_index(tmp_path, monkeypatch, indexed):
     monkeypatch.setenv('APP_DATA_DIR', str(tmp_path/'app'))
     x, y = pulse_train(np.tile([0, .12], 24))
     values = np.column_stack([y, np.zeros(len(y)), x]).astype('<f4')
@@ -126,7 +126,9 @@ def test_api_session_split_preserves_unknown(tmp_path, monkeypatch, indexed):
         opened = post('waveform/open', detecting=True)
         batch = post('video/next', session_id=opened['session_id'], batch_frames=4)
         for r in [opened['frame']['result'], *batch['samples'], batch['result']]:
-            assert r['status'] == 'UNKNOWN' and r['abnormal_run_s'] == 0
+            assert r['continuity_unverified'] and r['abnormal_run_s'] == 0
+            assert r['status'] == ('WARMUP' if indexed else 'UNKNOWN')
+            assert r['raw_check']['quality'] == ('pending' if indexed else 'missing_index')
             signal = r['signal']
             if indexed:
                 assert signal['trace_state'] == 'candidate'
