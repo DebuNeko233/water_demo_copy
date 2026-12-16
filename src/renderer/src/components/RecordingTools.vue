@@ -2,8 +2,8 @@
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { recordings, type RecorderStatus, type RecentCapture } from '../services/recordings'
 
-const props = defineProps<{token:string; session:string|null; live:boolean; detecting:boolean}>()
-const emit=defineEmits<{disconnected:[]}>()
+const props = defineProps<{token:string; session:string|null; live:boolean; detecting:boolean; playing:boolean; monitorError:string}>()
+const emit=defineEmits<{disconnected:[]; stage:[target:HTMLElement|null]; toggleDisplay:[]}>()
 const loadFailed=ref(false)
 const Collector=defineAsyncComponent({
   loader:()=>import('../collector/Collector.vue'),
@@ -95,6 +95,7 @@ onBeforeUnmount(()=>{restoreBackground();pollId++;clearInterval(statusTimer)})
         <button class="btn btn-muted" @click="close">返回检测</button>
       </div>
       <Collector ref="workbench" :token="token" :session="live?session:null" :detecting="detecting"
+        :playing="playing" :monitor-error="monitorError" @stage="emit('stage',$event)" @toggle-display="emit('toggleDisplay')"
         :recorder="state" :changing="changing" v-model:pre="pre" :recent="recent"
         @remember="remember" @disconnect="disconnect" @toggle-record="toggleRecording" @back="close">
         <footer v-if="problem || notice" role="status">{{problem || notice}}

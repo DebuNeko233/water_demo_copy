@@ -247,6 +247,7 @@ class ArchiveWriter:
             'break_offsets': self.breaks,
             'stop_reason': reason,
             'complete': not reason,
+            'raw_window_s': s.raw_window_s,
             'bounds': [s.scan_min, s.scan_max, s.beam_min, s.beam_max],
         }
         if hardware:

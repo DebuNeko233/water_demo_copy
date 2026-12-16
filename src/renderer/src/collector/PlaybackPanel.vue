@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ElIcon } from 'element-plus'
-import { FolderOpened, Refresh, Upload, VideoPlay, VideoPause, ArrowLeft, ArrowRight, Download, Files } from '@element-plus/icons-vue'
+import { FolderOpened, Refresh, Upload, VideoPlay, VideoPause, ArrowLeft, ArrowRight, Download, Files, Aim } from '@element-plus/icons-vue'
 import WaveScope from '../components/WaveScope.vue'
 import { recordings, type Playback, type RecentCapture, type RecordingItem, type ScopeFrame } from '../services/recordings'
 
@@ -31,10 +31,23 @@ function sourceLabel(source?:string){
 const catalog = ref<RecordingItem[]>([])
 const selected = ref<Playback>()
 const frame = shallowRef<ScopeFrame>()
-const mode = ref('split'), channels = ref<string[]>([]), x = ref(''), y = ref(''), ttl = ref('')
+const mode = ref('xy'), channels = ref<string[]>([]), x = ref(''), y = ref(''), ttl = ref('')
 const start = ref(0), width = ref(10000), playing = ref(false), interval = ref(400)
 const first = ref(0), end = ref(0), notice = ref(''), loading = ref(false)
-const modes = {split:'分轨',overlay:'叠加',xy:'XY 轨迹',crt:'CRT 余辉'}
+const modes = {xy:'XY 轨迹',split:'分轨',overlay:'叠加',crt:'CRT 余辉'}
+const fit = ref(false)
+const recordedScale = computed(()=>selected.value?.recorded_scale && selected.value.x===x.value && selected.value.y===y.value)
+const plotDisplay = computed(()=>{
+  const display=frame.value?.display
+  // 量程在工具提示中可见，曲线内部与检测页一致。
+  return display?.format==='xy-f32le-link-v1' ? {...display,mode:undefined} : display
+})
+const axisTitle = computed(()=>{
+  const d=frame.value?.display
+  if(d?.format!=='xy-f32le-link-v1')return ''
+  const [a,b,c,e]=d.bounds.map(v=>Number(v.toPrecision(4)))
+  return 'X '+a+' … '+b+'   Y '+c+' … '+e+' '+d.unit
+})
 const count = computed(()=>Math.min(width.value,selected.value?.frames??0))
 const maxStart = computed(()=>Math.max(0,(selected.value?.frames??0)-1))
 const pair = computed(()=>mode.value==='xy'||mode.value==='crt')
@@ -76,11 +89,12 @@ async function load(file:FileRef, label=''){
     if('selected' in file && !props.recent.some(item=>item.path===file.selected))
       emit('remember',{path:file.selected,created:Date.now(),frames:data.frames,rate:data.rate,source:'external'})
     selected.value=data
-    if(data.channels.length<2)mode.value='split'
+    mode.value=data.channels.length<2?'split':'xy'
+    fit.value=false
     x.value=data.x;y.value=data.y;ttl.value=data.ttl
     channels.value=data.channels.slice()
     start.value=0
-    width.value=Math.min(data.frames,Math.max(1000,Math.min(100000,Math.round(data.rate*.1))))
+    width.value=Math.min(data.frames,250000,Math.max(1,Math.round(data.rate*data.window_s)))
     first.value=0;end.value=width.value
     await draw()
   } catch { if(id===requestId)notice.value='无法打开录制，请检查清单、分段和采集索引是否完整' }
@@ -109,7 +123,7 @@ async function draw(){
   const began=performance.now()
   try{
     const next=await recordings(props.token,'view',{handle:data.handle,mode:mode.value,start:start.value,
-      count:count.value,channels:channels.value.slice(),...(pair.value?{x:x.value,y:y.value,ttl:ttl.value}:{})})
+      count:count.value,channels:channels.value.slice(),...(pair.value?{x:x.value,y:y.value,ttl:ttl.value,recorded_scale:!!recordedScale.value&&!fit.value}:{})})
     if(id!==requestId)return
     frame.value=next
     if(playing.value && props.visible){
@@ -174,7 +188,6 @@ async function folder(){
 }
 
 function review(file:FileRef){
-  mode.value='split'
   void load(file)
 }
 watch(()=>props.visible,visible=>{
@@ -194,7 +207,7 @@ defineExpose({review,saving})
         <button class="wc-tool push" title="打开本机录制目录" aria-label="打开本机录制目录" @click="folder"><el-icon><FolderOpened/></el-icon></button>
         <button class="wc-tool" title="刷新录制列表" aria-label="刷新录制列表" :disabled="refreshing" @click="refresh"><el-icon><Refresh/></el-icon></button>
       </div>
-      <button class="wc-btn import" :disabled="saving" @click="importFile?.click()"><el-icon><Upload/></el-icon>打开外部录制</button>
+      <button class="wc-btn import" :disabled="saving" title="选择 metadata.json 或 .zwraw，自动合并同次录制" @click="importFile?.click()"><el-icon><Upload/></el-icon>打开外部录制</button>
       <input ref="importFile" hidden type="file" accept=".zwraw,.json" @change="external">
       <div v-if="catalogIssue" class="issue">{{catalogIssue}}</div>
       <div class="file-list">
@@ -215,7 +228,6 @@ defineExpose({review,saving})
       <div v-if="!selected" class="empty">
         <el-icon :size="38"><Files/></el-icon>
         <strong>{{loading?'正在读取…':rows.length?'选择要回放的录制':'打开录制文件'}}</strong>
-        <span>选择 metadata.json 或任一 .zwraw 分段，自动合并同次录制</span>
         <button v-if="!loading" class="wc-btn primary" @click="importFile?.click()">选择文件</button>
       </div>
       <template v-else>
@@ -230,6 +242,8 @@ defineExpose({review,saving})
                 :aria-pressed="mode===key" @click="mode=key;draw()">{{label}}</button>
             </div>
             <div v-if="pair" class="row push">
+              <button v-if="recordedScale" class="wc-tool" :aria-pressed="fit" :title="fit?'恢复录制量程':'自动适配当前窗口'"
+                aria-label="自动适配当前窗口" @click="fit=!fit;draw()"><el-icon><Aim/></el-icon></button>
               <label>X<select v-model="x" @change="axis('x')"><option v-for="ch in selected.channels" :key="ch" :value="ch">{{channelName(ch)}}</option></select></label>
               <label>Y<select v-model="y" @change="axis('y')"><option v-for="ch in selected.channels" :key="ch" :value="ch">{{channelName(ch)}}</option></select></label>
               <label>TTLB<select v-model="ttl" @change="draw"><option value="">关闭</option>
@@ -241,7 +255,10 @@ defineExpose({review,saving})
                 :disabled="channels.length===1&&channels.includes(ch)" @change="draw">{{channelName(ch)}}</label>
             </div>
           </div>
-          <div class="plot"><WaveScope v-if="frame&&visible" :display="frame.display"/><span v-if="loading&&!playing">读取中…</span></div>
+          <div class="plot" :title="axisTitle" :class="{paired:plotDisplay?.format==='xy-f32le-link-v1'}">
+            <WaveScope v-if="plotDisplay&&visible" :display="plotDisplay"/>
+            <span v-if="loading&&!playing">读取中…</span>
+          </div>
           <div class="row metadata">
             <span v-if="frame">[{{format(frame.start)}}, {{format(frame.start+frame.count)}}) 帧</span>
             <span v-if="frame?.breaks" class="issue">{{frame.breaks}} 处断开</span>
@@ -303,8 +320,8 @@ button[aria-pressed=true]{border-color:#2c718b;background:#15354a;color:#85dcff}
 .empty strong{font-size:17px;color:#dfedfb}
 .empty .el-icon{color:#62caef}
 .review-scope{overflow:hidden;flex:1;min-height:230px}
-.plot{flex:1;position:relative;background:#071320;min-height:0}
-.plot .wave-scope{position:absolute;inset:0}
+.plot{flex:1;position:relative;min-height:0;display:flex;align-items:center;justify-content:center;container-type:size;background:#071824}
+.plot.paired .wave-scope{width:min(100%,133.33333cqh);height:auto;aspect-ratio:4/3}
 .plot span{position:absolute;right:10px;top:10px}
 .options,.metadata{padding:10px 14px}
 .metadata{font-size:12px}

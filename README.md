@@ -1,13 +1,13 @@
 # ZeboVision 注入机波形检测系统
 [监测系统整体架构](docs/monitor-architecture.md) · [分阶段实施方案](docs/monitor-roadmap.md) · [当前进度](docs/current-status.md)
 
-开发者点击“录制与回放”直接打开 [Wave Collector](docs/recording-playback.md)，在顶部切换实时采集、录制回放、CSV 导出和显示设置。实时检测时默认读取当前采集，使用独立采集可单独调整硬件和分段参数。更新依赖后用 `pnpm install`、`pnpm dev` 启动。
+开发者点击“录制与回放”直接打开 [Wave Collector](docs/recording-playback.md)，在顶部切换实时采集、录制回放、CSV 导出和显示设置。跟随检测直接显示主界面的波形和七区框，使用独立采集可单独调整硬件和分段参数。更新依赖后用 `pnpm install`、`pnpm dev` 启动。
 
 基于 Electron + Vue 3 + TypeScript + Python FastAPI + OpenCV 的桌面应用。保留原来的单一主界面、七区域标定和检测流程，支持在系统设置中选择实时采集、模拟 SCAN/BEAM、CSV 和 ZWRAW 录制。查看[数值绘图与测试样例](docs/scope-data.md)。
 
 正式版启动直接显示主监控页。点击右上角“登录”后才能使用检测，首次登录时先设置开发者 `admin` 的密码。开发模式运行 `pnpm dev` 或 `pnpm dev:combined` 时自动以 `admin` 登录。主动退出后可切换账号。详见[账户与异常复核](docs/incidents-accounts.md)。
 
-[未登录主界面](docs/ui/signed-out.png) · [登录弹窗](docs/ui/login.png) · [账户管理](docs/ui/accounts.png) · [异常图片](docs/ui/incident-image.png) · [同步波形](docs/ui/incident-waveform.png) · [主监控](docs/ui/live-monitor.png) · [采集设置](docs/ui/source-settings.png)（模拟数据，1366 × 768） · [实时采集](docs/ui/collector.png) · [录制回放](docs/ui/playback.png)（模拟数据，1440 × 900）
+[未登录主界面](docs/ui/signed-out.png) · [登录弹窗](docs/ui/login.png) · [账户管理](docs/ui/accounts.png) · [异常图片](docs/ui/incident-image.png) · [同步波形](docs/ui/incident-waveform.png) · [主监控](docs/ui/live-monitor.png) · [采集设置](docs/ui/source-settings.png)（模拟数据，1366 × 768） · [实时采集](docs/ui/collector.png)（模拟数据，1000 × 650） · [录制回放](docs/ui/playback.png)（模拟数据，1440 × 900）
 
 监控页直接显示判定、七区指标和异常。展开“诊断明细”可查看采样情况和观察结果。开发者还可查看队列、判定延迟和重连次数。采集断开后，结果区显示“离线”，底部提示重连。
 
@@ -32,7 +32,7 @@
 
 ## 录制与回放
 
-开发者连接实时模拟或 HT6004BX 后，点击主界面的“录制与回放”，按需启用预录后开始录制。返回检测、冻结显示和停止检测都不会结束共享录制。停止录制并等待保存完成，点“回看本次录制”，也可在录制回放页选择本机记录或外部文件。独立采集时需先停止预览或保存录制再返回。在回放面板切换分轨、叠加、XY 和 CRT，按样点导出全通道 CSV。回看不改变监测来源或七区设置。
+开发者连接实时模拟或 HT6004BX 后，点击主界面的“录制与回放”，按需启用预录后开始录制。返回检测、冻结显示和停止检测都不会结束共享录制。停止录制并等待保存完成，点“回看本次录制”，也可在录制回放页选择本机记录或外部文件。独立采集时需先停止预览或保存录制再返回。多通道回放默认显示 XY 轨迹，可切换分轨、叠加和 CRT，按样点导出全通道 CSV。回看不改变监测来源或七区设置。
 
 [第三阶段操作说明、审计与验证](docs/recording-playback.md)
 

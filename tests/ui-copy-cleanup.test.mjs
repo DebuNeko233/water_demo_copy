@@ -67,3 +67,15 @@ test('recording tools open one Wave Collector workspace with persistent playback
   assert.match(collector, /generation!==pollGeneration/)
   assert.match(shell, /if\(props.detecting\|\|active.value/)
 })
+
+test('follow mode reuses the live monitor canvas and keeps transport and playback separate',()=>{
+  const monitor=renderer('WaveformMonitor.vue')
+  const collector=renderer('collector/Collector.vue')
+  const playback=renderer('collector/PlaybackPanel.vue')
+  assert.match(monitor,/<Teleport v-else-if="renderedFrame"[\s\S]*?:disabled="!collectorStage"[\s\S]*?<WaveScope :display="renderedFrame"/)
+  assert.match(collector,/props.session\?'monitor':'overlay'/)
+  assert.match(collector,/if\(monitorView.value\)return\s+const bytes/)
+  assert.doesNotMatch(collector,/空格 暂停画面|显示参数不改变原始数据|分箱包络/)
+  assert.match(playback,/data.channels.length<2\?'split':'xy'/)
+  assert.match(playback,/selected.value.x===x.value && selected.value.y===y.value/)
+})

@@ -6,6 +6,7 @@ export interface TimeSlice {
   rate: number
   channels: number[]
   data: Envelope[][]
+  raw?: Float32Array
 }
 export const TIME_DIV_SECONDS = [
   0, 1e-6, 2e-6, 5e-6, 1e-5, 2e-5, 5e-5,
@@ -67,13 +68,22 @@ export class ScopeHistory {
       }
       data.push(line)
     }
+    return this.append({start:start!, frames:frames!, rate:rate!, channels:[...channels], data})
+  }
+  // 来自监控的采样块是新解码的、只读的交错电压数组，缩放时可以直接重新投影。
+  ingestRaw(start:number, rate:number, channels:number[], raw:Float32Array) {
+    const frames=raw.length/channels.length
+    if (!Number.isSafeInteger(start)||start<0||!Number.isFinite(rate)||rate<=0||
+        !Number.isInteger(frames)||frames<1||frames>4096||!raw.every(Number.isFinite))return false
+    return this.append({start,rate,frames,channels:[...channels],raw,data:[]})
+  }
+  private append(slice:TimeSlice){
+    const {start, rate, channels}=slice
     const old = this.latest
-    if (old && (old.rate !== rate ||
+    if (old && (Boolean(old.raw)!==Boolean(slice.raw)||old.rate !== rate ||
         old.channels.join(',') !== channels.join(',') ||
-        start! < old.start + old.frames)) this.clear()
-    this.slices_.push({
-      start: start!, frames: frames!, rate: rate!, channels: [...channels], data
-    })
+        start < old.start + old.frames)) this.clear()
+    this.slices_.push(slice)
     if (this.slices_.length > this.maxPackets) this.slices_.shift()
     return true
   }
@@ -102,6 +112,41 @@ export function scopeY(volts: number, centerVolts: number, voltsPerDiv: number,
   return laneCenter - (volts - centerVolts) / voltsPerDiv * pixelsPerDiv
 }
 
+// 每个实际像素列保留首点、两个极值和末点，按采样先后输出。每个块独立起笔。
+export function projectSamples(slices:readonly TimeSlice[], channel:number, view:ScopeWindow, columns:number) {
+  const paths:number[][]=[]
+  let peak=0, covered=0
+  const scale=columns/(view.right-view.left)
+  for(const slice of slices){
+    const {start,frames,raw,channels}=slice
+    const k=channels.indexOf(channel)
+    if(!raw || slice.rate!==view.rate || k<0 || start>=view.right || start+frames<=view.left)continue
+    const end=Math.min(frames, Math.ceil(view.right-start-.5))
+    let j=Math.max(0,Math.ceil(view.left-start-.5))
+    const at=(i:number)=>raw[i*channels.length+k]
+    const x=(i:number)=>(start-view.left+i+.5)*scale
+    const path:number[]=[]
+    const emit=(i:number)=>{path.push(x(i),at(i))}
+    while(j<end){
+      const first=j, col=Math.floor(x(j))
+      let min=j,max=j
+      while(++j<end && Math.floor(x(j))===col){
+        if(at(j)<at(min))min=j
+        if(at(j)>at(max))max=j
+      }
+      peak=Math.max(peak,Math.abs(at(min)),Math.abs(at(max)))
+      covered+=j-first
+      emit(first)
+      const a=Math.min(min,max),b=Math.max(min,max)
+      if(a!==first)emit(a)
+      if(b!==a)emit(b)
+      if(j-1>b)emit(j-1)
+    }
+    if(path.length)paths.push(path)
+  }
+  return {paths,peak,covered}
+}
+
 /** Envelopes are grouped by physical pixel column, never joined across missing blocks. */
 export function projectEnvelope(slices: readonly TimeSlice[], channel: number,
                                 view: ScopeWindow, columns: number) {
@@ -114,7 +159,7 @@ export function projectEnvelope(slices: readonly TimeSlice[], channel: number,
   const span = view.right - view.left
   if (!(span > 0)) return { lo, hi, seen, peak, covered }
   for (const slice of slices) {
-    if (slice.rate !== view.rate || slice.start >= view.right ||
+    if (slice.raw || slice.rate !== view.rate || slice.start >= view.right ||
         slice.start + slice.frames <= view.left) continue
     const j = slice.channels.indexOf(channel)
     if (j === -1) continue
@@ -161,7 +206,7 @@ export function projectPlateaus(slices: readonly TimeSlice[], channel: number,
       flatToleranceVolts < 0) return []
   const segments: ScopePlateau[] = []
   for (const slice of slices) {
-    if (slice.rate !== view.rate || slice.start >= view.right ||
+    if (slice.raw || slice.rate !== view.rate || slice.start >= view.right ||
         slice.start + slice.frames <= view.left) continue
     const channelIndex = slice.channels.indexOf(channel)
     if (channelIndex === -1) continue

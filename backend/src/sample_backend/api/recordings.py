@@ -47,6 +47,7 @@ class Interval(Developer):
 
 
 class View(Interval):
+    recorded_scale: bool = False
     count: int = Field(ge=1, le=250_000)
     mode: Literal['split', 'overlay', 'xy', 'crt']
     channels: list[Channel] = Field(default_factory=list, max_length=4)
@@ -121,7 +122,8 @@ def open_recording(req: Open, request: Request):
 @router.post('/view')
 def view(req: View, request: Request):
     with authorized(req, request, heavy=True) as app:
-        return render(app.playback.read(req.handle, req.start, req.count), req)
+        bounds = app.playback.display_bounds(req.handle, req.x, req.y) if req.recorded_scale else None
+        return render(app.playback.read(req.handle, req.start, req.count), req, bounds=bounds)
 
 
 @router.post('/export')

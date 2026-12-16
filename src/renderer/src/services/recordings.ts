@@ -30,6 +30,8 @@ export interface RecordingItem {
   source?: string
 }
 export interface Playback {
+  recorded_scale:boolean
+  window_s:number
   handle: string
   frames: number
   rate: number

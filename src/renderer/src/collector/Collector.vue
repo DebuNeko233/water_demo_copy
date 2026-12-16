@@ -17,7 +17,7 @@ import { InjectorCRT, injectorDefaults, type InjectorConfig } from './injectorCR
 import type { CrtRunConfig, PointWindowConfig } from '../../../shared/injectorConfig'
 import {
   ScopeHistory, defaultScopeDisplay, TIME_DIV_SECONDS, VOLTS_DIV,
-  scopeWindow, projectEnvelope, projectPlateaus, projectPlateauEdges, autoVoltsPerDiv, scopeY,
+  scopeWindow, projectSamples, projectEnvelope, projectPlateaus, projectPlateauEdges, autoVoltsPerDiv, scopeY,
   stepScopeTimeDivision
 } from './scopeDisplay'
 
@@ -40,12 +40,21 @@ const splitter = reactive<ExportConfig>({
 })
 
 const props=defineProps<{
-  token:string;session:string|null;recorder?:RecorderStatus;changing:boolean;detecting:boolean;recent:RecentCapture[]
+  token:string;session:string|null;playing:boolean;monitorError:string;recorder?:RecorderStatus;changing:boolean;detecting:boolean;recent:RecentCapture[]
 }>()
 const pre=defineModel<boolean>('pre',{required:true})
-const emit=defineEmits<{back:[];toggleRecord:[];disconnect:[];remember:[item:RecentCapture]}>()
+const emit=defineEmits<{back:[];stage:[target:HTMLElement|null];toggleDisplay:[];toggleRecord:[];disconnect:[];remember:[item:RecentCapture]}>()
 const page=ref<'capture'|'playback'|'settings'|'splitter'>('capture')
-const scopeMode = ref<'overlay' | 'stack' | 'xy' | 'injector'>('overlay')
+const scopeMode = ref<'monitor' | 'overlay' | 'stack' | 'xy' | 'injector'>(props.session?'monitor':'overlay')
+const monitorView = computed(() => scopeMode.value === 'monitor')
+const monitorStage = ref<HTMLElement|null>(null)
+watch(monitorStage, target => emit('stage',target), {flush:'post'})
+const modes = computed(() => [
+  ...(shared.value ? [{ label:'检测画面', value:'monitor' }] : []),
+  { label:'叠加', value:'overlay' }, { label:'分轨', value:'stack' },
+  { label:'XY', value:'xy', disabled:selected.value.length<2 },
+  { label:'注入机', value:'injector', disabled:shared.value && !ttlReady.value }
+])
 const injector = reactive<InjectorConfig>({ ...injectorDefaults, ttlMode:'active_low', ttlThresholdV:0.2 })
 const xyAppearance = reactive<InjectorConfig>({
   ...injectorDefaults, ttlMode: 'unverified', debugCandidate: 'raw',
@@ -239,14 +248,17 @@ const selectedMask = computed(() => channels.reduce((v, ch) => v | (ch.enabled ?
 const rates = computed(() => supportedSampleRates(form.source, selectedMask.value))
 const rateOptions = computed(() => rates.value.map(rate => ({ value: rate, label: formatRate(rate) })))
 const displayRate = computed(() => formatRate(actualRate.value || form.rate))
-const statusText = computed(() => stopping.value ? (displayOnly.value ? '正在停止' : '正在保存') : live.value ? (displayOnly.value ? '仅预览' : '录制中') : replaying.value ? '回放中' : '就绪')
 
 const previewFrameCount = ref(0)
 const previewStart = ref(0)
-const preview = ref<[number, number][][]>([])
 const scopeHistory = new ScopeHistory(180)
 const scopeDisplay = reactive(defaultScopeDisplay())
-const scopePacketCount = ref(0)
+const held = computed(() => monitorView.value ? !props.playing : isPointMode.value ? pointHeld.value : scopeDisplay.held)
+function toggleDisplay(){
+  if(monitorView.value)emit('toggleDisplay')
+  else if(isPointMode.value)pointHeld.value=!pointHeld.value
+  else scopeDisplay.held=!scopeDisplay.held
+}
 const scopeHasGaps = ref(false)
 const timeDivOptions = TIME_DIV_SECONDS.map(value => ({
   value, label: value === 0 ? '自动' : formatDuration(value) + '/格'
@@ -289,9 +301,9 @@ function onScopeKeydown(event: KeyboardEvent) {
         'input, textarea, select, button, [role="combobox"], [role="slider"]'))) return
   if (event.code === 'Space') {
     event.preventDefault()
-    if (isPointMode.value) pointHeld.value = !pointHeld.value
-    else scopeDisplay.held = !scopeDisplay.held
-  } else if (event.code === 'KeyA') autoScope()
+    toggleDisplay()
+  } else if (monitorView.value) return
+  else if (event.code === 'KeyA') autoScope()
   else if (event.code === 'KeyG') {
     if (isPointMode.value) activePointGrid.value = !activePointGrid.value
     else scopeDisplay.showGrid = !scopeDisplay.showGrid
@@ -299,7 +311,6 @@ function onScopeKeydown(event: KeyboardEvent) {
 }
 function clearScope() {
   scopeHistory.clear()
-  scopePacketCount.value = 0
   scopeHasGaps.value = false
 }
 let previewChannels: number[] = []
@@ -443,9 +454,10 @@ function drawScope() {
   ctx.textAlign = 'left'
   // Pixel-column envelopes preserve observed extrema and omit unobserved time
   // ranges. Never join independently triggered SDK windows.
-  const plotColumns = Math.max(1, Math.floor(gridWidth))
+  const plotColumns = Math.max(1, Math.min(4096,Math.floor(gridWidth*dpr)))
   const plots = previewChannels.map(id => ({
-    id, p: projectEnvelope(scopeHistory.slices, id, windowRange, plotColumns)
+    id, p: newest?.raw ? projectSamples(scopeHistory.slices, id, windowRange, plotColumns)
+      : projectEnvelope(scopeHistory.slices, id, windowRange, plotColumns)
   })).filter(item => item.p.covered > 0)
   if (!plots.length) {
     ctx.fillStyle = '#5d7289'
@@ -477,40 +489,55 @@ function drawScope() {
     ctx.strokeStyle = color
     ctx.globalAlpha = .92
     ctx.lineWidth = 1.2
-    // Draw both measured edge envelopes and real flat-level spans. The old
-    // min/max-only renderer made square-wave plateaus effectively invisible.
-    const flatTolerance = voltsDiv / pixelsDiv * 1.5
-    ctx.beginPath()
-    for (let x = 0; x < p.seen.length; ++x) {
-      if (!p.seen[x] || p.hi[x] - p.lo[x] <= flatTolerance) continue
-      const pixelX = left + (x + .5) * gridWidth / plotColumns
-      ctx.moveTo(pixelX, scopeY(p.lo[x], scopeDisplay.centerVolts[id], voltsDiv,
-        center, pixelsDiv))
-      ctx.lineTo(pixelX, scopeY(p.hi[x], scopeDisplay.centerVolts[id], voltsDiv,
-        center, pixelsDiv))
+    if ('paths' in p) {
+      ctx.lineWidth = 1
+      ctx.lineJoin = ctx.lineCap = 'round'
+      ctx.beginPath()
+      for (const points of p.paths) {
+        for(let i=0;i<points.length;i+=2){
+          const px=left+points[i]*gridWidth/plotColumns
+          const py=scopeY(points[i+1],scopeDisplay.centerVolts[id],voltsDiv,center,pixelsDiv)
+          if(i===0)ctx.moveTo(px,py)
+          if(i>0||points.length===2)ctx.lineTo(px,py)
+        }
+      }
+      ctx.stroke()
+    } else {
+      // Draw both measured edge envelopes and real flat-level spans. The old
+      // min/max-only renderer made square-wave plateaus effectively invisible.
+      const flatTolerance = voltsDiv / pixelsDiv * 1.5
+      ctx.beginPath()
+      for (let x = 0; x < p.seen.length; ++x) {
+        if (!p.seen[x] || p.hi[x] - p.lo[x] <= flatTolerance) continue
+        const pixelX = left + (x + .5) * gridWidth / plotColumns
+        ctx.moveTo(pixelX, scopeY(p.lo[x], scopeDisplay.centerVolts[id], voltsDiv,
+          center, pixelsDiv))
+        ctx.lineTo(pixelX, scopeY(p.hi[x], scopeDisplay.centerVolts[id], voltsDiv,
+          center, pixelsDiv))
+      }
+      ctx.stroke()
+      ctx.beginPath()
+      // Each horizontal segment belongs to a *measured* low-variation bin/run,
+      // clipped to its own acquisition interval. Missing data stays blank.
+      const plateaus = projectPlateaus(scopeHistory.slices, id, windowRange,
+        plotColumns, flatTolerance)
+      for (const segment of plateaus) {
+        const y = scopeY(segment.volts, scopeDisplay.centerVolts[id],
+          voltsDiv, center, pixelsDiv)
+        ctx.moveTo(left + segment.x0 * gridWidth / plotColumns, y)
+        ctx.lineTo(left + segment.x1 * gridWidth / plotColumns, y)
+      }
+      // A level changes exactly at a bucket boundary only when there are
+      // adjoining real samples. Never bridge different hardware trigger windows.
+      for (const edge of projectPlateauEdges(plateaus, flatTolerance)) {
+        const x = left + edge.x * gridWidth / plotColumns
+        ctx.moveTo(x, scopeY(edge.from, scopeDisplay.centerVolts[id],
+          voltsDiv, center, pixelsDiv))
+        ctx.lineTo(x, scopeY(edge.to, scopeDisplay.centerVolts[id],
+          voltsDiv, center, pixelsDiv))
+      }
+      ctx.stroke()
     }
-    ctx.stroke()
-    ctx.beginPath()
-    // Each horizontal segment belongs to a *measured* low-variation bin/run,
-    // clipped to its own acquisition interval. Missing data stays blank.
-    const plateaus = projectPlateaus(scopeHistory.slices, id, windowRange,
-      plotColumns, flatTolerance)
-    for (const segment of plateaus) {
-      const y = scopeY(segment.volts, scopeDisplay.centerVolts[id],
-        voltsDiv, center, pixelsDiv)
-      ctx.moveTo(left + segment.x0 * gridWidth / plotColumns, y)
-      ctx.lineTo(left + segment.x1 * gridWidth / plotColumns, y)
-    }
-    // A level changes exactly at a bucket boundary only when there are
-    // adjoining real samples. Never bridge different hardware trigger windows.
-    for (const edge of projectPlateauEdges(plateaus, flatTolerance)) {
-      const x = left + edge.x * gridWidth / plotColumns
-      ctx.moveTo(x, scopeY(edge.from, scopeDisplay.centerVolts[id],
-        voltsDiv, center, pixelsDiv))
-      ctx.lineTo(x, scopeY(edge.to, scopeDisplay.centerVolts[id],
-        voltsDiv, center, pixelsDiv))
-    }
-    ctx.stroke()
     ctx.restore()
     if (scopeMode.value === 'stack') {
       ctx.fillStyle = color
@@ -543,7 +570,6 @@ function handleEvent(event: AcqEvent & { start_index?: number }) {
       previewChannels = channels.filter(ch => (previewSourceMask.value ?? 0) & (1 << ch.id)).map(ch => ch.id)
       actualRate.value = event.rate || 0
       captured.value = event.total_frames || 0
-      preview.value = []
       previewFrameCount.value = 0
       clearScope()
       resetInjectorView()
@@ -606,14 +632,12 @@ function handleEvent(event: AcqEvent & { start_index?: number }) {
       break
     case 'preview':
       if (!scopeDisplay.held) {
-        preview.value = event.data || []
         previewStart.value = event.start_index || 0
         previewFrameCount.value = event.frames || 0
         if (scopeHistory.ingest({
           start_index: event.start_index, frames: event.frames,
           rate: event.rate, data: event.data
         }, previewChannels)) {
-          scopePacketCount.value = scopeHistory.slices.length
           scopeHasGaps.value = scopeHistory.hasGaps
         }
       }
@@ -719,7 +743,7 @@ watch(selectedMask, () => {
     scopeDisplay.adjustChannel = ids[0] ?? 0
   scheduleDraw()
 })
-watch(page, async () => {
+watch([page,monitorView], async () => {
   await nextTick()
   resizeObserver?.disconnect()
   if (scopeViewport.value) resizeObserver?.observe(scopeViewport.value)
@@ -790,6 +814,8 @@ function changeSource(value:'monitor'|'hantek'|'mock'){
     form.rate=ownRate
   }
   shared.value=value==='monitor'
+  if(shared.value)scopeMode.value='monitor'
+  else if(monitorView.value)scopeMode.value='overlay'
   if(value!=='monitor')form.source=value
   serial=0;epoch=-1
   errorText.value=sharedWarning.value=lastReplayPath.value=''
@@ -799,16 +825,17 @@ function changeSource(value:'monitor'|'hantek'|'mock'){
   previewSourceMask.value=null
   scopeDisplay.held=pointHeld.value=needsReplay.value=false
   previewChannels=[]
-  preview.value=[]
   clearScope()
   resetInjectorView()
 }
 function resumePreview(){
   clearTimeout(pollTimer)
   const generation=++pollGeneration
-  if(shared.value && page.value==='capture' && props.session)void pollMonitor(generation)
+  if(!shared.value || page.value!=='capture' || !props.session)return
+  if(monitorView.value && serial && !sharedWarning.value && !props.recorder?.disconnected)return
+  void pollMonitor(generation)
 }
-watch([page,shared,()=>props.session],resumePreview)
+watch([page,shared,monitorView,()=>props.session,()=>props.recorder?.disconnected],resumePreview)
 watch(()=>props.session,session=>{
   if(!session && shared.value)sharedWarning.value='监控会话已断开，请重新连接或选择其他采集源'
 })
@@ -831,25 +858,21 @@ function showBlock(block:MonitorBlock) {
     epoch=block.epoch
   }
   serial=block.serial
+  // 检测画面复用主界面的 WaveScope，只需要一次来源信息，不再解码第二份预览。
+  if(monitorView.value)return
   const bytes=atob(block.values)
   const buffer=new Uint8Array(bytes.length)
   for(let i=0;i<bytes.length;i++)buffer[i]=bytes.charCodeAt(i)
   const values=new Float32Array(buffer.buffer)
-  const stride=previewChannels.length, frames=values.length/stride
+  const frames=values.length/previewChannels.length
   captured.value+=frames
-  previewFrameCount.value=frames
   if(!scopeDisplay.held && !isPointMode.value) {
-    const bins=Math.min(1024,frames)
-    const data=previewChannels.map((_,k)=>Array.from({length:bins},(_,i):[number,number]=>{
-      let lo=Infinity,hi=-Infinity
-      const end=Math.floor((i+1)*frames/bins)
-      for(let j=Math.floor(i*frames/bins);j<end;j++) {
-        const v=values[j*stride+k]
-        lo=Math.min(lo,v);hi=Math.max(hi,v)
-      }
-      return [lo,hi]
-    }))
-    handleEvent({type:'preview',rate:block.rate,start_index:block.start,frames,data})
+    if(scopeHistory.ingestRaw(block.start,block.rate,previewChannels,values)){
+      previewFrameCount.value=frames
+      previewStart.value=block.start
+      scopeHasGaps.value=scopeHistory.hasGaps
+      scheduleDraw()
+    }
   } else if(isPointMode.value && !pointHeld.value) {
     const cfg=cloudConfig()
     if(!cfg.active)return
@@ -878,7 +901,8 @@ async function pollMonitor(generation:number){
       }
     }catch{if(generation===pollGeneration)sharedWarning.value='无法读取监控采样，请返回检测页检查会话'}
   }
-  if(!cancelled&&generation===pollGeneration)pollTimer=setTimeout(()=>pollMonitor(generation),sharedWarning.value?500:34)
+  if(cancelled||generation!==pollGeneration|| (monitorView.value&&serial&&!sharedWarning.value))return
+  pollTimer=setTimeout(()=>pollMonitor(generation),sharedWarning.value?500:34)
 }
 
 let crtTimer: ReturnType<typeof setInterval> | undefined
@@ -981,6 +1005,7 @@ onMounted(async () => {
 })
 onBeforeUnmount(() => {
   cancelled=true
+  emit('stage',null)
   clearTimeout(pollTimer)
   unsubscribe?.()
   resizeObserver?.disconnect()
@@ -1032,7 +1057,7 @@ async function beginRecord(save = true) {
   form.mask = selectedMask.value
   form.names = channels.map(c => c.name.trim())
   previewChannels = selected.value.map(c => c.id)
-  preview.value = []; previewFrameCount.value = 0
+  previewFrameCount.value = 0
   clearScope()
   pointHeld.value = false
   needsReplay.value = false
@@ -1158,13 +1183,12 @@ defineExpose({busy})
       <div v-if="page === 'capture'" class="capture-layout">
         <div class="capture-main">
           <div v-if="errorText" class="inline-alert">{{ errorText }} <button aria-label="关闭错误" @click="errorText = ''">×</button></div>
-          <div v-if="sharedWarning" class="inline-alert">{{sharedWarning}}</div>
+          <div v-if="sharedWarning || (monitorView && monitorError)" class="inline-alert" role="alert">{{sharedWarning || monitorError}}</div>
           <div v-if="!shared && (!bridgeReady || !nativeAvailable)" class="inline-alert subtle">
             {{ !bridgeReady ? 'Electron 桥接未加载；请使用桌面程序启动' : '未找到 zw_acq，请检查 Windows x64 采集组件' }}
           </div>
           <section class="scope-surface">
-            <div class="scope-toolbar">
-              <div class="scope-label"><span class="live-indicator" :class="{ running: live || (shared && !sharedWarning && !!actualRate) }"></span>{{shared?monitorLabel:form.source==='hantek'?'HT6004BX':'模拟设备'}}<b>{{actualRate?displayRate:shared?'等待采样':'待采集'}}</b></div>
+            <div class="scope-toolbar" :class="{following:monitorView}">
               <div class="scope-toolbar-end">
                 <div v-if="scopeMode === 'xy'" class="xy-pickers">
                   <label class="xy-picker">X
@@ -1183,7 +1207,7 @@ defineExpose({busy})
                   <span class="implant-channel-map">X CH{{ injector.xChannel + 1 }} · Y CH{{ injector.yChannel + 1 }} · TTL CH{{ injector.ttlChannel + 1 }}</span>
                   <el-button link size="small" @click="page = 'settings'">TTL 设置</el-button>
                 </div>
-                <div v-else class="trace-legend" role="group" aria-label="调节通道">
+                <div v-else-if="!monitorView" class="trace-legend" role="group" aria-label="调节通道">
                   <button v-for="ch in selected" :key="ch.id" type="button" class="trace-key"
                     :class="{ focused: scopeDisplay.adjustChannel === ch.id }"
                     :aria-pressed="scopeDisplay.adjustChannel === ch.id"
@@ -1197,19 +1221,20 @@ defineExpose({busy})
                     aria-label="导入回放" :disabled="!bridgeReady || live || replaying" @click="replayExisting" />
                   <el-button v-if="isPointMode && lastReplayPath && needsReplay" size="small"
                     :disabled="live || replaying" @click="rebuildReplay()">重绘</el-button>
-                  <el-button :icon="Aim" size="small" title="自动适配（A）"
+                  <el-button v-if="!monitorView" :icon="Aim" size="small" title="自动适配（A）"
                     aria-label="自动适配" :disabled="isPointMode && (pointHeld || replaying)" @click="autoScope" />
-                  <el-button :icon="(isPointMode ? pointHeld : scopeDisplay.held) ? VideoPlay : VideoPause" size="small"
-                    :title="(isPointMode ? pointHeld : scopeDisplay.held) ? '继续画面（空格）' : '暂停画面（空格）'"
-                    :aria-label="(isPointMode ? pointHeld : scopeDisplay.held) ? '继续画面' : '暂停画面'"
-                    @click="isPointMode ? pointHeld = !pointHeld : scopeDisplay.held = !scopeDisplay.held" />
+                  <el-button :icon="held ? VideoPlay : VideoPause" size="small"
+                    :title="held ? '继续画面（空格）' : '暂停画面（空格）'"
+                    :aria-label="held ? '继续画面' : '暂停画面'"
+                    @click="toggleDisplay" />
                   <el-button v-if="isPointMode" :icon="Delete" size="small" title="清屏"
                     aria-label="清屏" :disabled="replaying" @click="clearPointCloud" />
                 </div>
-                <el-segmented v-model="scopeMode" class="scope-mode" :options="[{ label: '叠加', value: 'overlay' }, { label: '分轨', value: 'stack' }, { label: 'XY', value: 'xy', disabled: selected.length < 2 }, { label: '注入机', value: 'injector' }]" size="small" />
+                <el-segmented v-model="scopeMode" aria-label="波形视图" class="scope-mode" :class="{wide:shared}" :options="modes" size="small" />
               </div>
             </div>
-            <div ref="scopeViewport" class="scope-viewport" :class="{ 'point-viewport': isPointMode }">
+            <div v-if="monitorView" ref="monitorStage" class="monitor-stage" />
+            <div v-else ref="scopeViewport" class="scope-viewport" :class="{ 'point-viewport': isPointMode }">
               <div v-if="!shared&&!live&&!starting&&!replaying&&!previewFrameCount&&!cloudHasData&&!lastReplayPath" class="idle-preview">
                 <svg viewBox="0 0 80 34" width="78" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M1 17h12l6-8 8 16 10-23 10 30 8-20 7 5h17"/>
@@ -1236,25 +1261,25 @@ defineExpose({busy})
                 {{ pointHeld ? '画面暂停' : needsReplay ? '待按新设置重绘' : '正在更新显示' }}
               </span>
             </div>
-            <div class="scope-foot">
+            <div v-if="!monitorView" class="scope-foot">
               <span :title="isPointMode ? '当前保留的同步采样对 / 点数上限' : undefined">{{ isPointMode ? formatCount(retained.points) + ' / ' + formatCount(activeWindow.pointLimit) + ' 点' : previewFrameCount ? formatCount(previewFrameCount) + ' 点 / 窗口' : '未开始采集' }}</span>
               <span v-if="(scopeMode === 'overlay' || scopeMode === 'stack') && previewFrameCount > 0"
                 class="scope-frame-index" :title="'起始帧 #' + formatCount(previewStart)">#{{ formatCount(previewStart) }}</span>
               <span v-if="isPointMode">
                 {{ retained.seconds ? formatDuration(retained.seconds) : '0 s' }}{{ retained.points > retained.inView ? ' · 超范围 ' + formatCount(retained.points - retained.inView) + ' 点' : '' }}{{ retained.limited ? ' · 点数受限' : '' }}{{ crtCounts.dropped ? ' · 显示遗漏' : '' }}
               </span>
-              <span v-else>{{ scopeDisplay.held ? '画面暂停' : (scopeHasGaps ? '预览窗口有间隔' : '分箱包络') + ' · ' + scopePacketCount + ' 组' }}</span>
+              <span v-else>{{ scopeDisplay.held ? '已暂停' : scopeHasGaps ? '预览有间隔' : '' }}</span>
             </div>
           </section>
 
-          <div v-if="shared" class="record-metrics">
-            <div class="metric"><small>已预览</small><strong>{{formatCount(captured)}}</strong><span>帧</span></div>
+          <div v-if="shared && (savingMonitor||finishing||reviewReady)" class="record-metrics">
+            <div class="metric"><small>预录</small><strong>{{recorder?.pre_blocks??0}}</strong><span>块</span></div>
             <div class="metric"><small>录制写入</small><strong>{{formatCount(recorder?.frames??0)}}</strong><span>帧</span></div>
             <div class="metric"><small>写盘队列</small><strong>{{recorder?.queued??0}}</strong><span>/ {{recorder?.capacity}}</span></div>
             <div v-if="savingMonitor||finishing" class="metric"><small>录制时长</small><strong>{{actualRate?formatSeconds((recorder?.frames??0)/actualRate):'--'}}</strong></div>
             <div v-else class="metric"><small>录制断点</small><strong>{{recorder?.gaps??0}}</strong><span>处</span></div>
           </div>
-          <div v-else class="record-metrics">
+          <div v-else-if="!shared && (live||starting||written||captured)" class="record-metrics">
             <div class="metric"><small>已采集</small><strong>{{ formatCount(captured) }}</strong><span>帧</span></div>
             <div class="metric"><small>{{ displayOnly ? '显示模式' : '已写入' }}</small><strong>{{ displayOnly ? 'LIVE' : formatCount(written) }}</strong><span>{{ displayOnly ? '无存盘' : '帧' }}</span></div>
             <div class="metric"><small>缓冲队列</small><strong>{{ pending }}</strong><span>/ 128<span v-if="crtFullFrame"> · 显示 {{ displayPending }}/32</span></span></div>
@@ -1267,7 +1292,6 @@ defineExpose({busy})
               <el-icon :size="14" class="events-chevron"><component :is="showLog ? ArrowUp : ArrowDown" /></el-icon>
             </button>
             <div v-if="showLog" class="event-list">
-              <div v-if="!history.length" class="events-empty">暂无记录</div>
               <div v-for="(item, index) in history.slice(0, 12)" :key="index" class="event-item" :class="item.level">
                 <time>{{ item.at }}</time><span>{{ item.message }}</span>
               </div>
@@ -1279,7 +1303,7 @@ defineExpose({busy})
           <div class="control-scroll">
             <section class="settings-group">
               <div class="group-heading"><h2>采集源</h2>
-                <small v-if="shared" class="follow">{{detecting?'检测中':'已连接'}}</small>
+                <small v-if="shared" class="follow">{{recorder?.disconnected?'离线':detecting?'检测中':'已连接'}}</small>
               </div>
               <div class="field">
                 <el-select :model-value="inputSource" aria-label="采集源" @change="changeSource"
@@ -1301,14 +1325,14 @@ defineExpose({busy})
                   </el-select>
                 </div>
                 <div class="field"><label>显示单位</label>
-                  <div v-if="shared&&!recorder?.hardware_connected" class="source-value">a.u.</div>
+                  <div v-if="monitorView||shared&&!recorder?.hardware_connected" class="source-value">{{recorder?.hardware_connected?'V':'a.u.'}}</div>
                   <el-segmented v-else v-model="form.unit" :options="['V', 'mV']" block/>
                 </div>
               </div>
             </section>
 
             <section class="settings-group">
-              <div class="group-heading"><h2>通道</h2><small>{{ selected.length }} / 4</small></div>
+              <div class="group-heading"><h2>通道</h2></div>
               <div v-if="shared" class="shared-channels">
                 <div v-for="ch in selected" :key="ch.id" :style="{'--ch':ch.color}"><i></i>CH{{ch.id+1}} <b>{{ch.name}}</b></div>
               </div>
@@ -1336,9 +1360,8 @@ defineExpose({busy})
               </div>
             </section>
 
-            <section v-if="!isPointMode" class="settings-group scope-display-settings">
+            <section v-if="!isPointMode && !monitorView" class="settings-group scope-display-settings">
               <div class="group-heading"><h2>示波显示</h2>
-                <el-button link size="small" @click="autoScope">自动适配</el-button>
               </div>
               <div v-if="scopeMode !== 'xy'" class="numeric-fields">
                 <div class="field"><label>时基</label>
@@ -1368,15 +1391,13 @@ defineExpose({busy})
               </div>
               <div class="scope-switches">
                 <label><span>网格</span><el-switch v-model="scopeDisplay.showGrid" size="small" /></label>
-                <label><span>暂停画面</span><el-switch v-model="scopeDisplay.held" size="small" /></label>
               </div>
             </section>
 
 
-            <section v-else class="settings-group point-settings">
+            <section v-else-if="isPointMode" class="settings-group point-settings">
               <div class="group-heading">
-                <h2>点云显示</h2>
-                <el-button link size="small" :disabled="pointHeld || replaying" @click="autoPointFit">自动适配</el-button>
+                <h2>轨迹</h2>
               </div>
               <div class="field"><label>保留方式</label>
                 <el-segmented v-model="activeWindow.windowMode" block :disabled="pointHeld || replaying"
@@ -1418,7 +1439,6 @@ defineExpose({busy})
               </div>
               <div class="scope-switches">
                 <label><span>网格</span><el-switch v-model="activePointGrid" size="small" /></label>
-                <label><span>冻结</span><el-switch v-model="pointHeld" size="small" /></label>
               </div>
             </section>
 
@@ -1441,7 +1461,6 @@ defineExpose({busy})
             <template v-if="shared">
               <div class="pre-row">
                 <el-checkbox v-model="pre" :disabled="savingMonitor||finishing||changing" title="最近 1 秒内，最多 64 块">预录 1 秒</el-checkbox>
-                <span>{{savingMonitor?'返回检测后继续录制':'最多 64 块'}}</span>
               </div>
               <el-button :type="savingMonitor?'danger':'primary'" size="large"
                 :disabled="changing||!recorder||finishing||(!savingMonitor&&(!session||!!sharedWarning||!actualRate))"
@@ -1462,7 +1481,7 @@ defineExpose({busy})
       <main v-else-if="page === 'settings'" class="splitter-page injector-settings-page">
         <div class="injector-settings-heading">
           <h2>注入机显示设置</h2>
-          <p>仅使用 CRT 输出 X Disp / Y Disp / TTLB，不连接高压偏转极板。TTL 有效极性和电平必须由现场工程师确认。</p>
+          <p>仅接 CRT 输出，禁止连接高压偏转极板。请现场核实 TTL 极性和电平。</p>
         </div>
         <div class="splitter-layout">
           <section class="split-panel">
@@ -1516,7 +1535,6 @@ defineExpose({busy})
               <el-checkbox v-model="injector.invertX">水平反向</el-checkbox>
               <el-checkbox v-model="injector.invertY">垂直反向</el-checkbox>
             </div>
-            <p class="injector-note">中心和比例调整时会重新投影保留点；TTL 条件变化会重新累积。</p>
           </section>
         </div>
         <div class="injector-settings-footer">
@@ -1528,7 +1546,6 @@ defineExpose({busy})
         </div>
       </main>
       <main v-else-if="page==='splitter'" class="splitter-page">
-        <div class="injector-settings-heading"><h2>导出波形 CSV</h2><p>读取 ZWRAW 文件或同一录制目录，按帧范围分割。</p></div>
         <div v-if="errorText" class="inline-alert">{{ errorText }}</div>
         <div class="splitter-layout">
           <section class="split-panel">
@@ -1549,16 +1566,11 @@ defineExpose({busy})
               <div class="field"><label>单位</label><el-segmented v-model="splitter.unit" :options="['V', 'mV']" block /></div></div>
           </section>
         </div>
-        <div class="splitter-footer"><span>{{live?'请先停止独立采集':'zhuru-wave-v1 · 所选通道按帧同步导出'}}</span><el-button type="primary" size="large" :icon="Download" :loading="exporting" :disabled="!bridgeReady||!nativeAvailable||busy||!splitter.input||!splitter.output||!exportSelections.length" @click="exportCsv">导出 CSV</el-button></div>
+        <div class="splitter-footer"><span>{{live?'请先停止独立采集':''}}</span><el-button type="primary" size="large" :icon="Download" :loading="exporting" :disabled="!bridgeReady||!nativeAvailable||busy||!splitter.input||!splitter.output||!exportSelections.length" @click="exportCsv">导出 CSV</el-button></div>
       </main>
 
-      <footer class="app-statusbar">
-        <span class="status-connection" :class="{ok:shared?!!actualRate&&!sharedWarning:bridgeReady&&nativeAvailable}"><i></i>
-          {{shared?(sharedWarning?'监控断开':actualRate?'跟随检测 · '+monitorLabel:'等待监控采样'):bridgeReady&&nativeAvailable?statusText:'采集组件未连接'}}
-        </span>
-        <span v-if="live && !displayOnly && freeDiskGb!==null">可用空间 {{freeDiskGb.toFixed(1)}} GB</span>
-        <span v-if="page==='capture'">空格 暂停画面　 A 自动适配　 G 网格</span>
-        <span v-else-if="page==='settings'">显示参数不改变原始数据</span>
+      <footer v-if="live && !displayOnly && freeDiskGb!==null" class="app-statusbar">
+        <span>可用空间 {{freeDiskGb.toFixed(1)}} GB</span>
       </footer>
     </div>
   </div>

@@ -13,7 +13,7 @@ def scale(values):
     return low-margin, high+margin
 
 
-def render(window, req, *, evidence=None):
+def render(window, req, *, evidence=None, bounds=None):
     samples, channels, rate, triggers, first, cuts, demo = window
     n = len(samples)
     info = dict(mode=req.mode, unit=evidence['unit'] if evidence else ('a.u.' if demo else 'V'))
@@ -39,7 +39,11 @@ def render(window, req, *, evidence=None):
             raise ValueError('通道不能重复')
         valid = samples[:, channels.index(req.ttl)] < .2 if req.ttl else np.ones(n, bool)
         vx, vy = samples[:, x], samples[:, y]
-        bounds = [*scale(vx[valid]), *scale(vy[valid])] if valid.any() else [-1,1,-1,1]
+        if bounds is None:
+            bounds = [*scale(vx[valid]), *scale(vy[valid])] if valid.any() else [-1,1,-1,1]
+        else:
+            left, right, low, high = bounds
+            valid &= (vx >= left) & (vx <= right) & (vy >= low) & (vy <= high)
         path = encode(vx, vy, valid, cuts, budget=n)
         info.update(format='xy-f32le-link-v1', bounds=bounds, reset=True, begin=0, end=n,
                     batches=[dict(start=0, stop=n, paths=[path])])

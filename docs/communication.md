@@ -279,6 +279,11 @@ POST /api/waveform/acquisition/status 请求体为 {"session_id":"wave-…"}。�
 
 ### Wave Collector 桌面桥
 
-开发者共享预览示例为 `POST /api/recordings/preview`，请求体 `{"admin_token":"<token>","session_id":"wave-…","after":0}`。只读预览不移除检测或录制队列中的块。仅在 Wave Collector 的“实时采集”页可见且跟随检测时串行轮询采样块，切页或切换来源时丢弃迟到的响应。录制状态由开发者入口独立轮询。采集源下的“断开监控设备”按钮向已有 `POST /api/video/stop` 传递 admin_token 与 session_id。
+开发者共享预览示例为 `POST /api/recordings/preview`，请求体 `{"admin_token":"<token>","session_id":"wave-…","after":0}`。只读预览不移除检测或录制队列中的块。跟随检测的默认画面复用主界面的 WaveScope，首次进入或重连时借用 preview 获取来源信息，持续显示沿用主界面唯一的读帧循环。其他实时预览视图可见时串行轮询采样块，切页或切换来源时丢弃迟到的响应。录制状态由开发者入口独立轮询。采集源下的“断开监控设备”按钮向已有 `POST /api/video/stop` 传递 admin_token 与 session_id。
 
 独立工具使用 `window.desktop.collector`。预加载注入当前账户凭据。主进程校验主窗口、主 frame 和开发者后处理 `collector:` 下的 status、capabilities、directory、input、replay-file、record、display、stop、crt-update、replay、export。目录与输入文件授权分开，限本次开发者登录，注销或页面销毁时撤销。固定的采集程序直接接收参数数组。CRT 显示通过 `collector:event` 和 `collector:ack` 限制为一张传输中和一张待发送的快照。硬件打开前检查监控连接，主进程也禁止在独立采集占用设备时重新打开监控来源。独立工具事件显示在本页，不写入生产检测结果。
+
+
+### 回放显示范围
+
+共享录制在 metadata.json 中保存 bounds 和 raw_window_s。录制 open 响应的 recorded_scale 表示原映射是否有可复用的量程，window_s 为建议窗口秒数。view 可传 recorded_scale=true。服务端只在 X、Y 对应录制的原映射时使用已验证的显示范围，先做 TTLB 和视野过滤，再按时间顺序编码。未请求或映射不匹配时继续按当前窗口自动适配。采样数据与区间导出不变。

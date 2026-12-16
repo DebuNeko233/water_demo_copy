@@ -18,6 +18,19 @@ from .recording_writer import check_space
 from .video_source import VideoSourceSettings
 
 
+def _display_bounds(meta, info):
+    """沿用录制时的坐标，只对已知物理映射生效。旧文件可缺少显示配置。"""
+    if not info['mapping']:
+        return None
+    values = meta.get('bounds')
+    if not isinstance(values, list):
+        values = [info['ranges'].get(k) for k in ('scan_min', 'scan_max', 'beam_min', 'beam_max')]
+    if (len(values) == 4 and all(type(v) in (int, float) and -1e6 <= v <= 1e6 for v in values)
+            and values[0] < values[1] and values[2] < values[3]):
+        return tuple(values)
+    return None
+
+
 class PlaybackLibrary:
     def __init__(self, root):
         self.root = root
@@ -117,7 +130,11 @@ class PlaybackLibrary:
                 with origin.open('rb') as f:
                     if f.read(8) != b'ZVORG01\0':
                         raise ValueError('来源索引无效')
+            bounds = _display_bounds(rec.metadata, info)
+            seconds = rec.metadata.get('raw_window_s', .5)
             result = {
+                'recorded_scale': bounds is not None,
+                'window_s': seconds if type(seconds) in (float, int) and .02 <= seconds <= 2 else .5,
                 'handle': uuid4().hex,
                 'frames': rec.frames,
                 'rate': rec.rate,
@@ -139,16 +156,26 @@ class PlaybackLibrary:
                 manifest,
                 path.stat().st_mtime_ns,
                 result['indexed'],
+                bounds,
             )
             while len(self.opened) > 16:
                 self.opened.popitem(last=False)
         return result
 
+    def display_bounds(self, handle, x, y):
+        with self.lock:
+            if handle not in self.opened:
+                raise ValueError('请重新打开录制')
+            _, source, _, _, _, bounds = self.opened[handle]
+            if source and (x, y) == (source.scan_channel, source.beam_channel):
+                return bounds
+            return None
+
     def read(self, handle, start, count):
         with self.lock:
             if handle not in self.opened:
                 raise ValueError('请重新打开录制')
-            file, source, manifest, stamp, indexed = self.opened[handle]
+            file, source, manifest, stamp, indexed, _ = self.opened[handle]
         path = manifest or file
         if (
             path.is_symlink()

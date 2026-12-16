@@ -299,6 +299,9 @@ def test_permissions_live_playback_and_logout(tmp_path, monkeypatch):
         key = call('list')[0]['id']
         rec = call('open', id=key)
         params = {'handle': rec['handle'], 'start': 0, 'count': 100}
+        assert rec['window_s'] == .08 and rec['recorded_scale']
+        fixed = call('view', mode='xy', recorded_scale=True, **params)
+        assert fixed['display']['bounds'] == [-3, 3, -.2, 2.2]
         original = post('waveform/acquisition/status', session_id=sid)['frame_index']
         for _ in range(4):
             assert call('view', mode='xy', **params)['count'] == 100
@@ -486,3 +489,36 @@ def test_collector_single_channel_time_review_keeps_detector_strict(tmp_path):
     assert np.array_equal(lib.read(rec['handle'], 0, len(samples))[0][:, 0], samples)
     with pytest.raises(ValueError):
         CollectorRecording(path)
+
+
+def test_recorded_scale_is_bound_to_original_physical_axes(tmp_path):
+    key, _ = fixture(tmp_path, hardware=True)
+    library = PlaybackLibrary(tmp_path)
+    manifest = tmp_path / key / 'metadata.json'
+    metadata = json.loads(manifest.read_text())
+    assert metadata['raw_window_s'] == .5
+    metadata.update(bounds=[-5, 6, -1, 4], raw_window_s=.32)
+    manifest.write_text(json.dumps(metadata))
+    rec = library.open(key, None)
+    assert rec['window_s'] == .32 and rec['recorded_scale']
+    assert library.display_bounds(rec['handle'], 'X2', 'X1') == (-5, 6, -1, 4)
+    assert library.display_bounds(rec['handle'], 'X1', 'X2') is None
+    metadata.update(bounds=[0, 0, -1, 4], raw_window_s='bad')
+    manifest.write_text(json.dumps(metadata))
+    old = library.open(key, None)
+    assert old['window_s'] == .5 and not old['recorded_scale']
+
+
+def test_fixed_xy_view_gates_visible_points_and_preserves_gaps():
+    data = np.array([[0, 1, 0], [.1, 1, .2], [.2, 1, .19],
+                     [9, 0, 0], [.3, 0, .1]], dtype='<f4')
+    original = data.copy()
+    window = (data, ['X1', 'Y1', 'X2'], 100, None, 0, [3], False)
+    req = SimpleNamespace(mode='xy', x='X1', y='Y1', ttl='X2', start=0)
+    bounds = (-3, 3, -.2, 2.2)
+    disp = render(window, req, bounds=bounds)['display']
+    assert disp['bounds'] == bounds
+    path = base64.b64decode(disp['batches'][0]['paths'][0])
+    assert path[-3:] == bytes([0, 1, 0])
+    np.testing.assert_array_equal(np.frombuffer(path[:-3], '<f4').reshape(-1, 2), data[[0, 2, 4], :2])
+    np.testing.assert_array_equal(data, original)

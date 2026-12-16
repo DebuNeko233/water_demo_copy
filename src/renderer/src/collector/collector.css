@@ -36,8 +36,6 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .warning-bar,.device-note{font-size:12px;line-height:1.7;background:#35291e;color:#ffcf91;padding:8px 16px}
 .device-note{border-radius:7px;margin-bottom:14px}
 .device-note button{margin-top:4px;height:28px}
-.status-connection i{width:7px;height:7px;background:#738399;border-radius:50%;display:block}
-.scope-label b{padding-left:10px;border-left:1px solid #30475c;color:#90b4d1;font:500 12px Consolas,monospace}
 .source-value{height:var(--ui-control);display:flex;align-items:center;padding:0 10px;color:#d8eafa;background:#0d1926;border-radius:5px;font:13px Consolas,monospace}
 .group-heading .follow{font-size:12px;color:#78dcb8}
 .shared-channels{display:flex;flex-wrap:wrap;gap:8px}
@@ -64,9 +62,6 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .inline-alert button{width:24px;height:24px;flex:0 0 24px;display:grid;place-items:center;padding:0;color:inherit;border:0;border-radius:5px;background:transparent;font-size:17px;font-weight:400;line-height:1}
 .scope-surface{display:flex;flex-direction:column;flex:1 1 auto;min-height:320px;border:1px solid #2b3b50;background:#06111e;border-radius:9px;overflow:hidden;box-shadow:0 15px 44px rgba(0,0,0,.13)}
 .scope-toolbar{height:48px;flex:0 0 48px;display:flex;align-items:center;justify-content:space-between;gap:12px;background:#112236;border-bottom:1px solid #27384d;padding:0 14px}
-.scope-label{display:flex;align-items:center;gap:10px;font-size:13px;font-weight:700;color:#dde8f4;white-space:nowrap}
-.live-indicator{width:8px;height:8px;background:#5b7189;border-radius:50%;display:block}
-.live-indicator.running{background:#69dea9;box-shadow:0 0 10px rgba(105,222,169,.5)}
 .scope-toolbar-end{display:flex;align-items:center;gap:12px;min-width:0}
 .trace-legend{display:flex;align-items:center;gap:14px;min-width:0;overflow:hidden}
 .trace-key{display:inline-flex;align-items:center;gap:7px;color:#aabdd0;font-size:11px;white-space:nowrap;max-width:100px;text-overflow:ellipsis;overflow:hidden}
@@ -136,7 +131,6 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .action-hint,.record-location{display:block;text-align:center;color:#718aa4;font-size:11px;line-height:1.4}
 .record-location{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .app-statusbar{height:32px;flex:0 0 32px;border-top:1px solid #29374a;background:#101927;display:flex;justify-content:space-between;align-items:center;padding:0 18px;color:#91a9bf;font-size:12px;letter-spacing:.01em}
-.status-connection{display:inline-flex;align-items:center;gap:8px}.status-connection.ok{color:#83bba8}.status-connection.ok i{background:#4dd7a2}
 .splitter-page{flex:1;min-height:0;overflow:auto;max-width:1060px;width:100%;margin:0 auto;padding:28px 28px;display:flex;flex-direction:column}
 .splitter-layout{display:grid;grid-template-columns:1fr 1.05fr;gap:16px;align-items:stretch}
 .split-panel{background:#152233;border:1px solid #304054;border-radius:9px;padding:20px;min-width:0}
@@ -200,7 +194,13 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .scope-foot>.scope-frame-index{flex:0 0 auto;white-space:nowrap;color:#a5bbd0;text-align:center;font-variant-numeric:tabular-nums}
 
 /* Compact oscilloscope controls: distinct channel selection and no overlapping toolbar content. */
-.scope-toolbar-end{flex:1 1 auto;justify-content:flex-end;gap:8px}
+.scope-toolbar-end{flex:1 1 auto;gap:8px}
+.scope-toolbar-tools{margin-left:auto}
+.monitor-stage{display:flex;align-items:center;justify-content:center;flex:1;min-height:0;container-type:size;background:#071824}
+.scope-toolbar-end .scope-mode.wide{flex:0 0 326px;width:326px}
+.scope-mode.wide .el-segmented__item:first-child{flex-grow:1.5}
+.scope-toolbar.following .scope-mode{order:-1}
+.scope-toolbar.following .scope-toolbar-end{justify-content:space-between}
 .scope-toolbar-tools{display:flex;align-items:center;gap:4px;flex:0 0 auto}
 .scope-toolbar-tools>.el-button{margin:0;width:28px;min-width:28px;height:28px;min-height:28px;padding:0;border-radius:7px}
 .trace-legend{flex:0 1 auto;gap:3px}
@@ -212,9 +212,10 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .implant-channel-map{min-width:0;max-width:185px;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto}
 .implant-mode-note>.el-button{flex:0 0 auto}
 .scope-canvas{touch-action:pan-y}
+.crt-control-pad{opacity:0;pointer-events:none;transition:opacity .15s}
+.point-viewport:hover .crt-control-pad,.crt-control-pad:focus-within{opacity:1;pointer-events:auto}
 @media(max-width:1320px){
   .scope-toolbar{min-height:48px;height:auto;flex:0 0 auto;flex-wrap:wrap;align-content:center;row-gap:5px;padding:7px 12px}
-  .scope-label{flex:1 1 100%}
   .scope-toolbar-end{width:100%;flex:1 1 100%;justify-content:space-between;gap:6px}
   .implant-mode-note{max-width:none;overflow:visible}
   .implant-channel-map{max-width:130px}
@@ -222,6 +223,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 @media(max-width:1120px){
   .scope-toolbar-end{flex-wrap:wrap;row-gap:4px}
   .scope-toolbar-end .scope-mode{margin-left:auto;flex:0 0 214px;width:214px}
+  .scope-toolbar-end .scope-mode.wide{width:288px;flex-basis:288px}
+  .scope-toolbar.following .scope-mode{margin-left:0}
   .trace-legend{flex-wrap:wrap}
 }
 
