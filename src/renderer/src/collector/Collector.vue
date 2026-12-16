@@ -17,7 +17,7 @@ import { InjectorCRT, injectorDefaults, type InjectorConfig } from './injectorCR
 import type { CrtRunConfig, PointWindowConfig } from '../../../shared/injectorConfig'
 import {
   ScopeHistory, defaultScopeDisplay, TIME_DIV_SECONDS, VOLTS_DIV,
-  scopeWindow, projectSamples, projectEnvelope, projectPlateaus, projectPlateauEdges, autoVoltsPerDiv, scopeY,
+  scopeWindow, projectSamples, projectEnvelope, autoVoltsPerDiv, divisionLabel, scopeY,
   stepScopeTimeDivision
 } from './scopeDisplay'
 
@@ -44,6 +44,7 @@ const props=defineProps<{
 }>()
 const pre=defineModel<boolean>('pre',{required:true})
 const emit=defineEmits<{back:[];stage:[target:HTMLElement|null];toggleDisplay:[];toggleRecord:[];disconnect:[];remember:[item:RecentCapture]}>()
+const shared = ref(Boolean(props.session))
 const page=ref<'capture'|'playback'|'settings'|'splitter'>('capture')
 const scopeMode = ref<'monitor' | 'overlay' | 'stack' | 'xy' | 'injector'>(props.session?'monitor':'overlay')
 const monitorView = computed(() => scopeMode.value === 'monitor')
@@ -263,10 +264,11 @@ const scopeHasGaps = ref(false)
 const timeDivOptions = TIME_DIV_SECONDS.map(value => ({
   value, label: value === 0 ? '自动' : formatDuration(value) + '/格'
 }))
-const voltageDivOptions = VOLTS_DIV.map(value => ({
-  value, label: value === 0 ? '自动' : (value < 1 ?
-    Number((value * 1000).toFixed(3)) + ' mV/格' : value + ' V/格')
-}))
+const displayUnit = ref<'自动' | 'V' | 'mV'>('自动')
+const scaleUnit = computed(() => shared.value && form.source === 'mock' ? 'a.u.' : displayUnit.value)
+const voltageDivOptions = computed(() => VOLTS_DIV.map(value => ({
+  value, label: value === 0 ? '自动' : divisionLabel(value, scaleUnit.value)
+})))
 function autoScope() {
   if (isPointMode.value) { autoPointFit(); return }
   scopeDisplay.secondsPerDiv = 0
@@ -325,11 +327,6 @@ function formatRate(rate: number): string {
   if (rate >= 1e6) return `${Number((rate / 1e6).toFixed(3))} MSa/s`
   if (rate >= 1e3) return `${Number((rate / 1e3).toFixed(3))} kSa/s`
   return `${Number(rate.toFixed(2))} Sa/s`
-}
-function formatVoltage(volts: number): string {
-  if(shared.value && form.source==='mock')return Number(volts.toPrecision(3))+' a.u.'
-  return form.unit==='mV' ? String(Number((volts * 1000).toPrecision(3))) + ' mV' :
-    String(Number(volts.toPrecision(3))) + ' V'
 }
 function formatCount(n: number): string { return Math.max(0, n).toLocaleString('zh-CN') }
 function formatSeconds(n: number): string {
@@ -418,18 +415,21 @@ function drawScope() {
   ctx.fillRect(0, 0, width, height)
   const left = 22, right = width - 23, top = 22, bottom = height - 29
   const gridWidth = right - left, gridHeight = bottom - top
-  ctx.lineWidth = 1
-  if (scopeDisplay.showGrid) {
-  for (let x = 0; x <= 10; x++) {
-    const px = left + x * gridWidth / 10
-    ctx.strokeStyle = x === 5 ? 'rgba(108,139,170,.23)' : 'rgba(91,123,149,.115)'
-    ctx.beginPath(); ctx.moveTo(px + .5, top); ctx.lineTo(px + .5, bottom); ctx.stroke()
-  }
-  for (let y = 0; y <= 8; y++) {
-    const py = top + y * gridHeight / 8
-    ctx.strokeStyle = y === 4 ? 'rgba(108,139,170,.23)' : 'rgba(91,123,149,.115)'
-    ctx.beginPath(); ctx.moveTo(left, py + .5); ctx.lineTo(right, py + .5); ctx.stroke()
-  }
+  const stack = scopeMode.value === 'stack'
+  const drawGrid = (lanes: number) => {
+    if (!scopeDisplay.showGrid) return
+    ctx.lineWidth = 1
+    for (let x = 0; x <= 10; x++) {
+      const px = left + x * gridWidth / 10
+      ctx.strokeStyle = x === 5 ? 'rgba(108,139,170,.23)' : 'rgba(91,123,149,.115)'
+      ctx.beginPath(); ctx.moveTo(px + .5, top); ctx.lineTo(px + .5, bottom); ctx.stroke()
+    }
+    // 分轨时每轨独立八格，网格间距与电压换算使用同一分母。
+    for (let y = 0; y <= 8 * lanes; y++) {
+      const py = top + y * gridHeight / (8 * lanes)
+      ctx.strokeStyle = y % 8 === 4 ? 'rgba(108,139,170,.23)' : 'rgba(91,123,149,.115)'
+      ctx.beginPath(); ctx.moveTo(left, py + .5); ctx.lineTo(right, py + .5); ctx.stroke()
+    }
   }
   ctx.fillStyle = '#60748b'
   ctx.font = '11px Consolas, Menlo, monospace'
@@ -437,6 +437,7 @@ function drawScope() {
   const windowRange = scopeWindow(newest, scopeDisplay.secondsPerDiv,
     scopeDisplay.horizontalShiftDiv)
   if (!windowRange) {
+    drawGrid(stack ? Math.max(1, selected.value.length) : 1)
     ctx.fillStyle = '#5d7289'
     ctx.textAlign = 'center'
     ctx.font = '13px "Microsoft YaHei UI", system-ui, sans-serif'
@@ -456,9 +457,10 @@ function drawScope() {
   // ranges. Never join independently triggered SDK windows.
   const plotColumns = Math.max(1, Math.min(4096,Math.floor(gridWidth*dpr)))
   const plots = previewChannels.map(id => ({
-    id, p: newest?.raw ? projectSamples(scopeHistory.slices, id, windowRange, plotColumns)
-      : projectEnvelope(scopeHistory.slices, id, windowRange, plotColumns)
+    id, p: newest?.raw ? projectSamples(scopeHistory.slices, id, windowRange, plotColumns, scopeDisplay.centerVolts[id])
+      : projectEnvelope(scopeHistory.slices, id, windowRange, plotColumns, scopeDisplay.centerVolts[id])
   })).filter(item => item.p.covered > 0)
+  drawGrid(stack ? Math.max(1, plots.length) : 1)
   if (!plots.length) {
     ctx.fillStyle = '#5d7289'
     ctx.textAlign = 'center'
@@ -466,20 +468,14 @@ function drawScope() {
     ctx.textAlign = 'left'
     return
   }
-  let globalPeak = .0005
-  if (scopeMode.value === 'overlay') {
-    for (const { id, p } of plots)
-      globalPeak = Math.max(globalPeak, p.peak + Math.abs(scopeDisplay.centerVolts[id]))
-  }
+  const globalPeak = Math.max(...plots.map(({p}) => p.peak))
+  const laneCount = stack ? plots.length : 1
   plots.forEach(({ id, p }, lane) => {
-    const laneCount = scopeMode.value === 'stack' ? plots.length : 1
     const laneHeight = gridHeight / laneCount
-    const laneTop = top + (scopeMode.value === 'stack' ? lane * laneHeight : 0)
+    const laneTop = top + (stack ? lane * laneHeight : 0)
     const center = laneTop + laneHeight / 2
     const manual = scopeDisplay.voltsPerDiv[id]
-    const peak = scopeMode.value === 'stack'
-      ? Math.max(.0005, p.peak + Math.abs(scopeDisplay.centerVolts[id])) : globalPeak
-    const voltsDiv = manual > 0 ? manual : autoVoltsPerDiv(peak)
+    const voltsDiv = manual > 0 ? manual : autoVoltsPerDiv(stack ? p.peak : globalPeak)
     const pixelsDiv = laneHeight / 8
     const color = channels[id].color
     ctx.save()
@@ -488,64 +484,32 @@ function drawScope() {
     ctx.clip()
     ctx.strokeStyle = color
     ctx.globalAlpha = .92
-    ctx.lineWidth = 1.2
-    if ('paths' in p) {
-      ctx.lineWidth = 1
-      ctx.lineJoin = ctx.lineCap = 'round'
-      ctx.beginPath()
-      for (const points of p.paths) {
-        for(let i=0;i<points.length;i+=2){
-          const px=left+points[i]*gridWidth/plotColumns
-          const py=scopeY(points[i+1],scopeDisplay.centerVolts[id],voltsDiv,center,pixelsDiv)
-          if(i===0)ctx.moveTo(px,py)
-          if(i>0||points.length===2)ctx.lineTo(px,py)
-        }
+    ctx.lineWidth = newest?.raw ? 1 : 1.2
+    ctx.lineJoin = ctx.lineCap = 'round'
+    ctx.beginPath()
+    for (const points of p.paths) {
+      for (let i = 0; i < points.length; i += 2) {
+        const px = left + points[i] * gridWidth / plotColumns
+        const py = scopeY(points[i+1], scopeDisplay.centerVolts[id], voltsDiv, center, pixelsDiv)
+        if (i === 0) ctx.moveTo(px, py)
+        if (i > 0 || points.length === 2) ctx.lineTo(px, py)
       }
-      ctx.stroke()
-    } else {
-      // Draw both measured edge envelopes and real flat-level spans. The old
-      // min/max-only renderer made square-wave plateaus effectively invisible.
-      const flatTolerance = voltsDiv / pixelsDiv * 1.5
-      ctx.beginPath()
-      for (let x = 0; x < p.seen.length; ++x) {
-        if (!p.seen[x] || p.hi[x] - p.lo[x] <= flatTolerance) continue
-        const pixelX = left + (x + .5) * gridWidth / plotColumns
-        ctx.moveTo(pixelX, scopeY(p.lo[x], scopeDisplay.centerVolts[id], voltsDiv,
-          center, pixelsDiv))
-        ctx.lineTo(pixelX, scopeY(p.hi[x], scopeDisplay.centerVolts[id], voltsDiv,
-          center, pixelsDiv))
-      }
-      ctx.stroke()
-      ctx.beginPath()
-      // Each horizontal segment belongs to a *measured* low-variation bin/run,
-      // clipped to its own acquisition interval. Missing data stays blank.
-      const plateaus = projectPlateaus(scopeHistory.slices, id, windowRange,
-        plotColumns, flatTolerance)
-      for (const segment of plateaus) {
-        const y = scopeY(segment.volts, scopeDisplay.centerVolts[id],
-          voltsDiv, center, pixelsDiv)
-        ctx.moveTo(left + segment.x0 * gridWidth / plotColumns, y)
-        ctx.lineTo(left + segment.x1 * gridWidth / plotColumns, y)
-      }
-      // A level changes exactly at a bucket boundary only when there are
-      // adjoining real samples. Never bridge different hardware trigger windows.
-      for (const edge of projectPlateauEdges(plateaus, flatTolerance)) {
-        const x = left + edge.x * gridWidth / plotColumns
-        ctx.moveTo(x, scopeY(edge.from, scopeDisplay.centerVolts[id],
-          voltsDiv, center, pixelsDiv))
-        ctx.lineTo(x, scopeY(edge.to, scopeDisplay.centerVolts[id],
-          voltsDiv, center, pixelsDiv))
-      }
-      ctx.stroke()
     }
+    ctx.stroke()
     ctx.restore()
-    if (scopeMode.value === 'stack') {
+    const scaleLabel = divisionLabel(voltsDiv, scaleUnit.value)
+    if (!stack) {
+      // 各通道允许独立手动调档，图上方按通道颜色显示实际档位。
+      ctx.fillStyle = color
+      ctx.font = '11px Consolas, Menlo, monospace'
+      ctx.fillText('CH' + (id + 1) + '  ' + scaleLabel, left + lane * gridWidth / plots.length, 15)
+    } else {
       ctx.fillStyle = color
       ctx.font = '11px Consolas, Menlo, monospace'
       ctx.fillText(channels[id].name, left + 10, laneTop + 17)
       ctx.fillStyle = '#8297ad'
       ctx.textAlign = 'right'
-      ctx.fillText(formatVoltage(voltsDiv) + '/格', right - 8, laneTop + 17)
+      ctx.fillText(scaleLabel, right - 8, laneTop + 17)
       ctx.textAlign = 'left'
       if (lane > 0) {
         ctx.strokeStyle = '#25364a'
@@ -677,7 +641,11 @@ function handleEvent(event: AcqEvent & { start_index?: number }) {
 watch([rates, selectedMask], () => {
   if (!live.value && rates.value.length && !rates.value.includes(form.rate)) form.rate = preferredSampleRate(rates.value)
 }, { immediate: true })
-watch([scopeMode, () => form.unit, selectedMask], scheduleDraw)
+watch(displayUnit, unit => {
+  // 原生录制的元数据仍只接收 V / mV，显示自动换算不改采集值。
+  if (unit !== '自动') form.unit = unit
+})
+watch([scopeMode, scaleUnit, selectedMask], scheduleDraw)
 watch(scopeDisplay, () => {
   scheduleDraw()
   try {
@@ -750,7 +718,6 @@ watch([page,monitorView], async () => {
   scheduleDraw()
 })
 
-const shared = ref(Boolean(props.session))
 const savingMonitor = computed(()=>props.recorder?.state==='recording')
 const finishing = computed(()=>props.recorder?.state==='stopping')
 const inputSource=computed(()=>shared.value?'monitor':form.source)
@@ -1326,7 +1293,7 @@ defineExpose({busy})
                 </div>
                 <div class="field"><label>显示单位</label>
                   <div v-if="monitorView||shared&&!recorder?.hardware_connected" class="source-value">{{recorder?.hardware_connected?'V':'a.u.'}}</div>
-                  <el-segmented v-else v-model="form.unit" :options="['V', 'mV']" block/>
+                  <el-segmented v-else v-model="displayUnit" :options="['自动', 'V', 'mV']" block/>
                 </div>
               </div>
             </section>
@@ -1379,7 +1346,7 @@ defineExpose({busy})
                     <el-option v-for="ch in selected" :key="ch.id" :value="ch.id" :label="'CH' + (ch.id + 1)" />
                   </el-select>
                 </div>
-                <div class="field"><label>显示 V/格</label>
+                <div class="field"><label>每格幅值</label>
                   <el-select v-model="scopeDisplay.voltsPerDiv[scopeDisplay.adjustChannel]" aria-label="显示电压每格">
                     <el-option v-for="entry in voltageDivOptions" :key="entry.value" :value="entry.value" :label="entry.label" />
                   </el-select>

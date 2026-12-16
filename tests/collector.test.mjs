@@ -140,3 +140,59 @@ test('live time view retains ordered physical samples, both extrema and singleto
   assert.equal(history.slices.length,1)
   assert.equal(history.hasGaps,false)
 })
+
+const {projectEnvelope, autoVoltsPerDiv, divisionLabel}=await load('renderer/src/collector/scopeDisplay')
+
+test('native time plots join square-wave shoulders, slopes and boundaries in a single trigger',()=>{
+  const history=new ScopeHistory()
+  const bins=[[0,0],[0,.25],[.28,.65],[.7,1],[1,1],[0,0],[0,1],[0,0]]
+  assert.ok(history.ingest({start_index:0,rate:1e6,frames:80,data:[bins]},[1]))
+  const view=scopeWindow(history.latest,0,0)
+  const {paths,covered,peak}=projectEnvelope(history.slices,1,view,800)
+  assert.equal(paths.length,1)
+  assert.equal(covered,8)
+  assert.equal(peak,1)
+  const points=paths[0]
+  assert.deepEqual(points.slice(0,2),[0,0])
+  assert.deepEqual(points.slice(-2),[800,0])
+  for(let i=2;i<points.length;i+=2){
+    assert.ok(points[i]>=points[i-2])
+    // Every level change is vertical, and no value outside the envelope is added.
+    if(points[i+1]!==points[i-1])assert.equal(points[i],points[i-2])
+    assert.ok(points[i+1]>=0&&points[i+1]<=1)
+  }
+  for (const level of bins.flat())assert.ok(points.some((v,i)=>i%2&&v===level))
+  const zoom=projectEnvelope(history.slices,1,{...view,left:1,right:2},1000)
+  assert.deepEqual(zoom.paths,[[0,0,1000,0]])
+  const compressed=projectEnvelope(history.slices,1,view,1)
+  assert.equal(compressed.peak,1)
+  assert.ok(compressed.paths[0].some((v,i)=>i%2&&v===1))
+})
+
+test('native bands never bridge trigger windows, missing packets or physical channels',()=>{
+  const history=new ScopeHistory()
+  for(const start of [0,10,30]){
+    history.ingest({start_index:start,rate:100,frames:10,data:[[[0,0]],[[5,6]]]},[0,2])
+  }
+  const view={left:0,right:40,rate:100,secondsPerDiv:.04}
+  const plot=projectEnvelope(history.slices,2,view,400,5)
+  assert.deepEqual(plot.paths.map(p=>[p[0],p.at(-2)]),[[0,100],[100,200],[300,400]])
+  assert.equal(plot.peak,1)
+  assert.equal(projectEnvelope(history.slices,2,view,1).paths.length,3)
+  assert.equal(projectEnvelope(history.slices,1,view,400).covered,0)
+  assert.equal(projectEnvelope(history.slices,0,view,400).peak,0)
+})
+
+test('auto divisions round up on the 1-2-5 scale and format engineering units',()=>{
+  for(const [peak,step,label] of [
+    [0,.001,'1 mV/格'],[.32,.1,'100 mV/格'],[-.66,.2,'200 mV/格'],
+    [.701,.5,'500 mV/格'],[3.5,1,'1 V/格'],[3.51,2,'2 V/格'],[15,5,'5 V/格'],[50,20,'20 V/格']
+  ]){
+    assert.equal(autoVoltsPerDiv(peak),step)
+    assert.ok(Math.abs(peak)<=3.5*step)
+    assert.equal(divisionLabel(step),label)
+  }
+  assert.equal(divisionLabel(.1,'V'),'0.1 V/格')
+  assert.equal(divisionLabel(1,'mV'),'1000 mV/格')
+  assert.equal(divisionLabel(.2,'a.u.'),'0.2 a.u./格')
+})

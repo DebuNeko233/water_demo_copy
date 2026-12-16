@@ -58,7 +58,7 @@ export class ScopeHistory {
         !Array.isArray(event.data) || event.data.length !== channels.length) return false
     const data: Envelope[][] = []
     for (const row of event.data) {
-      if (!Array.isArray(row) || !row.length || row.length > 4096) return false
+      if (!Array.isArray(row) || !row.length || row.length > 4096 || row.length > frames!) return false
       const line: Envelope[] = []
       for (const bin of row) {
         if (!Array.isArray(bin) || bin.length !== 2 ||
@@ -101,11 +101,26 @@ export function scopeWindow(latest: TimeSlice | undefined, secondsPerDiv: number
   if (!latest) return null
   const div = secondsPerDiv > 0 ? secondsPerDiv : latest.frames / latest.rate / 10
   const shift = Math.max(0, horizontalShiftDiv)
-  const right = latest.start + latest.frames - shift * div * latest.rate
-  return { left: right - 10 * div * latest.rate, right, rate: latest.rate, secondsPerDiv: div }
+  const span = secondsPerDiv > 0 ? 10 * div * latest.rate : latest.frames
+  const right = latest.start + latest.frames - shift * span / 10
+  return { left: right - span, right, rate: latest.rate, secondsPerDiv: div }
 }
 export function autoVoltsPerDiv(peakVolts: number): number {
-  return Math.max(.000125, Math.abs(peakVolts) / 3.5)
+  // 每轨上下各四格，峰值距边缘至少半格。量程只向上取档，不能四舍五入裁掉峰值。
+  const peak = Math.abs(peakVolts)
+  for (const step of VOLTS_DIV) {
+    if (step > 0 && step * 3.5 >= peak) return step
+  }
+  // 直流偏移或大信号超出手动档时，仍按 1、2、5 扩展显示范围。
+  const required = peak / 3.5
+  const base = 10 ** Math.floor(Math.log10(required))
+  return base * (required <= base ? 1 : required <= 2 * base ? 2 : required <= 5 * base ? 5 : 10)
+}
+
+export function divisionLabel(volts: number, unit: '自动' | 'mV' | 'V' | 'a.u.' = '自动'): string {
+  const display = unit === '自动' ? (volts < 1 ? 'mV' : 'V') : unit
+  const number = display === 'mV' ? volts * 1000 : volts
+  return Number(number.toPrecision(6)) + ' ' + display + '/格'
 }
 export function scopeY(volts: number, centerVolts: number, voltsPerDiv: number,
                        laneCenter: number, pixelsPerDiv: number): number {
@@ -113,7 +128,7 @@ export function scopeY(volts: number, centerVolts: number, voltsPerDiv: number,
 }
 
 // 每个实际像素列保留首点、两个极值和末点，按采样先后输出。每个块独立起笔。
-export function projectSamples(slices:readonly TimeSlice[], channel:number, view:ScopeWindow, columns:number) {
+export function projectSamples(slices:readonly TimeSlice[], channel:number, view:ScopeWindow, columns:number, center=0) {
   const paths:number[][]=[]
   let peak=0, covered=0
   const scale=columns/(view.right-view.left)
@@ -134,7 +149,7 @@ export function projectSamples(slices:readonly TimeSlice[], channel:number, view
         if(at(j)<at(min))min=j
         if(at(j)>at(max))max=j
       }
-      peak=Math.max(peak,Math.abs(at(min)),Math.abs(at(max)))
+      peak=Math.max(peak,Math.abs(at(min)-center),Math.abs(at(max)-center))
       covered+=j-first
       emit(first)
       const a=Math.min(min,max),b=Math.max(min,max)
@@ -147,118 +162,78 @@ export function projectSamples(slices:readonly TimeSlice[], channel:number, view
   return {paths,peak,covered}
 }
 
-/** Envelopes are grouped by physical pixel column, never joined across missing blocks. */
+interface Band {
+  left: number
+  right: number
+  low: number
+  high: number
+}
+
+// 相邻区间重叠时，在共同电平处衔接。否则两侧各取最接近另一侧的端点。
+// 仅用于包络显示，压缩后无法推断组内各采样点的精确时刻与顺序。
+function edgeLevel(band: Band, neighbor?: Band): number {
+  if (!neighbor) return (band.low + band.high) / 2
+  if (neighbor.low > band.high) return band.high
+  if (neighbor.high < band.low) return band.low
+  return (Math.max(band.low, neighbor.low) + Math.min(band.high, neighbor.high)) / 2
+}
+
+/** 原生预览只有最小值和最大值。同一个触发块内的电平和边沿共用一条路径。 */
 export function projectEnvelope(slices: readonly TimeSlice[], channel: number,
-                                view: ScopeWindow, columns: number) {
-  const count = Math.max(1, Math.min(4096, Math.floor(columns)))
-  const lo = new Float64Array(count).fill(Infinity)
-  const hi = new Float64Array(count).fill(-Infinity)
-  const seen = new Uint8Array(count)
-  let peak = 0
-  let covered = 0
+                                view: ScopeWindow, columns: number, center = 0) {
+  const paths: number[][] = []
   const span = view.right - view.left
-  if (!(span > 0)) return { lo, hi, seen, peak, covered }
+  let peak = 0, covered = 0
+  if (!(span > 0 && columns > 0)) return { paths, peak, covered }
+  const scale = columns / span
   for (const slice of slices) {
     if (slice.raw || slice.rate !== view.rate || slice.start >= view.right ||
         slice.start + slice.frames <= view.left) continue
-    const j = slice.channels.indexOf(channel)
-    if (j === -1) continue
-    const line = slice.data[j]
-    for (let b = 0; b < line.length; ++b) {
-      const sample = slice.start + (b + .5) * slice.frames / line.length
-      if (sample < view.left || sample >= view.right) continue
-      const x = Math.floor((sample - view.left) / span * count)
-      if (x < 0 || x >= count) continue
-      const [low, high] = line[b]
-      lo[x] = Math.min(lo[x], low)
-      hi[x] = Math.max(hi[x], high)
-      seen[x] = 1
-      peak = Math.max(peak, Math.abs(low), Math.abs(high))
+    const bins = slice.data[slice.channels.indexOf(channel)]
+    if (!bins?.length) continue
+    const bands: Band[] = []
+    let column = -1
+    for (let i = 0; i < bins.length; i++) {
+      // 与采集端整数分组边界一致。缩放时保留与视口相交的组。
+      const start = slice.start + Math.floor(i * slice.frames / bins.length)
+      const end = slice.start + Math.floor((i + 1) * slice.frames / bins.length)
+      if (end <= view.left || start >= view.right) continue
+      const left = Math.max(0, (start - view.left) * scale)
+      const right = Math.min(columns, (end - view.left) * scale)
+      const [low, high] = bins[i]
+      peak = Math.max(peak, Math.abs(low - center), Math.abs(high - center))
       covered++
-    }
-  }
-  return { lo, hi, seen, peak, covered }
-}
-
-
-/**
- * Horizontal portions of the observed waveform, derived only from genuine
- * per-bucket min/max values. A bucket is a plateau when its voltage excursion
- * is within one screen-pixel tolerance (e.g. ADC quantization noise).
- *
- * Every segment is clipped to its own recorded bucket interval. No segment
- * is extended into another bucket or across an unobserved acquisition gap.
- * x0 and x1 are coordinates in the requested pixel-column viewport.
- */
-export interface ScopePlateau {
-  x0: number
-  x1: number
-  volts: number
-  /** Prevent connecting independently triggered capture windows. */
-  sliceStart: number
-}
-export function projectPlateaus(slices: readonly TimeSlice[], channel: number,
-                                view: ScopeWindow, columns: number,
-                                flatToleranceVolts: number): ScopePlateau[] {
-  const count = Math.max(1, Math.min(4096, Math.floor(columns)))
-  const span = view.right - view.left
-  if (!(span > 0) || !Number.isFinite(flatToleranceVolts) ||
-      flatToleranceVolts < 0) return []
-  const segments: ScopePlateau[] = []
-  for (const slice of slices) {
-    if (slice.raw || slice.rate !== view.rate || slice.start >= view.right ||
-        slice.start + slice.frames <= view.left) continue
-    const channelIndex = slice.channels.indexOf(channel)
-    if (channelIndex === -1) continue
-    const bins = slice.data[channelIndex]
-    let run: ScopePlateau | null = null
-    const flush = () => {
-      // Subpixel plateaus are already represented by the min/max envelope.
-      if (run && run.x1 - run.x0 >= .65) segments.push(run)
-      run = null
-    }
-    for (let b = 0; b < bins.length; b++) {
-      const [low, high] = bins[b]
-      if (high - low > flatToleranceVolts) {
-        flush()
-        continue
-      }
-      // Match the integer boundaries used in C++'s preview() binning.
-      const sampleStart = slice.start + Math.floor(b * slice.frames / bins.length)
-      const sampleEnd = slice.start + Math.max(
-        Math.floor(b * slice.frames / bins.length) + 1,
-        Math.floor((b + 1) * slice.frames / bins.length))
-      if (sampleEnd <= view.left || sampleStart >= view.right) continue
-      const x0 = Math.max(0, (Math.max(sampleStart, view.left) - view.left) / span * count)
-      const x1 = Math.min(count, (Math.min(sampleEnd, view.right) - view.left) / span * count)
-      if (x1 <= x0) continue
-      const volts = (low + high) / 2
-      if (run && Math.abs(run.x1 - x0) <= 1e-6 &&
-          Math.abs(run.volts - volts) <= flatToleranceVolts) {
-        run.x1 = x1
+      const x = Math.floor((left + right) / 2)
+      if (x === column) {
+        const last = bands[bands.length - 1]
+        last.right = right
+        last.low = Math.min(last.low, low)
+        last.high = Math.max(last.high, high)
       } else {
-        flush()
-        run = { x0, x1, volts, sliceStart: slice.start }
+        bands.push({ left, right, low, high })
+        column = x
       }
     }
-    flush()
+    const path: number[] = []
+    for (let i = 0; i < bands.length; i++) {
+      const band = bands[i]
+      const entry = edgeLevel(band, bands[i - 1])
+      const exit = edgeLevel(band, bands[i + 1])
+      // 两组在同一时间边界交接。跨组跳变在边界处画竖线，组内保留完整峰谷。
+      path.push(band.left, entry)
+      if (band.high > band.low) {
+        const mid = (band.left + band.right) / 2
+        const rising = entry <= exit
+        path.push(mid, entry, mid, rising ? band.low : band.high,
+                  mid, rising ? band.high : band.low, mid, exit)
+      }
+      path.push(band.right, exit)
+    }
+    if (path.length) paths.push(path)
   }
-  return segments
+  return { paths, peak, covered }
 }
 
-
-/** Measured transitions between adjacent plateau bins in one captured window. */
-export function projectPlateauEdges(segments: readonly ScopePlateau[],
-                                   toleranceVolts: number) {
-  const edges: Array<{ x: number, from: number, to: number }> = []
-  for (let i = 1; i < segments.length; i++) {
-    const a = segments[i - 1], b = segments[i]
-    if (a.sliceStart !== b.sliceStart || Math.abs(a.x1 - b.x0) > 1e-6 ||
-        Math.abs(a.volts - b.volts) <= toleranceVolts) continue
-    edges.push({ x: b.x0, from: a.volts, to: b.volts })
-  }
-  return edges
-}
 
 /** Zoom to the neighbouring display time/div preset (never changes ADC rate). */
 export function stepScopeTimeDivision(
