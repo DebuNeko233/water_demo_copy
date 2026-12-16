@@ -41,14 +41,15 @@ export class Scope {
   this.w=this.canvas.width=w;this.h=this.canvas.height=h;
   this.frame=this.ctx.createImageData(w,h);
   this.sum=new Int32Array(w*h);
-  this.radius=Math.max(1.6,ratio*.89);
+  // Narrow the XY glow while keeping the stroke core visible at fractional positions.
+  this.radius=ratio*.70;
   this.weights=[];
   for(let fy=0;fy<8;fy++)for(let fx=0;fx<8;fx++){
    const pixels=[];
    for(let y=-Math.ceil(this.radius);y<=Math.ceil(this.radius);y++){
     for(let x=-Math.ceil(this.radius);x<=Math.ceil(this.radius);x++){
      const d=Math.hypot(x-fx/8,y-fy/8);
-     const a=Math.round(104*Math.max(0,1-d/this.radius)**1.45);
+     const a=Math.round(132*Math.max(0,1-d/this.radius)**1.45);
      if(a)pixels.push(y*w+x,a);
     }
    }

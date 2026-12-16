@@ -129,3 +129,16 @@ test('single-sample packets, gaps, expiry and resizing match a fresh interpolati
   scope.update({...voltage,reset:false,begin:samples.length,batches:[]})
   assert.ok(scope.sum.every(v=>v===0))
 })
+
+test('thin XY traces stay continuous and leave space between close parallel sweeps',()=>{
+  const scope=smallScope()
+  // At 2x resolution, rows 58.5 and 61.5 have a clear row between their cores.
+  const y=r=>(114-r)/108
+  const xy=[.1,y(58.5),.9,y(58.5),.1,y(61.5),.9,y(61.5)]
+  scope.update({...voltage,batches:[{stop:1,paths:[path(xy,[0,1,0,1])]}]})
+  for(let x=25;x<155;x++){
+    assert.ok(scope.sum[59*scope.w+x]>0)
+    assert.equal(scope.sum[60*scope.w+x],0)
+    assert.ok(scope.sum[61*scope.w+x]>0)
+  }
+})
