@@ -7,6 +7,7 @@ export function validateLayout(l) {
   return [w,h,c,t,s,b,o,i,u].every(Number.isInteger) &&
     w >= 1 && h >= 1 && w <= 4096 && h <= 4096 && w*h <= 4194304 &&
     t >= 0 && t <= s-8 && s <= b-8 && b <= h &&
+    (l.side_top_y === undefined || (Number.isInteger(l.side_top_y) && l.side_top_y >= 0 && l.side_top_y <= b-8)) &&
     i >= 8 && i <= o-8 && u >= 8 && u <= o && o <= Math.min(c,w-c) &&
     (!l.baseline || validBaseline(l.baseline,w,h))
 }
@@ -42,7 +43,8 @@ export function defaultLayout(width, height) {
 export function rectangles(l) {
   if (!validateLayout(l)) throw new Error('Invalid waveform calibration')
   const {center_x:c,top_y:t,split_y:s,bottom_y:b,outer_half_width:o,inner_half_width:i,top_half_width:u}=l
-  return [[c-o,s,c-i,b],[c+i,s,c+o,b],[c-i,s,c,b],[c,s,c+i,b],[c-u,t,c,s],[c,t,c+u,s]]
+  const side=l.side_top_y??s
+  return [[c-o,side,c-i,b],[c+i,side,c+o,b],[c-i,side,c,b],[c,side,c+i,b],[c-u,t,c,s],[c,t,c+u,s]]
     .map(([x,y,x1,y1],j)=>({id:j+1,x,y,width:x1-x,height:y1-y}))
 }
 

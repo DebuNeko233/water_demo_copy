@@ -139,18 +139,25 @@ def test_zwraw_gate_precedes_auto_calibration(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize('offset', [-31, 42])
-def test_large_shift_follows_both_sides_without_learning_or_widening(offset):
+def test_large_shift_keeps_guards_and_reports_expansion(offset):
     detector = auto_detector()
     saved = detector.layout
     moved = np.roll(frame(top=180), offset, axis=1)
     r = detector.process(moved, 0)
-    assert r['status'] == 'OK'
-    assert r['active_center_x'] == saved.center_x + offset
+    assert r['status'] == 'NG'
+    guard = 1 if offset < 0 else 2
+    assert guard in r['bad_regions']
+    assert r['active_center_x'] == saved.center_x
+    assert r['active_layout']['side_top_y'] == saved.split_y
+    mask = extract_trace(moved, detector.settings)
+    for n in (1, 2, 3, 4):
+        x0, y0, x1, y1 = saved.rectangles()[n]
+        assert r['pixel_counts'][n-1] == mask[y0:y1, x0:x1].sum()
     assert r['active_rows'][0] == saved.top_y + 76
     painted = render_waveform_frame(moved, saved, r)
     assert painted[r['active_rows'][0], r['active_center_x'] + saved.top_half_width - 1].any()
     expanded = np.roll(frame(extra_width=30), offset, axis=1)
-    assert {1, 2} <= set(detector.process(expanded, .04)['bad_regions'])
+    assert guard in detector.process(expanded, .04)['bad_regions']
     dropped = np.roll(frame(base=428), offset, axis=1)
     assert detector.process(dropped, .08)['baseline_bad']
     assert detector.layout == saved
@@ -177,6 +184,20 @@ def test_manual_center_offset_survives_auto_follow():
     layout = replace(detector.layout, center_x=332)
     adjusted = WaveformDetector(layout, replace(detector.settings, center_anchor=320))
     assert adjusted.process(frame(), 0)['active_center_x'] == 332
-    assert adjusted.process(np.roll(frame(), -25, axis=1), .04)['active_center_x'] == 307
+    assert adjusted.process(np.roll(frame(), -25, axis=1), .04)['active_center_x'] == 332
     with pytest.raises(ValueError):
         WaveProfile(layout=layout, settings=replace(adjusted.settings, center_anchor=640))
+
+
+@pytest.mark.parametrize('top', [60, 180, 215])
+def test_vertical_motion_keeps_side_pixel_counts_and_relative_shape(top):
+    detector = auto_detector()
+    image = frame(top=top)
+    result = detector.process(image, 0)
+    assert result['status'] == 'OK'
+    mask = extract_trace(image, detector.settings)
+    for n in (1, 2, 3, 4):
+        x0, y0, x1, y1 = detector.layout.rectangles()[n]
+        assert result['pixel_counts'][n-1] == mask[y0:y1, x0:x1].sum()
+    assert result['active_layout']['side_top_y'] == detector.layout.split_y
+    assert result['active_rows'][0] == detector.layout.top_y + top - 104

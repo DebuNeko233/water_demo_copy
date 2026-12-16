@@ -265,8 +265,8 @@ def test_indexed_recording_reports_and_archives_confirmed_ng(tmp_path, monkeypat
         assert all(r['continuity_unverified'] and r['status'] == r['raw_check']['status']
                    for r in results)
         assert results[90]['status'] == results[-1]['status'] == 'OK'
-        # 七区跟踪实际基线，移动后的区域7不能抵消原始电压下移报警。
-        assert results[136]['active_layout']['baseline']['y'] > results[60]['active_layout']['baseline']['y'] + 25
+        # 基线下移时警戒框保持原位，原始电压报警仍独立生效。
+        assert results[136]['active_layout']['baseline'] == results[60]['active_layout']['baseline'] == asdict(LAYOUT.baseline)
         assert results[90]['algorithms']['contour']['mode'] == 'observe'
         assert results[90]['algorithms']['contour']['reason'] == 'REFERENCE_REQUIRED'
         alarms = [r for r in results if r['status'] == 'NG']

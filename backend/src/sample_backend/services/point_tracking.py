@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -146,37 +146,10 @@ def fit_points(x, y, source):
     return PointFit(layout, top, base)
 
 
-def widths(layout):
-    return layout.outer_half_width, layout.inner_half_width, layout.top_half_width
-
-
 def adjusted_layout(fit, saved, cfg):
-    """以标定时的原始位置为锚点保留手调偏移，所有变化仅用于当前帧。"""
-    auto = fit.layout
-    if not cfg.height_anchor:
-        return auto if saved.baseline else replace(auto, baseline=None)
-    top, base = cfg.height_anchor
-    shift = auto.center_x - (cfg.center_anchor if cfg.center_anchor is not None else saved.center_x)
-    center = saved.center_x + shift
-    outer, inner, cap = widths(auto)
-    if cfg.width_anchor:
-        outer, inner, cap = (a + s - r for a, s, r in zip(widths(auto), widths(saved), cfg.width_anchor))
-    outer = min(outer, center, saved.width-center)
-    y0 = max(0, saved.top_y + fit.top - top)
-    split = saved.split_y + fit.top - top
-    bottom = min(saved.height, fit.base - round((base-saved.bottom_y)*(fit.base-fit.top)/(base-top)))
-    if outer < 16 or split < y0+8 or bottom < split+8:
-        return auto
-    roi = saved.baseline
-    if roi:
-        width = min(saved.width, max(16, roi.width + 2*(outer-saved.outer_half_width)))
-        x = roi.x + shift - (width-roi.width)//2
-        y = min(saved.height-8, max(0, roi.y + fit.base - base))
-        roi = replace(roi, x=max(0, min(saved.width-width, x)), width=width,
-                      y=y, height=min(roi.height, saved.height-y))
-    return replace(saved, top_y=y0, split_y=split, bottom_y=bottom, center_x=center,
-                   outer_half_width=outer, inner_half_width=max(8, min(inner, outer-8)),
-                   top_half_width=max(8, min(cap, outer)), baseline=roi)
+    """有锚点时保留顶框的手调偏移，否则让顶框中线贴合实测顶端。"""
+    ref_top = cfg.height_anchor[0] if cfg.height_anchor else (saved.top_y + saved.split_y) // 2
+    return saved.follow_top(fit.top - ref_top)
 
 
 class PointTracker:
@@ -187,13 +160,8 @@ class PointTracker:
         if fit is None:
             return None, self.last
         current = adjusted_layout(fit, saved, cfg)
-        # 小幅量化抖动不移动框。始终比较上次实际显示值，慢漂仍会跟上。
-        if self.last is not None:
-            def coords(layout):
-                roi = layout.baseline
-                return (layout.center_x, layout.top_y, layout.split_y, layout.bottom_y,
-                        *widths(layout), *((roi.x, roi.y, roi.width, roi.height) if roi else ()))
-            if all(abs(a-b) <= 2 for a, b in zip(coords(current), coords(self.last))):
-                current = self.last
+        # 只对顶端做防抖，基线和水平位置不参与移框。
+        if self.last is not None and abs(current.top_y - self.last.top_y) <= 2:
+            current = self.last
         self.last = current
         return (fit.top, fit.base), current

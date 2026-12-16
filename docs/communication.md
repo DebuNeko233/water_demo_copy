@@ -178,9 +178,9 @@ V5 默认由 `settings.raw_check.mode = "decide"` 决定总状态和异常事件
 
 复用管理员接口和原检测结果，不增加 IPC 权限。
 
-- POST `/api/video/snapshot` 返回 `auto_calibration`。原始波形主判定直接从同步电压点生成 `layout`、`height_anchor`，定位失败时建议为 null。可复用已有微调时，`tracked_layout` 为应用偏移后的布局。读取不会修改配置。
-- POST `/api/waveform/profile/save` 保留高度和中心锚点，并以 `settings.width_anchor` 记录外框、主体、顶部的原始半宽。原始主判定下 `settings.track_points` 缺省为 true，无锚点也能跟随。重置为固定框并保存会关闭跟踪。手动切回旧七区主判定仍由 `height_anchor` 控制原有跟踪。
-- 预览和检测返回 `active_layout`，包含七个框的完整当帧坐标，旧字段 `active_rows` 和 `active_center_x` 继续保留。`tracked_bounds` 表示测得的顶端与基线行。仅基线或定位失败时可沿用上次布局，此时测量值为 null。只有旧七区主判定使用固定基线警戒区，原始算法的基线判据独立于跟踪结果。
+- POST `/api/video/snapshot` 返回 `auto_calibration`。原始波形主判定直接从同步电压点生成 `layout`、`height_anchor`，定位失败时建议为 null。`tracked_layout` 是仅顶框跟随的当帧布局，仅用于显示。标定编辑使用已保存布局或显式请求的完整建议。读取不会修改配置。
+- POST `/api/waveform/profile/save` 保留高度和中心锚点，并以 `settings.width_anchor` 记录外框、主体、顶部的原始半宽。为兼容历史配置保留这些字段，运行时不做横移或缩放。原始主判定下 `settings.track_points` 缺省为 true，无锚点时让顶框中线对准顶端。重置为固定框并保存会关闭跟踪。旧七区主判定由 `height_anchor` 启用顶框跟随。
+- 预览和检测返回 `active_layout`，其中 `top_y` 和 `split_y` 是区域 5、6 的上沿和下沿，`side_top_y` 是区域 1–4 的固定上沿，旧数据缺少该字段时取 `split_y`。旧字段 `active_rows` 和 `active_center_x` 继续保留。`tracked_bounds` 表示测得的顶端与基线行。仅基线或定位失败时可沿用上次布局，此时测量值为 null。两种模式均固定区域 7，原始算法的基线判据独立于跟踪结果。
 - 数据来源设置的 `ttlb_channel` 为空字符串时关闭门控。原生 ZWRAW 可选 X1、Y1、X2、Y2，映射物理 CH1–CH4，必须存在且与 SCAN、BEAM 不同，低于 0.2 V 有效。更换门控通道会使旧参考失效。
 
 ## Wave Collector 录制元数据

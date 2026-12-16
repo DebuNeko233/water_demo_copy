@@ -13,7 +13,7 @@ def _bins(values, outer=False):
             for part in np.array_split(values, PROFILE_BINS)]
 
 
-def role_features(masks, max_fill=.90, exclude_bottom=True, aligned=False):
+def role_features(masks, max_fill=.90, exclude_bottom=True, aligned=False, side_span=None):
     profiles, coverage, expansion = [], [], []
     for n in (1, 2):
         mask = masks[n]
@@ -35,6 +35,13 @@ def role_features(masks, max_fill=.90, exclude_bottom=True, aligned=False):
             values = np.argmax(mask, axis=0).astype(float)
         values[~seen] = np.nan
         valid = float(seen.mean()) if mask.mean() <= max_fill else 0.
+        if side_span and n in (3, 4):
+            start, end = side_span
+            # 固定侧框外的行留空，不把剩余可见部分拉伸到所有分段。
+            pad = max(0, -start), max(0, end - len(values))
+            values = values[max(0, start):max(0, end)]
+            if any(pad):
+                values = np.pad(values, pad, constant_values=np.nan)
         binned = _bins(values, outer=aligned and n in (3, 4))
         profiles.append(binned)
         bin_coverage = sum(v is not None for v in binned)/PROFILE_BINS

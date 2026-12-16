@@ -478,7 +478,7 @@ class PythonVideoStream:
             result.update(active_geometry(tracked), tracked_bounds=list(bounds) if bounds else None)
         elif not self._detecting and summary and self._detector.settings.height_anchor:
             _, tracked = align_trace(self._detector.layout, self._detector.settings.height_anchor,
-                                     cap.pipeline.trace, self._detector.settings.center_anchor)
+                                     cap.pipeline.trace)
             result.update(active_geometry(tracked))
         result.update(session_id=self._id, frame_index=index,
                       continuity_unverified=cap.continuity_unverified,

@@ -101,3 +101,15 @@ test('raw point tracking replaces all seven rectangles without mutating the save
   assert.equal(activeLayout(saved,{active_layout:{...live,width:800}}),saved)
   assert.equal(activeLayout(saved,{active_layout:{...live,baseline:{...live.baseline,y:470}}}),saved)
 })
+
+test('only boxes 5 and 6 move vertically when the measured top changes',()=>{
+  const saved=Object.freeze(defaultLayout(640,480))
+  const fixed=rectangles(saved)
+  for(const dy of [-60,111]){
+    const live={...saved,top_y:saved.top_y+dy,split_y:saved.split_y+dy,side_top_y:saved.split_y}
+    const current=activeLayout(saved,{active_layout:live})
+    assert.deepEqual(rectangles(current),fixed.map(box=>box.id<=4?box:{...box,y:box.y+dy}))
+    assert.deepEqual(current.baseline,saved.baseline)
+    assert.equal(activeLayout(saved,{active_layout:{...live,side_top_y:live.bottom_y}}),saved)
+  }
+})

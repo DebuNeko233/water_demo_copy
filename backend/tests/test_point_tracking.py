@@ -3,12 +3,11 @@ from dataclasses import asdict, replace
 from time import monotonic
 
 import numpy as np
-import pytest
 
 from sample_backend.services.acquisition import Chunk
 from sample_backend.services.live_wave_capture import LiveWaveCapture
 from sample_backend.services.scope_data import snapshot_data
-from sample_backend.services.point_tracking import PointTracker, widths
+from sample_backend.services.point_tracking import PointTracker
 from sample_backend.services.raw_signal_simulation import generate
 from sample_backend.services.raw_wave_capture import RawWaveCapture
 from sample_backend.services.video_source import VideoSourceSettings
@@ -28,7 +27,7 @@ def locate(data):
     return p.points.fit(source)
 
 
-def test_voltage_offsets_widths_and_baseline_follow_with_manual_adjustment():
+def test_only_top_moves_despite_scan_shift_width_change_and_baseline_drop():
     data = generate('normal', 42, 1, 10000)[:5000]
     before = locate(data)
     changed = data.copy()
@@ -40,24 +39,23 @@ def test_voltage_offsets_widths_and_baseline_follow_with_manual_adjustment():
     adjusted = replace(initial, center_x=initial.center_x+5, inner_half_width=initial.inner_half_width-4,
                        baseline=replace(initial.baseline, y=initial.baseline.y+3))
     cfg = WaveSettings(height_anchor=(before.top, before.base), center_anchor=initial.center_x,
-                       width_anchor=widths(initial))
-    assert tracker.follow(before, adjusted, cfg)[1] == adjusted
+                       width_anchor=(initial.outer_half_width, initial.inner_half_width, initial.top_half_width))
+    assert tracker.follow(before, adjusted, cfg)[1].rectangles() == adjusted.rectangles()
     bounds, layout = tracker.follow(after, adjusted, cfg)
     assert bounds == (after.top, after.base)
     profile = WaveProfile(layout=adjusted, settings=cfg)
     proposal = after.suggestion(profile)
     assert proposal['tracked_layout'] == asdict(layout)
     assert proposal['layout'] == asdict(after.layout)
-    assert layout.center_x - adjusted.center_x == pytest.approx(35, abs=1)
-    assert layout.top_y > adjusted.top_y + 75
-    assert layout.inner_half_width == after.layout.inner_half_width-4
-    assert layout.outer_half_width < adjusted.outer_half_width - 40
-    assert layout.top_half_width < adjusted.top_half_width - 20
-    assert layout.baseline.y == after.layout.baseline.y + 3
-    assert layout.baseline.y - adjusted.baseline.y == pytest.approx(21, abs=1)
-    assert layout.baseline.width < adjusted.baseline.width - 80
+    delta = after.top - before.top
+    assert delta > 75
+    assert layout.baseline == adjusted.baseline
+    for n, (x, y, right, bottom) in adjusted.rectangles().items():
+        dy = delta if n in (5, 6) else 0
+        assert layout.rectangles()[n] == (x, y + dy, right, bottom + dy)
+    assert tracker.follow(replace(after, top=after.top+2), adjusted, cfg)[1] == layout
     assert tracker.follow(None, adjusted, cfg) == (None, layout)
-    assert tracker.follow(before, adjusted, cfg)[1] == adjusted
+    assert tracker.follow(before, adjusted, cfg)[1].rectangles() == adjusted.rectangles()
     assert PointTracker().follow(None, adjusted, cfg) == (None, None)
     flat = data.copy()
     flat[:, 2] = .2
@@ -83,7 +81,9 @@ def test_preview_seek_detect_and_archive_reuse_raw_layout_without_trace(monkeypa
         sid = opened['session_id']
         initial = opened['frame']['result']['active_layout']
         moved = view(2.5)['active_layout']
-        assert moved['baseline']['y'] - initial['baseline']['y'] > 30
+        assert moved['baseline'] == initial['baseline'] == saved['baseline']
+        assert initial['side_top_y'] == moved['side_top_y'] == LAYOUT.split_y
+        assert moved['top_y'] - initial['top_y'] > 30
         stream.set_detection(sid, True)
         result = view(2.5)
         assert result['active_layout'] == moved
@@ -92,7 +92,9 @@ def test_preview_seek_detect_and_archive_reuse_raw_layout_without_trace(monkeypa
         assert asdict(LAYOUT) == saved
         image = render_waveform_frame(np.zeros((480,640,3),np.uint8), LAYOUT, result)
         assert image[moved['baseline']['y'], 320].any()
-        assert not image[LAYOUT.baseline.y, 320].any()
+        assert image[LAYOUT.split_y, 320].any()
+        assert image[moved['top_y'], 320].any()
+        assert not image[initial['top_y'], 320].any()
         assert view(0)['active_layout'] == initial
         fixed = stream.open(WaveVideoOpenInput(), src, LAYOUT, WaveSettings(track_points=False))
         assert not fixed['frame']['result'].get('active_layout')
@@ -137,3 +139,17 @@ def test_hardware_accumulates_partial_trigger_points_without_crossing_gaps():
         assert cap.pipeline.points.fit(src) is None
     finally:
         cap.release()
+
+
+def test_unanchored_vertical_tracking_clamps_without_moving_sides_or_guard():
+    fit = locate(generate('normal', 42, 1, 10000)[:5000])
+    tracker = PointTracker()
+    for peak in (0, 91, 360):
+        _, active = tracker.follow(replace(fit, top=peak), LAYOUT, WaveSettings())
+        assert active.baseline == LAYOUT.baseline
+        assert active.split_y - active.top_y == LAYOUT.split_y - LAYOUT.top_y
+        assert 0 <= active.top_y < active.split_y <= LAYOUT.bottom_y - 8
+        if peak == 91:
+            assert (active.split_y + active.top_y) // 2 == 91
+        for n in (1, 2, 3, 4):
+            assert active.rectangles()[n] == LAYOUT.rectangles()[n]
