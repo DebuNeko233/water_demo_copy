@@ -65,7 +65,7 @@ export interface WaveSettings {
   baseline_min_pixels: number
 }
 export interface WaveProfile {
-  version: 4
+  version: 5
   layout: WaveLayout | null
   settings: WaveSettings
 }

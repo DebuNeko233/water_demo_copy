@@ -34,6 +34,10 @@ def test_defaults_original_csv_workflow_and_archive(monkeypatch, tmp_path):
         before = client.get('/api/waveform/profile').json()
         preset = client.get('/api/waveform/profile/defaults').json()
         assert preset['profile']['settings']['role_detection']
+        assert before['settings']['raw_check']['mode'] == 'decide'
+        assert preset['profile']['settings']['raw_check']['mode'] == 'decide'
+        # 本测试验证旧七区 40 ms 窗口的逐帧判定，显式切回七区。
+        preset['profile']['settings']['raw_check']['mode'] = 'observe'
         assert client.get('/api/waveform/profile').json() == before  # 读取不覆盖用户设置。
         assert client.post('/api/waveform/profile/save', json={
             'admin_token': 'wrong', 'profile': preset['profile']}).status_code == 403

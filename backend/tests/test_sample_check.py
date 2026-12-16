@@ -111,7 +111,7 @@ def test_live_simulation_counts_new_samples_only():
 
 def test_profile_migration_and_limits():
     assert WaveProfile().settings.raw_check.mode == 'decide'
-    assert WaveProfile(settings={}).settings.raw_check.mode == 'observe'
+    assert WaveProfile(settings={}).settings.raw_check.mode == 'decide'
     for bad in ({'mode': 'unknown'}, {'nesting': 0}, {'timeout_s': -2}, {'notch': float('nan')}):
         with pytest.raises(ValueError):
             WaveProfile(settings={'raw_check': bad})
@@ -243,11 +243,19 @@ def test_indexed_recording_reports_and_archives_confirmed_ng(tmp_path, monkeypat
     (tmp_path/'metadata.json').write_text(json.dumps(meta))
     index = np.array([(i, 1000, i//10) for i in range(0, len(data), 1000)], dtype='<u8')
     (tmp_path/'capture_index.bin').write_bytes(b'ZWIDX01\0' + index.tobytes())
+    # 模拟已保存为仅观察的旧工位。直接重启并打开，不重新保存检测配置。
+    profile = tmp_path/'app'/'waveform'/'profile.json'
+    profile.parent.mkdir(parents=True)
+    profile.write_text(json.dumps({'version': 4, 'layout': asdict(LAYOUT),
+                                   'settings': {'raw_check': {'mode': 'observe', 'base_drop': 7.5}}}))
     with TestClient(create_app()) as c:
         token = post(c, 'users/setup', password='RawChecks-test-2026')['admin_token']
         post(c, 'video/source/save', admin_token=token, source={'kind': 'csv'},
              csv_path=str(tmp_path/name))
-        post(c, 'waveform/profile/save', admin_token=token, profile={'layout': asdict(LAYOUT)})
+        current = c.get('/api/waveform/profile').json()
+        assert current['settings']['raw_check']['mode'] == 'decide'
+        assert current['settings']['raw_check']['base_drop'] == 7.5
+        assert current['settings']['role_reference'] == []
         opened = post(c, 'waveform/open', detecting=True)
         results = [opened['frame']['result']]
         while len(results) < 270:
@@ -257,6 +265,8 @@ def test_indexed_recording_reports_and_archives_confirmed_ng(tmp_path, monkeypat
         assert all(r['continuity_unverified'] and r['status'] == r['raw_check']['status']
                    for r in results)
         assert results[90]['status'] == results[-1]['status'] == 'OK'
+        assert results[90]['algorithms']['contour']['mode'] == 'observe'
+        assert results[90]['algorithms']['contour']['reason'] == 'REFERENCE_REQUIRED'
         alarms = [r for r in results if r['status'] == 'NG']
         assert alarms and all(r['triggered_algorithms'] == ['raw_check'] for r in alarms)
         assert alarms[-1]['abnormal_run_s'] >= 1

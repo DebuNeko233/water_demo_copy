@@ -27,7 +27,7 @@ SCAN/BEAM 通过原有源设置、标定、播放和检测接口接入；扩展�
 | POST /api/incidents/list | 主管或开发者提交 admin_token、可选 before 和 limit（1 至 50），按事件 ID 倒序分页 |
 | POST /api/incidents/detail | 同上权限，提交 admin_token、id，返回事件详情和邻近操作 |
 | POST /api/incidents/view | 同上权限，提交 admin_token、id，可选 start、count、cursor 和 mode（split 或 xy），仅限该事件的波形 |
-| GET /api/waveform/algorithms | 返回 key、title、requires、default、decision_allowed。配置使用 v4 settings.algorithm_modes，按稳定 ID 选择 decide、observe 或 off。缺省使用目录默认值，未标定第七区的旧配置默认停用基线 |
+| GET /api/waveform/algorithms | 返回 key、title、requires、default、decision_allowed。配置使用 v5 settings.algorithm_modes，按稳定 ID 选择 decide、observe 或 off。缺省使用目录默认值，未标定第七区的旧配置默认停用基线 |
 | POST /api/waveform/open | 开启检测用 detecting=true、start_time_s=0。主管只读。只预览或指定非零起点需开发者 admin_token |
 | POST /api/video/next、/api/video/seek、/api/video/detection/start、/api/video/detection/stop | 波形 session_id 以 wave- 开头。登录后各角色均可读取数值窗口，跳转和关闭会话需开发者，主管不能启停。更换来源或配置后重新打开 |
 
@@ -169,6 +169,10 @@ Vue 组件
 ## 波形区间与数值绘图
 
 见[传输格式与跨批次连线](scope-data.md)。XY 的首个链接标记可指向前一批末点，时域数据按采样时间连线并用 cuts 标记实际缺口。主监控、标定和回放均使用 display 字段，静态事件证据仍可读取归档图片。旧水流、工位和视频打开接口已移除。
+
+## 检测配置版本
+
+V5 默认由 `settings.raw_check.mode = "decide"` 决定总状态和异常事件。启用的七区规则在结果中标为 observe，保存的七区设置留作手动切换。旧 V1–V4 本地配置和 ZIP 会一次性升级为原始主判定。新导出的 ZIP 使用 `waveform-profile-v5.json`，导入仍兼容 V1–V4。
 
 ## 波形自动标定
 

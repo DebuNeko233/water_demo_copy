@@ -13,14 +13,13 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sample_backend.core.config import data_directory
 from .waveform_detection import WaveLayout, WaveSettings
 from .waveform_algorithms import migrate_modes
-from .sample_check.settings import SampleSettings
 
 
 class WaveProfile(BaseModel):
     model_config = ConfigDict(extra='forbid', frozen=True)
-    version: Literal[4] = 4
+    version: Literal[5] = 5
     layout: WaveLayout | None = None
-    settings: WaveSettings = Field(default_factory=lambda: WaveSettings(raw_check=SampleSettings(mode='decide')))
+    settings: WaveSettings = Field(default_factory=WaveSettings)
 
     @model_validator(mode='after')
     def validate_anchor(self):
@@ -41,8 +40,9 @@ class WaveProfile(BaseModel):
         if not isinstance(raw, dict):
             return raw
         migrated = dict(raw)
-        if raw.get('version') in (1, 2, 3):
-            migrated['version'] = 4
+        legacy = raw.get('version') in (1, 2, 3, 4)
+        if legacy:
+            migrated['version'] = 5
         layout = raw.get('layout')
         if isinstance(layout, dict) and isinstance(layout.get('baseline'), dict) and 'reference_y' in layout['baseline']:
             # The old R7 intentionally covered the baseline; it is unsafe as a forbidden ROI.
@@ -52,6 +52,11 @@ class WaveProfile(BaseModel):
             settings = asdict(settings)
         if isinstance(settings, dict):
             settings = dict(settings)
+            # V4 曾将升级用户的原始判定保存为仅观察。旧工位和导入包只升级一次，
+            # 保留原始阈值和七区设置，V5 后手动切换的模式按原样保存。
+            check = settings.get('raw_check')
+            if legacy and isinstance(check, dict) and check.get('mode') in ('observe', 'off'):
+                settings['raw_check'] = {**check, 'mode': 'decide'}
             if 'algorithm_modes' in settings:
                 settings['algorithm_modes'] = migrate_modes(settings['algorithm_modes'])
             settings.pop('baseline_down_px', None)
@@ -66,7 +71,6 @@ class WaveProfile(BaseModel):
             migrated['settings'] = settings
         if raw.get('version') != 1:
             return migrated
-        migrated['version'] = 4
         settings = migrated.get('settings')
         if isinstance(settings, dict):
             settings = dict(settings)
@@ -111,7 +115,8 @@ class WaveProfileStore:
             return self.current()
 
 
-ARCHIVE_NAME = 'waveform-profile-v4.json'
+ARCHIVE_NAME = 'waveform-profile-v5.json'
+V4_ARCHIVE_NAME = 'waveform-profile-v4.json'
 V3_ARCHIVE_NAME = 'waveform-profile-v3.json'
 V2_ARCHIVE_NAME = 'waveform-profile-v2.json'
 LEGACY_ARCHIVE_NAME = 'waveform-profile-v1.json'
@@ -139,7 +144,7 @@ def read_wave_profile(source):
         raise ValueError('配置文件过大')
     with zipfile.ZipFile(source) as z:
         infos = z.infolist()
-        if (len(infos) != 1 or infos[0].filename not in (ARCHIVE_NAME, V3_ARCHIVE_NAME, V2_ARCHIVE_NAME, LEGACY_ARCHIVE_NAME)
+        if (len(infos) != 1 or infos[0].filename not in (ARCHIVE_NAME, V4_ARCHIVE_NAME, V3_ARCHIVE_NAME, V2_ARCHIVE_NAME, LEGACY_ARCHIVE_NAME)
                 or infos[0].file_size > MAX_PROFILE_BYTES):
             raise ValueError('不是受支持的波形配置 ZIP')
         return WaveProfile.model_validate_json(z.read(infos[0]))

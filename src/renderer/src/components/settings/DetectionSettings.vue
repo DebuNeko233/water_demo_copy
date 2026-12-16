@@ -16,6 +16,12 @@ const pages = ['算法与时序','七区阈值','波形提取','原始波形']
 const page = ref(0)
 const modeHints = {decide:'参与总判定',observe:'只显示结果，不影响总判定',off:'停止计算该项'}
 const modes = [['decide','参与判定'],['observe','仅观察'],['off','停用']] as const
+const rawPrimary = computed(()=>s.value.raw_check?.mode==='decide')
+const regionModes = computed(()=>rawPrimary.value ? modes.slice(1) : modes)
+function effectiveMode(key:string) {
+  const mode=s.value.algorithm_modes[key]
+  return rawPrimary.value && mode==='decide' ? 'observe' : mode
+}
 const deciding = computed(()=>props.algorithms.filter(a=>s.value.algorithm_modes[a.key]==='decide').length)
 </script>
 
@@ -32,23 +38,24 @@ const deciding = computed(()=>props.algorithms.filter(a=>s.value.algorithm_modes
             @click="s.raw_check.mode=key">{{key==='decide'?'主判定':title}}</button>
         </div>
       </div>
-      <small v-if="s.raw_check.mode==='decide'">SCAN / BEAM 直接判定，七区只展示。</small>
+      <small v-if="rawPrimary">SCAN / BEAM 直接判定，七区只展示。无需正常轮廓参考。</small>
       <small v-else>七区负责判定。原始波形{{s.raw_check.mode==='observe'?'仅观察':'已停用'}}。</small>
       <p class="warn" v-if="unverified">采集连续性未验证，结果仅覆盖已采窗口。</p>
     </section>
     <section>
-      <h3>七区判定 <small>{{deciding}} / {{algorithms.length}} 参与判定</small></h3>
+      <h3 v-if="rawPrimary">七区观察</h3>
+      <h3 v-else>七区判定 <small>{{deciding}} / {{algorithms.length}} 参与判定</small></h3>
       <div class="algorithm-line" v-for="a in algorithms" :key="a.key">
         <span>{{a.title}}</span>
         <div class="segment" role="group" :aria-label="a.title">
-          <button v-for="[key,title] in modes" :key="key" :disabled="key==='decide'&&!a.decision_allowed"
+          <button v-for="[key,title] in regionModes" :key="key" :disabled="key==='decide'&&!a.decision_allowed"
              :title="key==='decide'&&!a.decision_allowed?'仅供复核':modeHints[key]"
-            :aria-pressed="s.algorithm_modes[a.key]===key" @click="s.algorithm_modes[a.key]=key">{{title}}</button>
+            :aria-pressed="effectiveMode(a.key)===key" @click="s.algorithm_modes[a.key]=key">{{title}}</button>
         </div>
       </div>
-      <p v-if="!deciding" class="warn">七区无判定算法 · 七区状态为 UNKNOWN</p>
+      <p v-if="!rawPrimary&&!deciding" class="warn">七区无判定算法 · 七区状态为 UNKNOWN</p>
     </section>
-    <section>
+    <section v-if="!rawPrimary">
       <h3>七区状态切换</h3>
       <div class="form-grid two">
         <label>异常确认时间 (s)<input v-model.number="s.ng_hold_s" type="number" min="0" max="30" step=".1"/></label>
@@ -64,7 +71,7 @@ const deciding = computed(()=>props.algorithms.filter(a=>s.value.algorithm_modes
         <label v-else class="row"><input type="checkbox" :checked="s.entropy_ranges.length===6" @change="emit('ranges',$event)"/>设置正常熵值范围</label>
         <button v-if="!unverified" @click="emit('learn')">使用最近正常样本</button>
       </div>
-      <p v-if="unverified" class="warn">采集连续性未验证，无法学习参考</p>
+      <p v-if="unverified&&!rawPrimary" class="warn">采集连续性未验证，无法学习参考</p>
       <div v-if="csv&&!unverified" class="row"><small>模拟预设会一并调整显示窗、量程和七区位置</small><button :disabled="!canPreset" @click="emit('preset')">使用模拟测试默认值</button></div>
       <div v-if="!s.role_detection&&s.entropy_ranges.length" class="entropy">
         <small>区域</small><small>熵值下限</small><small>熵值上限</small>
@@ -107,6 +114,6 @@ const deciding = computed(()=>props.algorithms.filter(a=>s.value.algorithm_modes
         <input v-model.number="s[key]" type="number" :min="min" :max="max" :step="step"/>
       </label>
     </div>
-    <p class="warn">更改网格会清除正常参考，需重新采样。</p>
+    <p class="warn">更改网格会清除七区参考。</p>
   </section>
 </template>

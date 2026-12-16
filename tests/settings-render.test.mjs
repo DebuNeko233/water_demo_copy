@@ -67,13 +67,16 @@ test('signed-out startup shows the monitor with disabled controls and no login o
   assert.match(html, /<button [^>]*disabled[^>]*>停止检测<\/button>/)
 })
 
-test('raw decision settings distinguish the video fallback and unverified windows', async () => {
+test('raw decision settings show effective region modes without competing verdict controls', async () => {
   const html = await renderToString(h(Detection, {
-    settings: {raw_check:{mode:'decide'}, algorithm_modes:{},ng_hold_s:1,recover_hold_s:1},
-    algorithms: [], csv: true, unverified: true, canPreset:false
+    settings: {raw_check:{mode:'decide'}, algorithm_modes:{contour:'decide'},ng_hold_s:1,recover_hold_s:1},
+    algorithms: [{key:'contour',title:'轮廓',decision_allowed:true}], csv: true, unverified: true, canPreset:false
   }))
   assert.match(html,/主判定/)
   assert.match(html,/七区只展示/)
+  assert.match(html,/七区观察/)
+  assert.match(html,/aria-pressed="true"[^>]*>仅观察/)
+  assert.doesNotMatch(html,/七区状态切换|参与判定<|UNKNOWN/)
   assert.match(html,/结果仅覆盖已采窗口/)
 })
 

@@ -125,5 +125,5 @@ const rates = [50000,125000,250000,500000,1250000,2500000,5000000,12500000]
       <button v-if="kind==='csv'" @click="emit('reset')">恢复默认量程</button>
     </div>
   </details>
-  <p v-if="displayChanged" class="warn">显示参数已修改，保存后请核对七区并重建正常参考。</p>
+  <p v-if="displayChanged" class="warn">显示参数已修改，保存后请核对七区位置。</p>
 </template>

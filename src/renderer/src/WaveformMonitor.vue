@@ -423,7 +423,9 @@ async function applyCalibration(){
     profile.value=await saveWaveProfile(p,token.value)
     closeModal(false);d.invalidate()
     await d.open(sourceIsLive.value?0:t,true,false)
-    message.value=source.value.notice?.includes('连续性')?'标定已保存，按已采窗口检测':(p.settings.role_detection?p.settings.role_reference.length:p.settings.entropy_ranges.length)?'标定已保存':p.settings.raw_check.mode==='decide'&&['csv','demo','live_demo'].includes(source.value.kind)?'标定已保存，原始波形可直接检测':'标定已保存，请用已确认正常的数据建立正常参考'
+    const hasReference=p.settings.role_detection?p.settings.role_reference.length:p.settings.entropy_ranges.length
+    message.value=p.settings.raw_check.mode==='decide'?'标定已保存，可直接检测原始波形'
+      :hasReference?'标定已保存':'标定已保存，请用已确认正常的数据建立正常参考'
   }catch{message.value='标定保存失败'}
   finally{busy.value=false}
 }
@@ -544,7 +546,7 @@ async function applySource(settings:VideoSourceSettings){
     const r=await saveVideoSource(settings,token.value,csv,csvPath,part,isRecording&&mappingChanged.value)
     source.value=await publicVideoSource()
     profile.value=await loadWaveProfile()
-    d.invalidate();closeModal(false);message.value=r.reference_invalidated?'数据来源已保存，请核对区域并重新建立正常参考':'数据来源已保存'
+    d.invalidate();closeModal(false);message.value=r.reference_invalidated&&profile.value.settings.raw_check.mode!=='decide'?'数据来源已保存，请核对区域并重新建立正常参考':'数据来源已保存'
   }catch(e){message.value='数据来源保存失败：'+String(e)}
   finally{busy.value=false}
 }
@@ -626,7 +628,7 @@ async function applyDetector(){
     profile.value=await saveWaveProfile(next,token.value)
     closeModal(false);d.invalidate()
     if(opened&&profile.value.layout)await d.open(sourceIsLive.value?0:t,resume,detect)
-    message.value=changed?'提取参数已保存，请重新建立正常参考':'检测参数已保存'
+    message.value=changed&&next.settings.raw_check.mode!=='decide'?'提取参数已保存，请重新建立正常参考':'检测参数已保存'
   }catch{message.value='参数无效或保存失败，请检查取值范围'}
   finally{busy.value=false}
 }

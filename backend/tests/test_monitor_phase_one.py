@@ -94,7 +94,7 @@ def test_retired_stream_and_disabled_trace(tmp_path, monkeypatch):
             raise AssertionError('disabled algorithm executed')
         monkeypatch.setattr('sample_backend.services.waveform_pipeline.diagnose', forbidden)
         modes = {'multi_trace':'off','contour':'off','expansion':'observe','baseline':'off'}
-        profile = {'layout':asdict(LAYOUT), 'settings':{'algorithm_modes':modes}}
+        profile = {'layout':asdict(LAYOUT), 'settings':{'raw_check':{'mode':'observe'},'algorithm_modes':modes}}
         post(c, 'waveform/profile/save', admin_token=dev, profile=profile)
         post(c, 'video/snapshot', admin_token=dev, time_s=0)
         sid = post(c, 'waveform/open', detecting=True)['session_id']

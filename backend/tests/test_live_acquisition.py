@@ -155,7 +155,7 @@ def configure(client,kind='live_demo'):
     dev=post('users/setup',password='phase-two-test')['admin_token']
     post('video/source/save',admin_token=dev,source={'kind':kind,'raw_window_s':.08})
     layout=WaveLayout(640,480,320,72,192,408,256,196,140,BaselineROI(64,412,512,32))
-    profile={'layout':asdict(layout),'settings':{'algorithm_modes':{'contour':'off'},'recover_hold_s':0}}
+    profile={'layout':asdict(layout),'settings':{'raw_check':{'mode':'observe'},'algorithm_modes':{'contour':'off'},'recover_hold_s':0}}
     post('waveform/profile/save',admin_token=dev,profile=profile)
     return dev,post
 

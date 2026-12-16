@@ -34,7 +34,7 @@ def test_same_workflow_normal_reference_alarm_recovery_and_source_change(monkeyp
         assert c.post('/api/waveform/open', json={}).status_code == 422
         snap = post(c, '/api/video/snapshot', {'admin_token': token, 'time_s': 1.2})
         assert (snap['width'], snap['height'], snap['time_s'], snap['duration_s']) == (640, 480, 1.2, 6.)
-        profile = {'layout': asdict(LAYOUT), 'settings': {}}
+        profile = {'layout': asdict(LAYOUT), 'settings': {'raw_check': {'mode': 'observe'}}}
         post(c, '/api/waveform/profile/save', {'admin_token': token, 'profile': profile})
         opened = post(c, '/api/waveform/open', {'admin_token': token})
         assert not opened['is_live'] and opened['source_kind'] == 'demo'
@@ -111,7 +111,7 @@ def test_collector_units_and_unknown_continuity_use_same_regions(monkeypatch, tm
         np.testing.assert_allclose(capture.data, data)
         assert capture.continuity_unverified
         post(c, '/api/waveform/profile/save', {'admin_token': token, 'profile': {
-            'layout': asdict(LAYOUT), 'settings': {'entropy_ranges': [[0, 1]]*6, 'ng_hold_s': 0, 'recover_hold_s': 0}}})
+            'layout': asdict(LAYOUT), 'settings': {'raw_check': {'mode': 'observe'}, 'entropy_ranges': [[0, 1]]*6, 'ng_hold_s': 0, 'recover_hold_s': 0}}})
         session = post(c, '/api/waveform/open', {'detecting': True})
         result = session['frame']['result']
         assert not session['is_live'] and abs(session['duration_s']-.1) < 1e-9

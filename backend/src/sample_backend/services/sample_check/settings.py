@@ -4,8 +4,7 @@ from typing import Literal
 
 @dataclass(frozen=True)
 class SampleSettings:
-    # 旧方案保留主判据。新建方案由 WaveProfile 明确指定默认模式。
-    mode: Literal['off', 'observe', 'decide'] = 'observe'
+    mode: Literal['off', 'observe', 'decide'] = 'decide'
     timeout_s: int = 5
     depression: float = 25
     notch: float = 12
