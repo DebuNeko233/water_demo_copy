@@ -1,4 +1,4 @@
-"""定位屏幕波形。标定时建议七区，运行时仅改变本帧的纵向取样范围。"""
+"""定位屏幕波形。标定时建议七区，运行时只调整当前帧，不覆盖标定。"""
 from dataclasses import asdict, replace
 
 import numpy as np
@@ -97,10 +97,51 @@ def follow_height(layout, anchor, bounds):
     ratio = (base - top) / (ref_base - ref_top)
     if ratio < .3:
         return None
+    # 过滤量化误差引起的一两行波动，越界判定仍使用实测基线。
+    if abs(top - ref_top) <= 2:
+        top = ref_top
+    if abs(base - ref_base) <= 2:
+        base = ref_base
     # 顶框保留像素厚度，避免局部形变被纵向压缩抵消。
     y0 = layout.top_y + top - ref_top
     split = layout.split_y + top - ref_top
-    bottom = base - round((ref_base - layout.bottom_y) * ratio)
+    bottom = base - round((ref_base - layout.bottom_y) * (base - top) / (ref_base - ref_top))
     if y0 < 0 or bottom > layout.height or split + 8 > bottom:
         return None
     return replace(layout, top_y=y0, split_y=split, bottom_y=bottom)
+
+
+def align_trace(layout, anchor, mask, center_anchor=None):
+    """只在两端和主体各高度的中线一致时平移。扩展宽度和区域7不跟随。"""
+    if anchor is None or mask is None:
+        return None, None
+    bounds = locate_trace(mask)
+    tracked = follow_height(layout, anchor, bounds)
+    if tracked is None:
+        return bounds, None
+    top, base, left, right = bounds
+    center = (left + right + 1) // 2
+    threshold = max(8, round(layout.width * .015))
+    shift = center - (center_anchor if center_anchor is not None else layout.center_x)
+    target = layout.center_x + shift
+    if abs(shift) < threshold or min(target, layout.width - target) < layout.outer_half_width:
+        return bounds, tracked
+
+    # 一侧外扩会拉偏整幅包围框。要求中间三段都能提供独立的平移证据。
+    inset = (base - top) // 5
+    tolerance = max(3, round(layout.width * .008))
+    for strip in np.array_split(mask[top + inset:base - inset], 3):
+        rows = strip[strip.any(axis=1)]
+        if len(rows) < max(2, len(strip) * .3):
+            return bounds, tracked
+        midpoints = (rows.argmax(axis=1) + layout.width - rows[:, ::-1].argmax(axis=1)) / 2
+        if np.mean(np.abs(midpoints - center) <= tolerance) < .65:
+            return bounds, tracked
+    return bounds, replace(tracked, center_x=target)
+
+
+def active_geometry(tracked):
+    if tracked is None:
+        return {'active_rows': None, 'active_center_x': None}
+    return {'active_rows': [tracked.top_y, tracked.split_y, tracked.bottom_y],
+            'active_center_x': tracked.center_x}

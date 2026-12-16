@@ -18,7 +18,7 @@ import ConfirmLogoutDialog from './components/ConfirmLogoutDialog.vue'
 import WaveformCalibrationOverlay from './components/WaveformCalibrationOverlay.vue'
 import { rawScenarios, type RawScenario } from './services/raw-signal'
 import { useWaveformVideoStream } from './composables/useWaveformVideoStream'
-import { defaultLayout, validateLayout, withBaseline, rectangles, type WaveLayout } from './utils/waveform-layout.mjs'
+import { activeLayout, defaultLayout, validateLayout, withBaseline, rectangles, type WaveLayout } from './utils/waveform-layout.mjs'
 import { loadWaveProfile, loadWaveDefaults, saveWaveProfile, exportWaveArchive, importWaveArchive, type WaveProfile, type WaveSettings, type WaveDefaults } from './services/waveform-video'
 import { loadUserStatus, logoutAdministrator } from './services/user-management'
 import { publicVideoSource, adminVideoSource, saveVideoSource, inspectRecording, type RecordingInfo, waveformSnapshot, DEFAULT_VIDEO_SOURCE, type VideoSourceSettings, type VideoSourceStatus, type AutoCalibration } from './services/video-source'
@@ -47,7 +47,7 @@ const mappingChanged=computed(()=>{
   return !mapping||mapping.scan_channel!==draft.scan_channel||mapping.beam_channel!==draft.beam_channel
     ||mapping.ttlb_channel!==draft.ttlb_channel
 })
-const {status,result,acquisition,error,records,renderedFrame,sourceFrameRate,currentTime,duration,isLive,videoWidth,videoHeight,isPlaying,hasSession,isDetecting}=d
+const {status,result,acquisition,error,records,frameGeometry,renderedFrame,sourceFrameRate,currentTime,duration,isLive,videoWidth,videoHeight,isPlaying,hasSession,isDetecting}=d
 const profile=ref<WaveProfile|null>(null)
 const draft=ref<WaveProfile|null>(null)
 const defaults=ref<WaveDefaults|null>(null)
@@ -64,6 +64,7 @@ const snapshot=shallowRef<XYDisplay>()
 const snapshotTime=ref(0), snapshotDuration=ref(0)
 const layout=ref<WaveLayout|null>(null)
 const suggestion=ref<AutoCalibration|null>(null)
+const centerAnchor=ref<number|null>(null)
 const heightAnchor=ref<[number,number]|null>(null)
 const chartMode=ref<'entropy'|'symmetry'>('entropy')
 const workspace=ref<HTMLElement|null>(null)
@@ -345,7 +346,7 @@ function closeModal(resume=true){
     message.value=''
   }
   snapshotVersion++;modal.value=null;draft.value=null;layout.value=null;snapshot.value=undefined
-  suggestion.value=null;heightAnchor.value=null
+  suggestion.value=null;heightAnchor.value=null;centerAnchor.value=null
   csvFile.value=null;recordingInfo.value=null;previewError.value='';beforeRecording=null
   defaults.value=null;usingDefaults.value=false
   if(resume&&resumeModal)d.play()
@@ -373,9 +374,10 @@ async function getSnapshot(){
       if(l&&l.width===s.width&&l.height===s.height){
         layout.value=withBaseline(copy(l))
         heightAnchor.value=copy(profile.value?.settings.height_anchor??null)
+        centerAnchor.value=heightAnchor.value?(profile.value?.settings.center_anchor??l.center_x):null
       }else{
         layout.value=withBaseline(defaultLayout(s.width,s.height))
-        heightAnchor.value=null
+        heightAnchor.value=null;centerAnchor.value=null
         useAutoLayout()
       }
     }
@@ -395,11 +397,12 @@ function useAutoLayout(){
   }
   layout.value=copy(proposal.layout)
   heightAnchor.value=copy(proposal.height_anchor)
-  message.value='已按当前画面定框。检测时跟随高度，区域7固定。请核对后保存。'
+  centerAnchor.value=proposal.layout.center_x
+  message.value='已按当前画面定框。区域1–6跟随高度和整体横移，区域7固定。请核对后保存。'
 }
 function resetLayout(){
   if(layout.value)layout.value=withBaseline(defaultLayout(layout.value.width,layout.value.height))
-  heightAnchor.value=null
+  heightAnchor.value=null;centerAnchor.value=null
   message.value='已恢复固定框，可拖动调整。'
 }
 async function applyCalibration(){
@@ -407,12 +410,14 @@ async function applyCalibration(){
   const p=copy(profile.value)
   if(!p.layout || JSON.stringify(rectangles(p.layout))!==JSON.stringify(rectangles(layout.value))
       || JSON.stringify(p.layout.baseline)!==JSON.stringify(layout.value.baseline)
+      || (p.settings.height_anchor&&(p.settings.center_anchor??p.layout.center_x)!==centerAnchor.value)
       || JSON.stringify(p.settings.height_anchor)!==JSON.stringify(heightAnchor.value)){
     p.settings.entropy_ranges=[];p.settings.role_reference=[]
   }
   if(!layout.value.baseline || !window.confirm('请确认当前画面为正常波形，7 号框紧贴基线下方且框内没有波形。'))return
   p.layout=copy(layout.value)
   p.settings.height_anchor=copy(heightAnchor.value)
+  p.settings.center_anchor=centerAnchor.value
   const t=snapshotTime.value
   busy.value=true
   try{
@@ -687,7 +692,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
         <div class="video-stage">
           <span v-if="!token" class="data-label">登录后可使用检测</span>
           <div v-else-if="renderedFrame" class="scope-fit">
-            <WaveScope :display="renderedFrame" :layout="profile?.layout" :bad="result?.bad_regions" :baseline-bad="result?.baseline_bad"/>
+            <WaveScope :display="renderedFrame" :layout="activeLayout(profile?.layout,frameGeometry)" :bad="result?.bad_regions" :baseline-bad="result?.baseline_bad"/>
           </div>
           <div v-if="token && error" class="video-error"><span>{{error}}</span><button class="btn btn-muted" @click="reconnect">重试后端连接</button></div>
           <span v-else-if="token && !renderedFrame" class="data-label">{{!profile?.layout?(isAdmin?'请先完成七区域标定':'等待开发者标定'):isAdmin?openSourceLabel:supervisor?'等待现场画面':'等待启动检测'}}</span>
@@ -840,7 +845,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
         </div>
         <div v-if="message" class="wave-modal-message">{{message}}</div>
         <div class="modal-footer">
-          <span>{{heightAnchor?'高度跟随 · 区域7固定':'固定标定'}}</span>
+          <span>{{heightAnchor?'自动跟随 · 区域7固定':'固定标定'}}</span>
           <div>
             <button class="btn btn-muted" :disabled="busy||!snapshot" @click="useAutoLayout">自动标定</button>
             <button class="btn btn-muted" :disabled="busy||!layout" @click="resetLayout">重置</button>

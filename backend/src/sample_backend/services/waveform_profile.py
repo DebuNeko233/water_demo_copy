@@ -28,6 +28,9 @@ class WaveProfile(BaseModel):
         if anchor is not None and (not self.layout or not self.layout.baseline
                                    or anchor[1] >= self.layout.height or anchor[1]-anchor[0] < 24):
             raise ValueError('自动标定需要有效的顶部、基线和区域7')
+        center = self.settings.center_anchor
+        if center is not None and (not self.layout or center >= self.layout.width):
+            raise ValueError('自动标定的中心必须在画面内')
         return self
 
     @model_validator(mode='before')

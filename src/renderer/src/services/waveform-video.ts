@@ -42,6 +42,7 @@ interface SampleWindow {
 export interface WaveSettings {
   raw_check: SampleSettings
   algorithm_modes: Record<string, AlgorithmMode>
+  center_anchor?: number | null
   height_anchor: [number, number] | null
   role_detection: boolean
   role_reference: ([number, number] | null)[][]
@@ -136,6 +137,7 @@ export interface WaveResult extends WaveHistory {
   algorithms?: Record<string,{triggered: boolean; mode: AlgorithmMode; hits: number[]; reason: string; scores: (number|null)[]}>
   signal?: SignalSummary
   tracked_bounds?: [number, number] | null
+  active_center_x?: number | null
   active_rows?: [number, number, number] | null
   role_detection: boolean
   role_scores: (number|null)[]

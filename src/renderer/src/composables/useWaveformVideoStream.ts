@@ -1,4 +1,5 @@
 import { shallowRef } from 'vue'
+import type { ActiveGeometry } from '../utils/waveform-layout.mjs'
 import type { XYDisplay } from '../services/scope-data'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { waveformCSV } from '../services/waveform-csv'
@@ -19,6 +20,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
   const error = ref('')
   const openIssue = ref<'mismatch' | null>(null)
   const records = ref<DetectionResult[]>([])
+  const frameGeometry = shallowRef<ActiveGeometry>()
   const renderedFrame = shallowRef<XYDisplay>()
   const sourceFrameRate = ref(0)
   const actualFrameRate = ref(0)
@@ -54,6 +56,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     status.value = 'idle'
     result.value = null
     acquisition.value = undefined
+    frameGeometry.value = undefined
     renderedFrame.value = undefined
     error.value = ''
     openIssue.value = null
@@ -83,6 +86,8 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     if (packet.ended || !packet.display || !packet.result ||
         packet.time_s === undefined) return
     if (expectedVersion !== version) return
+    const {active_rows,active_center_x} = packet.result
+    frameGeometry.value = {active_rows,active_center_x}
     renderedFrame.value = packet.display
     currentTime.value = packet.time_s
     acquisition.value = packet.result.acquisition
@@ -312,7 +317,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
   })
   onBeforeUnmount(invalidate)
   return {
-    currentSession: () => sessionId, status, result, acquisition, error, openIssue, records, renderedFrame, sourceFrameRate,
+    currentSession: () => sessionId, status, result, acquisition, error, openIssue, records, frameGeometry, renderedFrame, sourceFrameRate,
     currentTime, duration, isLive, sourceKind, videoWidth, videoHeight,
     actualFrameRate, isPlaying, hasSession, isDetecting,
     open, seek, play, pause, startDetection, stopDetection, suspendDisplay, invalidate, exportCSV,

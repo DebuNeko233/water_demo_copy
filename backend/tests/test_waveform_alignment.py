@@ -96,7 +96,11 @@ def test_snapshot_proposal_requires_confirmation_and_survives_restart(tmp_path, 
         profile = {'layout': proposal['layout'], 'settings': {'height_anchor': proposal['height_anchor']}}
         assert c.post('/api/waveform/profile/save', json={**auth, 'profile': profile}).is_success
         assert WaveProfileStore().current().settings.height_anchor == tuple(proposal['height_anchor'])
+        preview = c.post('/api/waveform/open', json={**auth, 'detecting': False}).json()['frame']['result']
+        assert preview['status'] == 'PAUSED' and preview['active_rows']
         session = c.post('/api/waveform/open', json={'detecting': True}).json()
+        for field in ('active_center_x', 'active_rows'):
+            assert session['frame']['result'][field] == preview[field]
         assert session['frame']['result']['tracked_bounds'] == proposal['height_anchor']
         profile['settings']['height_anchor'] = [100, 600]
         assert c.post('/api/waveform/profile/save', json={**auth, 'profile': profile}).status_code == 422
@@ -130,3 +134,47 @@ def test_zwraw_gate_precedes_auto_calibration(tmp_path, monkeypatch):
         assert changed['reference_invalidated']
         snap = c.post('/api/video/snapshot', json=auth).json()
         assert snap['auto_calibration']['height_anchor'][0] < 40
+
+
+@pytest.mark.parametrize('offset', [-31, 42])
+def test_large_shift_follows_both_sides_without_learning_or_widening(offset):
+    detector = auto_detector()
+    saved = detector.layout
+    moved = np.roll(frame(top=180), offset, axis=1)
+    r = detector.process(moved, 0)
+    assert r['status'] == 'OK'
+    assert r['active_center_x'] == saved.center_x + offset
+    assert r['active_rows'][0] == saved.top_y + 76
+    painted = render_waveform_frame(moved, saved, r)
+    assert painted[r['active_rows'][0], r['active_center_x'] + saved.top_half_width - 1].any()
+    expanded = np.roll(frame(extra_width=30), offset, axis=1)
+    assert {1, 2} <= set(detector.process(expanded, .04)['bad_regions'])
+    dropped = np.roll(frame(base=428), offset, axis=1)
+    assert detector.process(dropped, .08)['baseline_bad']
+    assert detector.layout == saved
+    assert detector.process(frame(), .12)['active_center_x'] == saved.center_x
+
+
+def test_partial_shift_jitter_and_missing_trace_do_not_recenter():
+    detector = auto_detector()
+    x = detector.layout.center_x
+    jitter = detector.process(np.roll(frame(top=106), 2, axis=1), 0)
+    assert jitter['active_center_x'] == x and jitter['active_rows'][0] == detector.layout.top_y
+    # 两个基线端点偏移而波形主体没变。
+    partial = frame()
+    partial[382:] = np.roll(partial[382:], 43, axis=1)
+    assert detector.process(partial, .04)['active_center_x'] == x
+    assert detector.process(frame(top=382), .08)['active_center_x'] is None
+    fixed = WaveformDetector(detector.layout, replace(detector.settings, height_anchor=None))
+    r = fixed.process(np.roll(frame(), 32, axis=1), 0)
+    assert r['active_center_x'] is None and r['active_rows'] is None
+
+
+def test_manual_center_offset_survives_auto_follow():
+    detector = auto_detector()
+    layout = replace(detector.layout, center_x=332)
+    adjusted = WaveformDetector(layout, replace(detector.settings, center_anchor=320))
+    assert adjusted.process(frame(), 0)['active_center_x'] == 332
+    assert adjusted.process(np.roll(frame(), -25, axis=1), .04)['active_center_x'] == 307
+    with pytest.raises(ValueError):
+        WaveProfile(layout=layout, settings=replace(adjusted.settings, center_anchor=640))

@@ -19,3 +19,9 @@ export function rectangles(l:WaveLayout): WaveRectangle[]
 export function dragLayout(l:WaveLayout,handle:WaveHandle,dx:number,dy:number): WaveLayout
 
 export function withBaseline(l:WaveLayout):WaveLayout
+
+export interface ActiveGeometry {
+  active_rows?: [number,number,number] | null
+  active_center_x?: number | null
+}
+export function activeLayout(layout:WaveLayout|null|undefined, geometry?:ActiveGeometry):WaveLayout|null|undefined

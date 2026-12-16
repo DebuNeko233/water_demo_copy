@@ -175,8 +175,8 @@ Vue 组件
 复用管理员接口和原检测结果，不增加 IPC 权限。
 
 - POST `/api/video/snapshot` 新增 `auto_calibration`。成功时包含标准七区 `layout` 和以原图像素计的 `height_anchor: [top_y, baseline_y]`，不可用时为 null。读取快照不会写配置。
-- POST `/api/waveform/profile/save` 在 `profile.settings.height_anchor` 保存锚点，例为 `[91,389]`。缺省或 null 表示固定框。自动标定需要合法区域7和图像内至少相隔24像素的两个锚点。
-- 检测结果中的 `tracked_bounds` 为当前顶部、基线行，`active_rows` 为实际绘制的顶部、分界和底部行。不可用时为 null。定位失败返回 `HEIGHT_UNAVAILABLE`，不输出可学习的轮廓特征。基线越界或采集连续性未验证时保留原有优先级。
+- POST `/api/waveform/profile/save` 在 `profile.settings.height_anchor` 保存锚点，例为 `[91,389]`。缺省或 null 表示固定框。自动标定可同时保存水平中心 `profile.settings.center_anchor`，用于保留手动调整的横向偏移。旧自动标定未保存该字段时以布局中心为准。自动标定需要合法区域7和图像内至少相隔24像素的两个锚点。
+- 检测结果中的 `tracked_bounds` 为当前顶部、基线行。预览与检测均返回 `active_rows`（区域1–6实际顶部、分界和底部行）和 `active_center_x`（实际中心列）。不可用时为 null。定位失败返回 `HEIGHT_UNAVAILABLE`，不输出可学习的轮廓特征。基线越界或采集连续性未验证时保留原有优先级。
 - 数据来源设置的 `ttlb_channel` 为空字符串时关闭门控。原生 ZWRAW 可选 X1、Y1、X2、Y2，映射物理 CH1–CH4，必须存在且与 SCAN、BEAM 不同，低于 0.2 V 有效。更换门控通道会使旧参考失效。
 
 ## Wave Collector 录制元数据

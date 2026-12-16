@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from .incident_capture import IncidentCapture
 from .sample_check.stream import SampleStream
+from .waveform_alignment import active_geometry, align_trace
 from .waveform_detection import WaveLayout, WaveSettings, WaveformDetector
 from .wave_errors import InvalidFrame, SessionExpired
 from .video_source import VideoSourceSettings, open_capture, LIVE_SOURCES, LIVE_WAVES
@@ -441,6 +442,11 @@ class PythonVideoStream:
             'baseline_pixels': None, 'baseline_bad': False,
             'abnormal_run_s': 0.0,
         })
+        # 单纯预览也使用同一定位逻辑，不启动判定、计时或学习。
+        if not self._detecting and summary and self._detector.settings.height_anchor:
+            _, tracked = align_trace(self._detector.layout, self._detector.settings.height_anchor,
+                                     cap.pipeline.trace, self._detector.settings.center_anchor)
+            result.update(active_geometry(tracked))
         result.update(session_id=self._id, frame_index=index,
                       history_ready=result['status'] not in ('WARMUP', 'UNKNOWN', 'PAUSED'),
                       history=list(self._history))

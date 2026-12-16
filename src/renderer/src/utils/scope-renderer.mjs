@@ -20,6 +20,12 @@ for(let k=0;k<4096;k++){
  colorRamp[4*k+2]=36+Math.round(126*(1-Math.exp(-s*.72))+61*(1-Math.exp(-s*.045)));
  colorRamp[k*4+3]=255;
 }
+// Harmonic mean of consecutive sample differences. At an extremum the tangent
+// is zero. Each coordinate stays within the two measured endpoint values.
+function tangent(a,b) {
+  return a*b>0 ? 2*a*b/(a+b) : 0
+}
+
 export class Scope {
  constructor(canvas){
   this.canvas=canvas;
@@ -62,30 +68,81 @@ export class Scope {
    rgba[v]=colorRamp[u];rgba[v+1]=colorRamp[u+1];rgba[v+2]=colorRamp[u+2];
   }
  }
- // Draw only the straight segment interior. Each original point is stamped once.
- segment(x0,y0,x1,y1,dir) {
-   const n=Math.ceil(Math.max(Math.abs(x1-x0),Math.abs(y1-y0))/.78)
-   for(let k=1;k<n;k++) this.stamp(x0+(x1-x0)*k/n,y0+(y1-y0)*k/n,dir)
- }
- // Inter-block segments expire with the older endpoint, including after a resize.
- bridge(previous,next,dir) {
-   if (!previous || !next?.link[0]) return
+ project(path) {
    const [left,right,low,high]=this.data.bounds
    const dx=this.w*.925/(right-left), dy=this.h*.9/(high-low)
-   const a=previous.xy,b=next.xy
-   this.segment(this.w*.0375+(a[a.length-2]-left)*dx,this.h*.95-(a[a.length-1]-low)*dy,
-                this.w*.0375+(b[0]-left)*dx,this.h*.95-(b[1]-low)*dy,dir)
- }
- apply({xy,link},dir) {
-   const [left,right,low,high]=this.data.bounds
-   const dx=this.w*.925/(right-left), dy=this.h*.9/(high-low)
-   let lastX=0,lastY=0
-   for(let i=0;i<link.length;i++) {
-     const x=this.w*.0375+(xy[2*i]-left)*dx, y=this.h*.95-(xy[2*i+1]-low)*dy
-     if (i && link[i]) this.segment(lastX,lastY,x,y,dir)
-     this.stamp(x,y,dir)
-     lastX=x; lastY=y
+   const {xy}=path
+   const points=path.points=new Float64Array(xy.length)
+   for (let i=0;i<xy.length;i+=2) {
+     points[i]=this.w*.0375+(xy[i]-left)*dx
+     points[i+1]=this.h*.95-(xy[i+1]-low)*dy
    }
+ }
+ // Draw only the interior of the edge ending at sample j of path i. Read
+ // at most one connected neighbour on each side, even across packet seams.
+ edge(i,j,dir) {
+   const end=this.history[i]
+   if (!end.link[j] || (!i && !j)) return
+   const startIndex=j ? i : i-1
+   const start=this.history[startIndex]
+   const k=j ? j-1 : start.link.length-1
+   const x=start.points[2*k], y=start.points[2*k+1]
+   const X=end.points[2*j], Y=end.points[2*j+1]
+   const dx=X-x, dy=Y-y
+   const span=Math.max(Math.abs(dx),Math.abs(dy))
+   if (span<=.78) return
+   const before=k ? start : this.history[startIndex-1]
+   const after=j+1<end.link.length ? end : this.history[i+1]
+   const a=k ? k-1 : (before?.link.length??0)-1
+   const b=after===end ? j+1 : 0
+   let ax=dx, ay=dy, bx=dx, by=dy
+   if (before && start.link[k]) {
+     ax=tangent(x-before.points[2*a],dx)
+     ay=tangent(y-before.points[2*a+1],dy)
+   }
+   if (after?.link[b]) {
+     bx=tangent(dx,after.points[2*b]-X)
+     by=tangent(dy,after.points[2*b+1]-Y)
+   }
+   // Cubic Hermite interpolation in sample order (X can reverse direction).
+   // Use the same spacing and brightness for straight and curved segments.
+   const n=Math.ceil(span/.78)
+   for(let step=1;step<n;step++) {
+     const t=step/n, u=1-t, p=t*u*u, q=t*t*u
+     this.stamp(x+dx*t+(ax-dx)*p+(dx-bx)*q,
+                y+dy*t+(ay-dy)*p+(dy-by)*q,dir)
+   }
+ }
+ apply(i,dir) {
+   const {points,link}=this.history[i]
+   for(let j=0;j<link.length;j++) {
+     this.edge(i,j,dir)
+     this.stamp(points[2*j],points[2*j+1],dir)
+   }
+ }
+ append(path) {
+   const last=this.history.length-1
+   const connected=this.w && last>=0 && path.link[0]
+   // On arrival only the previous tail gains an extra tangent neighbour.
+   if (connected) this.edge(last,this.history[last].link.length-1,-1)
+   this.history.push(path)
+   if (!this.w) return
+   this.project(path)
+   if (connected) this.edge(last,this.history[last].link.length-1,1)
+   this.apply(last+1,1)
+ }
+ expire() {
+   const next=this.history[1]
+   const connected=this.w && next?.link[0]
+   if (this.w) this.apply(0,-1)
+   // Remove the bridge and re-evaluate the new first edge without stale data.
+   const i=next?.link.length===1 ? 2 : 1
+   if (connected) {
+     this.edge(1,0,-1)
+     if (this.history[i]) this.edge(i,i===2?0:1,-1)
+   }
+   this.history.shift()
+   if (connected && this.history[i-1]) this.edge(i-1,i===2?0:1,1)
  }
  clear() {
    this.sum.fill(0)
@@ -98,10 +155,8 @@ export class Scope {
    if (!this.data || !this.w) return
    if (this.data.format==='time-f32le-v1') return drawTime(this.ctx,this.data,this.w,this.h)
    this.clear()
-   for (let i=0;i<this.history.length;i++) {
-     this.bridge(this.history[i-1],this.history[i],1)
-     this.apply(this.history[i],1)
-   }
+   for (const path of this.history) this.project(path)
+   for (let i=0;i<this.history.length;i++) this.apply(i,1)
    this.paint()
  }
  paint() {
@@ -121,21 +176,12 @@ export class Scope {
    if (data.format==='time-f32le-v1') return this.repaint()
    if (reset && this.w) this.clear()
    while(this.history.length && this.history[0].stop<=data.begin) {
-     const expired=this.history.shift()
-     if (this.w) {
-       this.bridge(expired,this.history[0],-1)
-       this.apply(expired,-1)
-     }
+     this.expire()
    }
    for (const b of data.batches) {
      for (const encoded of b.paths) {
        if (!encoded) continue
-       const path={stop:b.stop,...decode(encoded)}
-       if (this.w) {
-         this.bridge(this.history.at(-1),path,1)
-         this.apply(path,1)
-       }
-       this.history.push(path)
+       this.append({stop:b.stop,...decode(encoded)})
      }
    }
    if (this.w) this.paint()

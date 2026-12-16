@@ -1,10 +1,10 @@
-"""七区可见波形检测。自动标定仅跟踪纵向位置，固定横向和基线警戒区。"""
+"""七区可见波形检测。自动跟随高度和整体横移，保留扩展宽度及基线警戒区。"""
 from dataclasses import dataclass, field
 import math
 
 import cv2
 import numpy as np
-from .waveform_alignment import locate_trace, follow_height
+from .waveform_alignment import active_geometry, align_trace
 from .waveform_roles import role_features, PROFILE_BINS
 from .waveform_algorithms import AlgorithmPlan
 from .sample_check.settings import SampleSettings
@@ -95,12 +95,17 @@ class WaveSettings:
     # 旧配置没有锚点，沿用原有固定框。
     height_anchor: tuple[int, int] | None = None
     raw_check: SampleSettings = field(default_factory=SampleSettings)
+    center_anchor: int | None = None
 
     def __post_init__(self):
         if self.height_anchor is not None and (
                 len(self.height_anchor) != 2 or any(type(v) is not int for v in self.height_anchor)
                 or not 0 <= self.height_anchor[0] < self.height_anchor[1] < 4096):
             raise ValueError('Invalid height anchor')
+        if self.center_anchor is not None and (
+                self.height_anchor is None or type(self.center_anchor) is not int
+                or not 0 <= self.center_anchor < 4096):
+            raise ValueError('Invalid center anchor')
         AlgorithmPlan(self.algorithm_modes)
         if (type(self.role_detection) is not bool or len(self.role_reference) not in (0, 4)
                 or any(len(p) != PROFILE_BINS or sum(r is not None for r in p) < .6*PROFILE_BINS
@@ -206,13 +211,12 @@ class WaveformDetector:
         cfg = self.settings
         layout = self.layout
         tracking_lost = False
-        bounds = None
+        bounds = tracked = None
         full_trace = trace_mask
         if cfg.height_anchor is not None:
             if full_trace is None:
                 full_trace = extract_trace(frame, cfg)
-            bounds = locate_trace(full_trace)
-            tracked = follow_height(layout, cfg.height_anchor, bounds)
+            bounds, tracked = align_trace(layout, cfg.height_anchor, full_trace, cfg.center_anchor)
             tracking_lost = tracked is None
             layout = tracked or layout
         rects = layout.rectangles()
@@ -297,7 +301,7 @@ class WaveformDetector:
                 self.status = "WARMUP"
         return {"status": self.status, "reason": reason, "algorithms": reports, "triggered_algorithms": triggered, "time_s": time_s,
                 "tracked_bounds": list(bounds[:2]) if bounds is not None else None,
-                "active_rows": [t, layout.split_y, b] if cfg.height_anchor and not tracking_lost else None,
+                **active_geometry(tracked),
                 "role_detection": cfg.role_detection, "role_features": features, "role_scores": scores,
                 "entropy": entropy, "symmetry": symmetry, "pixel_counts": pixels,
                 "invalid_regions": invalid_regions, "bad_regions": bad_regions,
@@ -320,7 +324,8 @@ def render_waveform_frame(frame, layout, result):
     from dataclasses import replace
     if result.get('active_rows'):
         top, split, bottom = result['active_rows']
-        layout = replace(layout, top_y=top, split_y=split, bottom_y=bottom)
+        layout = replace(layout, top_y=top, split_y=split, bottom_y=bottom,
+                         center_x=result.get("active_center_x", layout.center_x))
     image = frame.copy()
     bad = set(result["bad_regions"])
     for pair in result["bad_pairs"]:

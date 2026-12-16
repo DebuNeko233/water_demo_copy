@@ -74,3 +74,58 @@ test('successive packets draw the same polyline as a single path, without stale 
   parts.update({...data,reset:false,begin:2,batches:[]})
   assert.ok(parts.sum.every(v=>v===0))
 })
+
+function smallScope(){
+  globalThis.window={devicePixelRatio:1}
+  const ctx={createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),putImageData(){}}
+  const scope=new Scope({getBoundingClientRect:()=>({width:90,height:60}),getContext:()=>ctx})
+  scope.resize()
+  return scope
+}
+const voltage={format:'xy-f32le-link-v1',bounds:[0,1,0,1],begin:0,reset:true}
+
+test('smooth XY passes through all measured points, with no overshoot or gap interpolation',()=>{
+  const scope=smallScope()
+  const vertices=[.1,.2, .3,.8, .6,.82, .5,.1, .8,.5, .8,.5, .9,.2]
+  const links=[0,1,1,1,0,1,1]
+  const trace=[]
+  scope.stamp=(x,y)=>trace.push([x,y])
+  scope.update({...voltage,batches:[{stop:1,paths:[path(vertices,links)]}]})
+  const points=scope.history[0].points
+  let index=0, curved=false
+  for(let j=0;j<links.length;j++){
+    const end=Array.from(points.slice(2*j,2*j+2))
+    if (links[j]){
+      const [x0,y0]=points.slice(2*j-2,2*j)
+      const [x1,y1]=end
+      while(index<trace.length && (trace[index][0]!==x1||trace[index][1]!==y1)){
+        const [x,y]=trace[index++]
+        assert.ok(x>=Math.min(x0,x1)&&x<=Math.max(x0,x1))
+        assert.ok(y>=Math.min(y0,y1)&&y<=Math.max(y0,y1))
+        if(Math.abs((x-x0)*(y1-y0)-(y-y0)*(x1-x0))>1) curved=true
+      }
+    }
+    assert.deepEqual(trace[index++],end)
+  }
+  assert.equal(index,trace.length)
+  assert.ok(curved)
+})
+
+test('single-sample packets, gaps, expiry and resizing match a fresh interpolation',()=>{
+  const scope=smallScope(),fresh=smallScope()
+  const samples=Array.from({length:28},(_,j)=>[.5+.36*Math.sin(j*.4),.5+.37*Math.cos(j*.7)])
+  const links=samples.map((_,j)=>+(j%8!==0))
+  for(let j=0;j<samples.length;j++){
+    const begin=Math.max(0,j-6)
+    scope.update({...voltage,reset:j===0,begin,batches:[{stop:j+1,paths:[path(samples[j],[links[j]])]}]})
+    fresh.update({...voltage,begin,batches:[{stop:j+1,paths:[
+      path(samples.slice(begin,j+1).flat(),[0,...links.slice(begin+1,j+1)])]}]})
+    if(j===10){
+      window.devicePixelRatio=2.5
+      scope.resize();fresh.resize()
+    }
+    assert.deepEqual(scope.sum,fresh.sum)
+  }
+  scope.update({...voltage,reset:false,begin:samples.length,batches:[]})
+  assert.ok(scope.sum.every(v=>v===0))
+})

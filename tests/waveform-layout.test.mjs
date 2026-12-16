@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { REGION_COLORS, REGION_FILL_OPACITY } from '../src/renderer/src/utils/waveform-colors.mjs'
-import { defaultLayout, rectangles, validateLayout, dragLayout, withBaseline } from '../src/renderer/src/utils/waveform-layout.mjs'
+import { activeLayout, defaultLayout, rectangles, validateLayout, dragLayout, withBaseline } from '../src/renderer/src/utils/waveform-layout.mjs'
 
 test('six linked rectangles share edges and mirror',()=>{
   const l=defaultLayout(1920,1080)
@@ -74,4 +74,18 @@ test('default layout follows the screenshot and matches the calibrated preset',(
   assert.deepEqual(l,preset.layout)
   assert.equal(l.split_y-l.top_y,21)
   assert.ok(l.baseline.y-l.bottom_y>=8)
+})
+
+test('preview and detection share active geometry without moving the baseline guard',()=>{
+  const saved=Object.freeze(withBaseline(defaultLayout(640,480)))
+  const rows=[108,135,356]
+  const shifted=activeLayout(saved,{active_rows:rows,active_center_x:340})
+  assert.equal(shifted.center_x,340)
+  assert.deepEqual([shifted.top_y,shifted.split_y,shifted.bottom_y],rows)
+  assert.equal(shifted.baseline,saved.baseline)
+  assert.equal(shifted.inner_half_width,saved.inner_half_width)
+  assert.equal(activeLayout(saved,{active_rows:null}),saved)
+  assert.equal(activeLayout(saved,{active_rows:rows,active_center_x:1}),saved)
+  assert.equal(activeLayout(saved,{active_rows:[170,160,280]}),saved)
+  assert.equal(activeLayout(null,{active_rows:rows}),null)
 })
