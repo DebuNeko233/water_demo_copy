@@ -39,11 +39,15 @@ def recording(root, mask=7, names=('TTLB', 'Y', 'X', 'Y2'), **display):
 def test_physical_roles_without_display(tmp_path, mask, names, expected):
     path = recording(tmp_path, mask, names)
     selected, info = inspect_recording(path)
-    assert info['part'] == 'part_0001.zwraw' and len(info['parts']) == 2
+    assert info['part'] == '*' and len(info['parts']) == 2 and info['duration_s'] == .02
     assert info['mapping'] == dict(zip(('scan_channel', 'beam_channel', 'ttlb_channel'), expected))
     assert inspect_recording(selected)[1]['mapping'] == info['mapping']
     path.unlink()
-    assert inspect_recording(selected)[1]['mapping'] is None
+    isolated = inspect_recording(selected)[1]
+    assert isolated['mapping'] is None and not isolated['parts']
+    assert isolated['part'] == selected.name and isolated['duration_s'] == .01
+    with pytest.raises(ValueError, match='metadata.json'):
+        inspect_recording(selected, '*')
 
 
 @pytest.mark.parametrize('mask,ttl', [(3, ''), (7, 'X2')])

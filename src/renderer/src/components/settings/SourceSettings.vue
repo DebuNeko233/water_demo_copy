@@ -70,13 +70,13 @@ const rates = [50000,125000,250000,500000,1250000,2500000,5000000,12500000]
       </select></label>
     </template>
     <template v-else>
-      <label class="file-pick" title="导入整次录制请选择 metadata.json">
+      <label class="file-pick" title="选择 metadata.json 或任一分段，默认打开整次录制">
         <input aria-label="选择数据文件" type="file" accept=".csv,.zwraw,.json,text/csv" @change="emit('select',$event)"/>
         <strong>选择数据文件</strong><span>{{file?.name || (source.raw_id?'沿用已导入的数据':'CSV / ZWRAW / metadata.json')}}</span>
       </label>
-      <label v-if="info?.parts.length">录制分段
+      <label v-if="info && info.parts.length>1">录制范围
         <select :value="part" @change="emit('preview',($event.target as HTMLSelectElement).value)">
-          <option value="*">整次录制（{{info.parts.length}} 段）</option>
+          <option value="*">整次录制（共 {{info.parts.length}} 段）</option>
           <option v-for="name in info.parts" :key="name" :value="name">{{name}}</option>
         </select>
       </label>

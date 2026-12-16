@@ -230,13 +230,15 @@ def test_single_segment_retains_global_trigger_indices(session):
         cap.release()
 
 
-def test_session_failed_config_commit_and_wrong_entry_point(session, monkeypatch):
+def test_session_failed_config_commit_and_unlisted_entry(session, monkeypatch):
     path, _ = session
     source = save(path)
     store = VideoSourceStore()
     before = set((store.path.parent/'raw').iterdir())
-    with pytest.raises(ValueError):
-        inspect_recording(path.with_name('part_0001.zwraw'), '*')
+    foreign = path.with_name('part_0999.zwraw')
+    shutil.copyfile(path.with_name('part_0001.zwraw'), foreign)
+    with pytest.raises(ValueError, match='不匹配'):
+        inspect_recording(foreign, '*')
     def fail_replace(*args):
         raise OSError('disk full')
     monkeypatch.setattr('sample_backend.services.video_source.os.replace', fail_replace)
@@ -269,9 +271,59 @@ def test_raw_part_playback_uses_sibling_trigger_index(session, tmp_path):
     path, _ = session
     library = PlaybackLibrary(tmp_path/'other')
     item = library.open(None, str(path.with_name('part_0002.zwraw')))
-    assert item['indexed'] and item['frames'] == 683 and item['ttl'] == 'Y1'
-    window = library.read(item['handle'], 0, 50)
+    assert item['indexed'] and item['frames'] == 1031 and item['ttl'] == 'Y1'
+    assert item['segments'] == 3
+    window = library.read(item['handle'], 300, 50)
     assert window[3][:, 0].tolist() == [0, 320] and window[5] == []
     path.with_name('capture_index.bin').unlink()
     with pytest.raises(ValueError, match='触发索引已丢失'):
         library.read(item['handle'], 0, 50)
+
+
+@pytest.mark.parametrize('name', ['metadata.json', 'part_0001.zwraw', 'part_0002.zwraw', 'part_0003.zwraw'])
+def test_all_entry_points_open_the_same_timeline(session, tmp_path, name):
+    from sample_backend.services.playback import PlaybackLibrary
+    path, original = session
+    picked = path.with_name(name)
+    _, info = inspect_recording(picked)
+    assert info['part'] == '*' and len(info['parts']) == 3 and info['duration_s'] == 1.031
+    assert inspect_recording(picked, '*')[1] == info
+    library = PlaybackLibrary(tmp_path/'review')
+    opened = library.open(None, str(picked))
+    assert opened['segments'] == 3 and opened['frames'] == len(original)
+    view = library.read(opened['handle'], 302, 749)
+    assert view[4] == 302 and not view[5]
+    np.testing.assert_array_equal(view[0], original[302:])
+    clip = library.export(opened['handle'], 300, 719)
+    exported = np.loadtxt(tmp_path/'review'/'exports'/clip['name'], delimiter=',', skiprows=1)
+    np.testing.assert_array_equal(exported[:, 0], np.arange(300, 1019))
+    np.testing.assert_array_equal(exported[:, 4:].astype('<f4'), original[300:1019])
+    saved = VideoSourceStore().save(VideoSourceSettings(kind='csv'), csv_path=str(picked))
+    shutil.rmtree(path.parent)
+    cap = RawWaveCapture(saved)
+    try:
+        assert cap.duration_s == 1.031
+        np.testing.assert_array_equal(np.vstack([b.samples for b in cap.recording.blocks(0, 1031)]), original)
+    finally:
+        cap.release()
+
+
+def test_direct_part_can_switch_to_one_segment_or_reject_incomplete_set(session):
+    path, original = session
+    picked = path.with_name('part_0002.zwraw')
+    first, info = inspect_recording(picked, 'part_0001.zwraw')
+    assert first.name == info['part'] == 'part_0001.zwraw' and info['duration_s'] == .317
+    saved = VideoSourceStore().save(VideoSourceSettings(kind='csv'), csv_path=str(picked),
+                                    recording_part=info['part'])
+    cap = RawWaveCapture(saved)
+    try:
+        assert cap.duration_s == .317
+        np.testing.assert_array_equal(cap.recording.values, original[:317])
+    finally:
+        cap.release()
+    first.unlink()
+    with pytest.raises(ValueError):
+        inspect_recording(picked)
+    with pytest.raises(ValueError):
+        VideoSourceStore().save(VideoSourceSettings(kind='csv'), csv_path=str(picked))
+    assert VideoSourceStore().current().raw_id == saved.raw_id

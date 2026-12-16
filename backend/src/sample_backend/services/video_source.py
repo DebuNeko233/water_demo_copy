@@ -123,7 +123,7 @@ class VideoSourceStore:
                                 settings = settings.model_copy(update=updates)
                             recording_copy = directory / (raw_id + '.zwraw')
                             save_recording(recording, recording_copy, settings,
-                                           whole=recording_part == '*', manual=manual_channels,
+                                           whole=info['part'] == '*', manual=manual_channels,
                                            manifest_selected=bool(info['parts']))
                             acquisition = {'format': 'zwraw-v1'}
                             np.savez_compressed(created, collector=True, zwraw=True)

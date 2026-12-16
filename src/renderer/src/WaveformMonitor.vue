@@ -467,8 +467,8 @@ async function selectDataFile(event:Event){
     return
   }
   if(selectedRecording.value){
-    const {scan_channel,beam_channel,ttlb_channel,recording_start_s}=sourceDraft.value
-    beforeRecording={scan_channel,beam_channel,ttlb_channel,recording_start_s,...displayRanges(sourceDraft.value)}
+    const {scan_channel,beam_channel,ttlb_channel,recording_start_s,recording_duration_s}=sourceDraft.value
+    beforeRecording={scan_channel,beam_channel,ttlb_channel,recording_start_s,recording_duration_s,...displayRanges(sourceDraft.value)}
     await previewRecording()
   }
 }
@@ -493,8 +493,11 @@ async function previewRecording(part?:string,manual=false){
     }else if(!info.channels.includes(draft.ttlb_channel)||info.channels.length===2){
       draft.ttlb_channel=''
     }
-    // 旧分段的起点不能使新选择的短分段无法打开。
-    if(draft.recording_start_s>=info.duration_s)draft.recording_start_s=0
+    // 每次切换录制或分段，时间轴从该范围的起点开始，不沿用上一段的截取长度。
+    if(!previous || previous.part!==info.part){
+      draft.recording_start_s=0
+      draft.recording_duration_s=0
+    }
   }catch(e){
     if(csvFile.value===file)previewError.value='无法匹配录制信息，请核对文件。'+String(e)
   }finally{busy.value=false}

@@ -168,35 +168,45 @@ def capture_index(path, frames):
 
 
 def inspect_recording(selected, part=None, *, manual=False):
-    """预览和保存使用相同解析逻辑。直接选清单时仅允许选择清单中的本地分段。"""
+    """清单和清单内任一分段共用整次录制时间轴。显式指定文件名时才选单段。"""
     path = Path(selected)
     manifest = path.name.lower() == 'metadata.json'
     if not path.is_absolute() or (not manifest and path.suffix.lower() != '.zwraw'):
         raise ValueError('请选择 metadata.json 或 .zwraw 文件')
+    if path.is_symlink() or path.parent.is_symlink():
+        raise ValueError('录制路径不能是链接')
     meta_path = path if manifest else path.with_name('metadata.json')
     display_path = path.with_name('crt_display_settings.json')
     metadata, parts, display = {}, {}, {}
-    whole = part == '*'
-    if part is not None and not manifest:
-        raise ValueError('指定分段或整次录制需要选择 metadata.json')
-    if manifest or (not manual and meta_path.exists()):
-        metadata = _json(meta_path)
-        parts = _segments(metadata)
-        if manifest:
-            if whole:
-                _, total = session_headers(path, metadata)
-                ix = capture_index(path.with_name('capture_index.bin'), total)
-                if ix is not None:
-                    ix._mmap.close()
-            name = part if part is not None and not whole else next(iter(parts))
-            if name not in parts:
+    if manifest or meta_path.exists() or meta_path.is_symlink():
+        try:
+            metadata = _json(meta_path)
+            parts = _segments(metadata)
+        except ValueError:
+            # 兼容旧的手动通道恢复操作。损坏的清单绝不用于枚举其他文件。
+            if manifest or not manual or part is not None:
+                raise
+            metadata = {}
+        if parts and not manifest and path.name not in parts:
+            raise ValueError('所选文件与同目录 metadata.json 不匹配')
+    if part is not None and not parts:
+        raise ValueError('指定分段或整次录制需要同目录的 metadata.json')
+
+    whole = bool(parts) and part in (None, '*')
+    if whole:
+        headers, total = session_headers(meta_path, metadata)
+        ix = capture_index(path.with_name('capture_index.bin'), total)
+        if ix is not None:
+            ix._mmap.close()
+        path, header = headers[0]
+    else:
+        if parts:
+            if part not in parts:
                 raise ValueError('分段不在当前录制清单中')
-            path = path.with_name(name)
+            path = path.with_name(part)
             if path.is_symlink():
                 raise ValueError('录制分段不能是链接')
-        if path.name not in parts:
-            raise ValueError('所选文件与同目录 metadata.json 不匹配')
-    header = read_header(path, session=whole)
+        header = read_header(path)
     if metadata:
         entry = parts[path.name]
         rate = metadata.get('actual_rate_hz')
@@ -208,7 +218,7 @@ def inspect_recording(selected, part=None, *, manual=False):
         display = _json(display_path)
     mapping = None if manual else _mapping(header, metadata, display)
     return path, {
-        'parts': list(parts) if manifest else [], 'part': '*' if whole else path.name,
+        'parts': list(parts), 'part': '*' if whole else path.name,
         'rate_hz': header.rate, 'duration_s': (total if whole else header.frames)/header.rate,
         'channels': header.channels, 'mapping': mapping,
         'ranges': _display_ranges(display) if mapping else {},

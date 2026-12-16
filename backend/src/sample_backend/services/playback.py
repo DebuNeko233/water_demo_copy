@@ -84,9 +84,13 @@ class PlaybackLibrary:
             path.parent.parent.resolve() == self.root.resolve()
             or (path.parent / 'source_index.bin').exists()
         ):
+            if not path.with_name('metadata.json').is_file():
+                raise ValueError('本机录制尚未发布清单')
+        file, info = inspect_recording(str(path))
+        whole = info['part'] == '*'
+        if whole and path.suffix.lower() == '.zwraw':
+            # 整次回放须监测清单本身的变更，不能只监测最初点击的分段。
             path = path.with_name('metadata.json')
-        whole = path.name.lower() == 'metadata.json'
-        file, info = inspect_recording(str(path), '*' if whole else None)
         channels = info['channels']
         if len(channels) < 2:
             raise ValueError('回放需要至少两个通道')

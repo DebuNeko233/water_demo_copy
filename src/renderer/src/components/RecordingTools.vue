@@ -214,7 +214,7 @@ onBeforeUnmount(()=>{
         <div class="body">
           <aside>
             <div class="bar"><strong>本机录制</strong><button class="right" @click="refresh">刷新</button></div>
-            <label class="pick" title="选择 metadata.json 回放整次录制，或选择 .zwraw 单段">打开外部录制<input type="file" accept=".zwraw,.json" @change="external"></label>
+            <label class="pick" title="选择 metadata.json 或任一分段，自动合并同一清单中的录制分段">打开外部录制<input type="file" accept=".zwraw,.json" @change="external"></label>
             <button v-for="item in catalog" :key="item.id" class="item" :disabled="!item.readable" @click="load({id:item.id})">
               {{new Date(item.created).toLocaleString()}}
               <small>{{!item.readable?'未完成或损坏':item.source==='live_demo'?'实时模拟':'HT6004BX'}} {{item.frames?format(item.frames)+' 行':''}}</small>
@@ -225,7 +225,7 @@ onBeforeUnmount(()=>{
             <div v-if="!selected" class="empty">{{loading?'正在读取…':catalog.length?'选择录制文件':'暂无本机录制'}}</div>
             <template v-else>
               <div class="bar"><button v-for="(title,key) in modes" :key="key" :class="{selected:mode===key}" @click="mode=key;draw()">{{title}}</button>
-                <span class="right">{{selected.rate.toLocaleString()}} Sa/s · {{selected.segments}} 段 · {{selected.unit}}</span>
+                <span class="right">{{selected.rate.toLocaleString()}} Sa/s · {{selected.segments}} 段 · {{(selected.frames/selected.rate).toFixed(3)}} s · {{selected.unit}}</span>
               </div>
               <div class="bar">
                 <template v-if="pair">
@@ -242,7 +242,7 @@ onBeforeUnmount(()=>{
               </div>
               <div class="plot"><WaveScope v-if="frame" :display="frame.display"/><span v-if="loading">读取中…</span></div>
               <div class="bar">
-                <span v-if="frame">样点 [{{format(frame.start)}}, {{format(frame.start+frame.count)}}) / {{format(selected.frames)}}<template v-if="frame.breaks"> · {{frame.breaks}} 处断开</template></span>
+                <span v-if="frame">{{(frame.start/selected.rate).toFixed(3)}}–{{((frame.start+frame.count)/selected.rate).toFixed(3)}} s · 样点 [{{format(frame.start)}}, {{format(frame.start+frame.count)}}) / {{format(selected.frames)}}<template v-if="frame.breaks"> · {{frame.breaks}} 处断开</template></span>
                 <span v-if="selected.complete===false" class="issue">部分录制</span>
                 <span v-if="!selected.indexed" class="issue">无触发索引</span>
               </div>

@@ -75,3 +75,15 @@ test('raw decision settings distinguish the video fallback and unverified window
   assert.match(html,/七区只展示/)
   assert.match(html,/观测窗结果仅供复核/)
 })
+
+test('a selected ZWRAW part exposes the full duration and individual segments', async () => {
+  const parts=['part_0001.zwraw','part_0002.zwraw','part_0003.zwraw']
+  const html=await renderToString(h(Source,{
+    source: {...defaults,kind:'csv'}, scenarios:[], file:{name:parts[1]},
+    info:{parts,part:'*',channels:['X1','Y1'],duration_s:10,rate_hz:10000,mapping:null},
+    part:'*',previewError:'',manual:false,recording:true,
+  }))
+  assert.match(html,/整次录制（共 3 段）/)
+  assert.match(html,/10\.0000 s/)
+  for (const part of parts) assert.ok(html.includes('value="'+part+'"'))
+})

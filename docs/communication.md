@@ -183,13 +183,13 @@ Vue 组件
 
 管理员在数据来源中选择本机录制文件。沿用 `getPathForFile` 和受限 HTTP 桥，只传路径与所选分段名。
 
-- POST `/api/video/source/recording-info` 接收 `{admin_token, path, part?, manual_channels?}`。选择 `metadata.json` 后默认预览首段，可指定 `part`，例如 `part_0002.zwraw`。直接选择原生文件时只预览该文件。返回 `parts`、`part`、`channels`、`rate_hz`、`duration_s`、`mapping` 和 `ranges`。无可靠自动映射时 `mapping` 为 null，冲突返回 422。单段预览只读 JSON 和文件头。整次录制还会核对所有分段与可选的采集索引。
-- POST `/api/video/source/save` 保留 `source.kind="csv"` 和 `csv_path`，增加 `recording_part` 和 `manual_channels`。保存时重新解析映射。显式设置的坐标范围优先，未提供的轴采用元数据建议范围。手动匹配时使用 `source` 中的通道，直接选择原生文件可以跳过同目录配置。选择清单时始终验证分段和头部。
+- POST `/api/video/source/recording-info` 接收 `{admin_token, path, part?, manual_channels?}`。选择 `metadata.json` 或其任一成员文件时默认预览整次录制。指定 `part` 为清单内的文件名可预览单段。无清单的独立 ZWRAW 文件只预览该文件。返回 `parts`、`part`、`channels`、`rate_hz`、`duration_s`、`mapping` 和 `ranges`。无可靠自动映射时 `mapping` 为 null，冲突返回 422。单段预览只读 JSON 和文件头。整次录制还会核对所有分段与可选的采集索引。
+- POST `/api/video/source/save` 保留 `source.kind="csv"` 和 `csv_path`，增加 `recording_part` 和 `manual_channels`。保存时重新解析映射。显式设置的坐标范围优先，未提供的轴采用元数据建议范围。手动匹配时使用 `source` 中的通道，跳过自动通道匹配。使用有效清单时始终验证所选范围的分段和头部。
 - JSON 单文件最多 2 MiB。清单分段只接受同目录中由 `part_`、数字和 `.zwraw` 构成的文件名，拒绝重复项、路径跳转和链接。验证采样率、通道掩码、首采样索引和帧数。三路映射成功不代表跨触发窗口的连续性已验证。
 
 ## 原始采样统计
 
-预览整次录制时将 `part` 设为 `"*"`，保存时将 `recording_part` 设为 `"*"`。只适用于 metadata.json。预览返回的 `duration_s` 是整次录制的样本数除以采样率。旧请求缺省仍选择首段。录制清单中的物理通道、采样率、起始序号、长度必须匹配，分段之间的会话开始时间须相同。完整索引的结构为 8 字节 ZWIDX01 加尾零的文件标志，随后为小端 uint64 三元组，依次记录全局起点、长度、主机完成时间（Unix 毫秒）。没有索引的采集数据不估算周期。
+预览整次录制时将 `part` 设为 `"*"`，保存时将 `recording_part` 设为 `"*"`。选择清单或清单内的分段时，省略这些字段也会打开整次录制。`duration_s` 是所选范围的样本数除以采样率。无清单时应省略这两个字段。录制清单中的物理通道、采样率、起始序号、长度必须匹配，分段之间的会话开始时间须相同。完整索引的结构为 8 字节 ZWIDX01 加尾零的文件标志，随后为小端 uint64 三元组，依次记录全局起点、长度、主机完成时间（Unix 毫秒）。没有索引的采集数据不估算周期。
 
 检测开启后，原始来源的 open、next、seek 以及批内 samples 的结果增加可选 `signal`。导出 CSV 末尾追加同名列，空值表示缺少依据。
 
@@ -263,7 +263,7 @@ POST /api/waveform/acquisition/status 请求体为 {"session_id":"wave-…"}。�
 | stop | id | 仅结束匹配的录制。返回 stopping 后继续查询 |
 | status | 无业务参数 | state、reason、frames、blocks、pre_blocks、gaps、queued、capacity、native、disconnected 和 id |
 | list | 无业务参数 | 本机清单摘要。录制中和收尾中的条目暂不显示，未发布清单的目录标为不可读 |
-| open | id 或 selected，二选一 | selected 为开发者选择的绝对路径。返回只读 handle、采样率、通道映射、行数、段数、单位和完整性标志。最多保留 16 个句柄，重启后需重开 |
+| open | id 或 selected，二选一 | selected 为开发者选择的绝对路径。清单与其中任一分段共用整次录制的样点序号。返回只读 handle、采样率、通道映射、行数、段数、单位和完整性标志。最多保留 16 个句柄，重启后需重开 |
 | view | handle、start、count、mode 和通道 | split / overlay 用 channels，xy / crt 用 x、y 和可选 ttl。每窗至多 250,000 行，尾窗可短。返回数值 display 和区间摘要 |
 | export | handle、start、count | 每次最多 1,000,000 行，越过文件尾则拒绝。返回文件名和行数，不能指定写入路径 |
 
