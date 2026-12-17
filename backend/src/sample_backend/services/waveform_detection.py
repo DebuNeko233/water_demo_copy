@@ -1,5 +1,5 @@
 """七区观察使用原始点跟踪结果。旧七区主判定保留独立警戒框。"""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import math
 
 import cv2
@@ -58,37 +58,18 @@ class WaveLayout:
             raise ValueError("Baseline ROI outside source image")
 
     def follow_top(self, shift):
-        # 只平移顶框。保留手调厚度并限制在画面及侧框下沿内。
+        # 只测顶部位移。顶框下沿和侧框上沿始终共用 split_y，侧框下沿固定。
         shift = max(-self.top_y, min(shift, self.bottom_y - 8 - self.split_y))
-        return ActiveLayout(**{**vars(self), 'top_y': self.top_y + shift,
-                              'split_y': self.split_y + shift, 'side_top_y': self.split_y})
+        return replace(self, top_y=self.top_y + shift, split_y=self.split_y + shift)
 
     def rectangles(self):
-        return self._rectangles(self.split_y)
-
-    def _rectangles(self, side):
         c, t, s, b = self.center_x, self.top_y, self.split_y, self.bottom_y
         o, i, u = self.outer_half_width, self.inner_half_width, self.top_half_width
-        # 检测时顶框可以与固定侧框重叠或分离。
         return {
-            1: (c-o, side, c-i, b), 2: (c+i, side, c+o, b),
-            3: (c-i, side, c, b), 4: (c, side, c+i, b),
+            1: (c-o, s, c-i, b), 2: (c+i, s, c+o, b),
+            3: (c-i, s, c, b), 4: (c, s, c+i, b),
             5: (c-u, t, c, s), 6: (c, t, c+u, s),
         }
-
-
-@dataclass(frozen=True, kw_only=True)
-class ActiveLayout(WaveLayout):
-    """仅用于当前帧。侧框上沿与顶框下沿分离，不写入工位标定。"""
-    side_top_y: int
-
-    def __post_init__(self):
-        super().__post_init__()
-        if type(self.side_top_y) is not int or not 0 <= self.side_top_y <= self.bottom_y - 8:
-            raise ValueError('Invalid fixed side row')
-
-    def rectangles(self):
-        return self._rectangles(self.side_top_y)
 
 
 @dataclass(frozen=True)
@@ -253,7 +234,6 @@ class WaveformDetector:
             layout = tracked or layout
         rects = layout.rectangles()
         c, o, t, b = layout.center_x, layout.outer_half_width, layout.top_y, layout.bottom_y
-        t = min(t, rects[1][1])
         trace = (full_trace[t:b, c-o:c+o] if full_trace is not None
                  else extract_trace(frame[t:b, c-o:c+o], cfg))
         masks, entropy, pixels, valid = {}, [], [], []
@@ -275,15 +255,15 @@ class WaveformDetector:
         invalid_regions = [n for n, ok in enumerate(valid, 1) if not ok]
         # 侧框距 R7 上沿至少 8 px 时，框底本身已避开基线，不再暗中截掉 15%。
         exclude_bottom = layout.baseline is None or layout.bottom_y > layout.baseline.y-8
-        # 旧轮廓按相对高度比较。只调整统计分段，不移动侧框或采入框外的点。
-        side_span = None
+        # 从当帧共用分界线开始按相对高度比较轮廓，侧框下沿以外不取点。
+        side_rows = None
         if cfg.height_anchor and tracked and bounds:
             ref_top, ref_base = cfg.height_anchor
             scale = (bounds[1] - bounds[0]) / (ref_base - ref_top)
             end = bounds[1] - round((ref_base - layout.bottom_y) * scale)
-            side_span = layout.split_y - self.layout.split_y, end - self.layout.split_y
+            side_rows = max(0, end - layout.split_y)
         features = role_features(masks, cfg.max_fill, exclude_bottom, aligned=cfg.height_anchor is not None,
-                                 side_span=side_span)
+                                 side_rows=side_rows)
         roi = layout.baseline if not cfg.role_detection or "baseline" in self.plan.keys else None
         if roi is not None and trace_mask is not None:
             baseline_pixels = int(trace_mask[roi.y:roi.y+roi.height, roi.x:roi.x+roi.width].sum())
@@ -362,12 +342,11 @@ REGION_FILL_OPACITY = 0.16
 
 
 def render_waveform_frame(frame, layout, result):
-    from dataclasses import replace
     if result.get('active_layout'):
-        current = result['active_layout']
+        current = dict(result['active_layout'])
+        current.pop('side_top_y', None)  # 兼容旧结果中的独立侧框上沿。
         roi = current.get('baseline')
-        cls = ActiveLayout if 'side_top_y' in current else WaveLayout
-        layout = cls(**{**current, 'baseline': BaselineROI(**roi) if roi else None})
+        layout = WaveLayout(**{**current, 'baseline': BaselineROI(**roi) if roi else None})
     elif result.get('active_rows'):
         top, split, bottom = result['active_rows']
         layout = replace(layout, top_y=top, split_y=split, bottom_y=bottom,

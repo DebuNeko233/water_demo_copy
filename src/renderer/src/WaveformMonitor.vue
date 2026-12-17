@@ -864,7 +864,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
         </div>
         <div v-if="message" class="wave-modal-message">{{message}}</div>
         <div class="modal-footer">
-          <span>{{followTop?'检测时仅区域 5、6 跟随顶部':'固定标定'}}</span>
+          <span>{{followTop?'区域 1–6 高度联动':'固定标定'}}</span>
           <div>
             <button class="btn btn-muted" :disabled="busy||!snapshot" @click="useAutoLayout">自动标定</button>
             <button class="btn btn-muted" :disabled="busy||!layout" @click="resetLayout">重置</button>

@@ -27,7 +27,7 @@ def locate(data):
     return p.points.fit(source)
 
 
-def test_only_top_moves_despite_scan_shift_width_change_and_baseline_drop():
+def test_linked_height_keeps_horizontal_bounds_and_baseline_guard():
     data = generate('normal', 42, 1, 10000)[:5000]
     before = locate(data)
     changed = data.copy()
@@ -51,8 +51,7 @@ def test_only_top_moves_despite_scan_shift_width_change_and_baseline_drop():
     assert delta > 75
     assert layout.baseline == adjusted.baseline
     for n, (x, y, right, bottom) in adjusted.rectangles().items():
-        dy = delta if n in (5, 6) else 0
-        assert layout.rectangles()[n] == (x, y + dy, right, bottom + dy)
+        assert layout.rectangles()[n] == (x, y + delta, right, bottom + delta if n in (5, 6) else bottom)
     assert tracker.follow(replace(after, top=after.top+2), adjusted, cfg)[1] == layout
     assert tracker.follow(None, adjusted, cfg) == (None, layout)
     assert tracker.follow(before, adjusted, cfg)[1].rectangles() == adjusted.rectangles()
@@ -82,7 +81,8 @@ def test_preview_seek_detect_and_archive_reuse_raw_layout_without_trace(monkeypa
         initial = opened['frame']['result']['active_layout']
         moved = view(2.5)['active_layout']
         assert moved['baseline'] == initial['baseline'] == saved['baseline']
-        assert initial['side_top_y'] == moved['side_top_y'] == LAYOUT.split_y
+        assert moved['split_y'] - initial['split_y'] == moved['top_y'] - initial['top_y']
+        assert moved['bottom_y'] == initial['bottom_y'] == LAYOUT.bottom_y
         assert moved['top_y'] - initial['top_y'] > 30
         stream.set_detection(sid, True)
         result = view(2.5)
@@ -92,7 +92,9 @@ def test_preview_seek_detect_and_archive_reuse_raw_layout_without_trace(monkeypa
         assert asdict(LAYOUT) == saved
         image = render_waveform_frame(np.zeros((480,640,3),np.uint8), LAYOUT, result)
         assert image[moved['baseline']['y'], 320].any()
-        assert image[LAYOUT.split_y, 320].any()
+        side_x = LAYOUT.center_x - LAYOUT.outer_half_width + 4
+        assert image[moved['split_y'], side_x].any()
+        assert not image[moved['split_y'] - 1, side_x].any()
         assert image[moved['top_y'], 320].any()
         assert not image[initial['top_y'], 320].any()
         assert view(0)['active_layout'] == initial
@@ -141,7 +143,7 @@ def test_hardware_accumulates_partial_trigger_points_without_crossing_gaps():
         cap.release()
 
 
-def test_unanchored_vertical_tracking_clamps_without_moving_sides_or_guard():
+def test_unanchored_vertical_tracking_clamps_and_keeps_shared_boundary():
     fit = locate(generate('normal', 42, 1, 10000)[:5000])
     tracker = PointTracker()
     for peak in (0, 91, 360):
@@ -152,4 +154,22 @@ def test_unanchored_vertical_tracking_clamps_without_moving_sides_or_guard():
         if peak == 91:
             assert (active.split_y + active.top_y) // 2 == 91
         for n in (1, 2, 3, 4):
-            assert active.rectangles()[n] == LAYOUT.rectangles()[n]
+            x, _, right, bottom = LAYOUT.rectangles()[n]
+            assert active.rectangles()[n] == (x, active.split_y, right, bottom)
+            assert active.rectangles()[5][3] == active.rectangles()[6][3] == active.split_y
+
+
+def test_shared_row_is_counted_once_when_top_moves():
+    from sample_backend.services.waveform_detection import WaveformDetector
+
+    detector = WaveformDetector(LAYOUT, WaveSettings())
+    for i, shift in enumerate((-50, 0, 60)):
+        active = LAYOUT.follow_top(shift)
+        mask = np.zeros((active.height, active.width), bool)
+        # 分界线上方两点属于顶框，分界行四点各属于一个侧框。
+        s, c = active.split_y, active.center_x
+        mask[s - 1, [c - 1, c]] = True
+        mask[s, [c - active.outer_half_width, c - 1, c, c + active.outer_half_width - 1]] = True
+        result = detector.process(None, i * .04, trace_mask=mask, point_geometry=(None, active))
+        assert result['pixel_counts'] == [1] * 6
+        assert result['active_rows'] == [active.top_y, s, LAYOUT.bottom_y]

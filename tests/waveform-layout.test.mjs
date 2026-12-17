@@ -102,14 +102,22 @@ test('raw point tracking replaces all seven rectangles without mutating the save
   assert.equal(activeLayout(saved,{active_layout:{...live,baseline:{...live.baseline,y:470}}}),saved)
 })
 
-test('only boxes 5 and 6 move vertically when the measured top changes',()=>{
+test('top strip and all four side boxes share a moving boundary, even with legacy packets',()=>{
   const saved=Object.freeze(defaultLayout(640,480))
   const fixed=rectangles(saved)
-  for(const dy of [-60,111]){
-    const live={...saved,top_y:saved.top_y+dy,split_y:saved.split_y+dy,side_top_y:saved.split_y}
-    const current=activeLayout(saved,{active_layout:live})
-    assert.deepEqual(rectangles(current),fixed.map(box=>box.id<=4?box:{...box,y:box.y+dy}))
-    assert.deepEqual(current.baseline,saved.baseline)
-    assert.equal(activeLayout(saved,{active_layout:{...live,side_top_y:live.bottom_y}}),saved)
+  for(const dy of [-saved.top_y,-60,111,saved.bottom_y-8-saved.split_y]){
+    const live={...saved,top_y:saved.top_y+dy,split_y:saved.split_y+dy}
+    for(const geometry of [{active_layout:live},{active_layout:{...live,side_top_y:saved.split_y}},
+      {active_rows:[live.top_y,live.split_y,live.bottom_y]}]){
+      const current=activeLayout(saved,geometry)
+      const boxes=rectangles(current)
+      assert.deepEqual(boxes,fixed.map(box=>({...box,y:box.y+dy,height:box.id<=4?box.height-dy:box.height})))
+      for(const side of boxes.slice(0,4)){
+        assert.equal(side.y,boxes[4].y+boxes[4].height)
+        assert.equal(side.y,boxes[5].y+boxes[5].height)
+        assert.equal(side.y+side.height,saved.bottom_y)
+      }
+      assert.deepEqual(current.baseline,saved.baseline)
+    }
   }
 })

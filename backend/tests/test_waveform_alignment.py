@@ -148,10 +148,11 @@ def test_large_shift_keeps_guards_and_reports_expansion(offset):
     guard = 1 if offset < 0 else 2
     assert guard in r['bad_regions']
     assert r['active_center_x'] == saved.center_x
-    assert r['active_layout']['side_top_y'] == saved.split_y
+    assert r['active_layout']['split_y'] == saved.split_y + 76
     mask = extract_trace(moved, detector.settings)
     for n in (1, 2, 3, 4):
-        x0, y0, x1, y1 = saved.rectangles()[n]
+        x0, _, x1, y1 = saved.rectangles()[n]
+        y0 = r['active_layout']['split_y']
         assert r['pixel_counts'][n-1] == mask[y0:y1, x0:x1].sum()
     assert r['active_rows'][0] == saved.top_y + 76
     painted = render_waveform_frame(moved, saved, r)
@@ -190,14 +191,15 @@ def test_manual_center_offset_survives_auto_follow():
 
 
 @pytest.mark.parametrize('top', [60, 180, 215])
-def test_vertical_motion_keeps_side_pixel_counts_and_relative_shape(top):
+def test_linked_side_masks_follow_top_without_changing_relative_shape(top):
     detector = auto_detector()
     image = frame(top=top)
     result = detector.process(image, 0)
     assert result['status'] == 'OK'
     mask = extract_trace(image, detector.settings)
     for n in (1, 2, 3, 4):
-        x0, y0, x1, y1 = detector.layout.rectangles()[n]
+        x0, _, x1, y1 = detector.layout.rectangles()[n]
+        y0 = result['active_layout']['split_y']
         assert result['pixel_counts'][n-1] == mask[y0:y1, x0:x1].sum()
-    assert result['active_layout']['side_top_y'] == detector.layout.split_y
+    assert result['active_layout']['split_y'] == detector.layout.split_y + top - 104
     assert result['active_rows'][0] == detector.layout.top_y + top - 104

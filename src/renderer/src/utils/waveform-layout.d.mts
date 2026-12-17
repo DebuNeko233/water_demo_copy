@@ -5,7 +5,6 @@ export interface WaveLayout {
   center_x: number
   top_y: number
   split_y: number
-  side_top_y?: number // 运行时固定的区域 1–4 上沿
   bottom_y: number
   outer_half_width: number
   inner_half_width: number

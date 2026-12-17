@@ -89,7 +89,7 @@ def suggest_calibration(mask):
 
 
 def align_trace(layout, anchor, mask):
-    """保留侧框和基线警戒区。旧七区判定只允许顶框随高度平移。"""
+    """按顶端位移联动区域 1–6 的高度，固定左右边界、侧框下沿和基线警戒区。"""
     if anchor is None or mask is None:
         return None, None
     bounds = locate_trace(mask)
