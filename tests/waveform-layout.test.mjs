@@ -97,6 +97,8 @@ test('raw point tracking replaces all seven rectangles without mutating the save
   const current=activeLayout(saved,{active_layout:live})
   assert.deepEqual(rectangles(current),rectangles(live))
   assert.equal(current.baseline.y,330)
+  assert.equal(activeLayout(null,{active_layout:live}),live)
+  assert.equal(activeLayout(null,{active_layout:{...live,split_y:10}}),null)
   assert.equal(saved.baseline.y,388)
   assert.equal(activeLayout(saved,{active_layout:{...live,width:800}}),saved)
   assert.equal(activeLayout(saved,{active_layout:{...live,baseline:{...live.baseline,y:470}}}),saved)

@@ -67,6 +67,17 @@ const suggestion=ref<AutoCalibration|null>(null)
 const centerAnchor=ref<number|null>(null)
 const widthAnchor=ref<[number,number,number]|null>(null)
 const rawTracking=computed(()=>profile.value?.settings.raw_check.mode==='decide')
+const autoOnStart=computed(()=>rawTracking.value&&profile.value?.settings.track_points!==false)
+const displayLayout=computed(()=>activeLayout(profile.value?.layout,frameGeometry.value))
+const baselineLabel=computed(()=>{
+  if(!profile.value)return '--'
+  if(!displayLayout.value?.baseline)return autoOnStart.value&&isDetecting.value?'等待波形':'未标定'
+  const r=result.value
+  if(r?.algorithms&&!r.algorithms.baseline)return '已停用'
+  if(r?.algorithms?.baseline?.mode==='observe')return '仅观察'
+  if(r?.baseline_pixels==null)return '未检测'
+  return r.baseline_bad?'基线越界':'未越界'
+})
 const followTop=ref(false)
 const heightAnchor=ref<[number,number]|null>(null)
 const chartMode=ref<'entropy'|'symmetry'>('entropy')
@@ -151,7 +162,7 @@ const reason=computed(()=>{
   const r=result.value
   if(offline.value)return ''
   if(frozen.value)return '画面已冻结，后台检测继续'
-  if(!r) return profile.value?.layout?'等待检测':''
+  if(!r) return profile.value?.layout||autoOnStart.value?'等待检测':''
   const parts=[]
   if(r.reason==='ACQUISITION_WAITING') return '等待新的采集块'
   if(r.reason==='ACQUISITION_FILLING') return '正在填充形态窗口'
@@ -311,7 +322,7 @@ async function authorize(name:string,password:string){
 async function openVideo(detect=false){
   if(!canDetect.value||busy.value||(!detect&&!isAdmin.value))return
   message.value=''
-  if(!profile.value?.layout){
+  if(!profile.value?.layout&&!(detect&&autoOnStart.value)){
     if(isAdmin.value) await openCalibration()
     else message.value='请开发者先完成七区域标定'
     return
@@ -456,7 +467,7 @@ async function openSettings(){
     if(!isAdmin.value||token.value!==identity||modal.value)return
     algorithms.value=catalog
     draft.value=copy(p)
-    for(const a of catalog) draft.value.settings.algorithm_modes[a.key]??=(a.key==='baseline'&&!draft.value.layout?.baseline?'off':a.default)
+    for(const a of catalog) draft.value.settings.algorithm_modes[a.key]??=(a.key==='baseline'&&draft.value.layout&&!draft.value.layout.baseline?'off':a.default)
     sourceDraft.value=s
     csvFile.value=null
     requestedPart.value=undefined
@@ -578,7 +589,7 @@ function useSimulationDefaults(){
   const raw=copy(draft.value.settings.raw_check)
   draft.value=copy(defaults.value.profile)
   draft.value.settings.raw_check=raw
-  for(const a of algorithms.value) draft.value.settings.algorithm_modes[a.key]??=(a.key==='baseline'&&!draft.value.layout?.baseline?'off':a.default)
+  for(const a of algorithms.value) draft.value.settings.algorithm_modes[a.key]??=(a.key==='baseline'&&draft.value.layout&&!draft.value.layout.baseline?'off':a.default)
   usingDefaults.value=true
   message.value=defaults.value.notice+' 点击保存后生效。'
 }
@@ -588,6 +599,7 @@ function useNormalSamples(){
   if(!profile.value||!samePreprocessing(draft.value.settings,profile.value.settings)){
     message.value='波形提取参数已变更，请先保存并重新采集正常样本';return
   }
+  if(autoOnStart.value){message.value='本轮使用临时标定。建立七区参考前，请先保存区域标定，切换到七区主判定并重新采集';return}
   const observations=records.value.filter(x=>x.signal?.geometry_updated!==false)
   const last=observations.at(-1)
   if(last?.continuity_unverified){message.value='该采集片段连续性未验证，暂不用于建立正常参考';return}
@@ -642,7 +654,7 @@ async function applyDetector(){
     if(changed){next.settings.entropy_ranges=[];next.settings.role_reference=[]}
     profile.value=await saveWaveProfile(next,token.value)
     closeModal(false);d.invalidate()
-    if(opened&&profile.value.layout)await d.open(sourceIsLive.value?0:t,resume,detect)
+    if(opened&&(profile.value.layout||(detect&&autoOnStart.value)))await d.open(sourceIsLive.value?0:t,resume,detect)
     message.value=changed&&next.settings.raw_check.mode!=='decide'?'提取参数已保存，请重新建立正常参考':'检测参数已保存'
   }catch{message.value='参数无效或保存失败，请检查取值范围'}
   finally{busy.value=false}
@@ -710,11 +722,11 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
           <span v-if="!token" class="data-label">登录后可使用检测</span>
           <Teleport v-else-if="renderedFrame" :to="collectorStage ?? 'body'" :disabled="!collectorStage">
             <div class="scope-fit">
-              <WaveScope :display="renderedFrame" :layout="activeLayout(profile?.layout,frameGeometry)" :bad="result?.bad_regions" :baseline-bad="result?.baseline_bad"/>
+              <WaveScope :display="renderedFrame" :layout="displayLayout" :bad="result?.bad_regions" :baseline-bad="result?.baseline_bad"/>
             </div>
           </Teleport>
           <div v-if="token && error" class="video-error"><span>{{error}}</span><button class="btn btn-muted" @click="reconnect">重试后端连接</button></div>
-          <span v-else-if="token && !renderedFrame" class="data-label">{{!profile?.layout?(isAdmin?'请先完成七区域标定':'等待开发者标定'):isAdmin?openSourceLabel:supervisor?'等待现场画面':'等待启动检测'}}</span>
+          <span v-else-if="token && !renderedFrame" class="data-label">{{!profile?.layout&&!autoOnStart?(isAdmin?'请先完成七区域标定':'等待开发者标定'):isAdmin?openSourceLabel:supervisor?'等待现场画面':'等待启动检测'}}</span>
         </div>
         <div v-if="isAdmin" class="video-footer">
           <input v-if="!isLive" class="progress-range" type="range" min="0" :max="duration||1" step=".01" :value="seekDraft??currentTime" :style="{'--progress':progress+'%'}" :disabled="!hasSession||!duration" @input="inputSeek" @change="commitSeek"/>
@@ -753,7 +765,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
           <div class="wave-baseline">
             <div class="wave-metric" :class="{bad:result?.baseline_bad,invalid:result?.invalid_regions.includes(7)}">
               <strong>区域 7 · 基线</strong>
-              <span>{{!profile?'--':!profile.layout?.baseline?'未标定':result?.algorithms&&!result.algorithms.baseline?'已停用':result?.algorithms?.baseline?.mode==='observe'?'仅观察':result?.baseline_pixels==null?'未检测':result.baseline_bad?'基线越界':'未越界'}}</span>
+              <span>{{baselineLabel}}</span>
               <b>{{result?.baseline_pixels ?? '--'}} px</b>
             </div>
           </div>

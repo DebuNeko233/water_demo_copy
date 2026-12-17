@@ -203,3 +203,20 @@ def test_linked_side_masks_follow_top_without_changing_relative_shape(top):
         assert result['pixel_counts'][n-1] == mask[y0:y1, x0:x1].sum()
     assert result['active_layout']['split_y'] == detector.layout.split_y + top - 104
     assert result['active_rows'][0] == detector.layout.top_y + top - 104
+
+
+def test_start_without_saved_layout_is_session_only_and_respects_modes(tmp_path, monkeypatch):
+    monkeypatch.setenv('APP_DATA_DIR', str(tmp_path))
+    with TestClient(create_app()) as c:
+        token = c.post('/api/users/setup', json={'password': 'AutoWave123'}).json()['admin_token']
+        auth = {'admin_token': token}
+        assert c.post('/api/video/source/save', json={**auth, 'source': {'kind': 'demo'}}).is_success
+        proposal = c.post('/api/video/snapshot', json=auth).json()['auto_calibration']
+        original = c.get('/api/waveform/profile').json()
+        opened = c.post('/api/waveform/open', json={'detecting': True})
+        assert opened.is_success
+        assert opened.json()['frame']['result']['active_layout'] == proposal['layout']
+        assert c.get('/api/waveform/profile').json() == original
+        for cfg in ({'track_points': False}, {'raw_check': {'mode': 'observe'}}, {'raw_check': {'mode': 'off'}}):
+            assert c.post('/api/waveform/profile/save', json={**auth, 'profile': {'settings': cfg}}).is_success
+            assert c.post('/api/waveform/open', json={'detecting': True}).status_code == 422

@@ -292,3 +292,36 @@ def test_missing_capture_dll_is_reported_before_start(tmp_path, monkeypatch):
     monkeypatch.setattr(acquisition, 'WINDOWS', True)
     with pytest.raises(InvalidFrame, match='HTHardDll.dll'):
         Acquisition(VideoSourceSettings(kind='hantek')).start()
+
+
+def test_triggered_start_waits_for_window_then_locks_baseline(monkeypatch, tmp_path):
+    from sample_backend.services.raw_signal_simulation import generate
+
+    monkeypatch.setenv('APP_DATA_DIR', str(tmp_path))
+    monkeypatch.setattr(acquisition, 'check_capture', lambda: None)
+    samples = generate('normal', 42, 1, 10000)[:, 1:3].astype('<f4')
+    # 首个触发虽可定框，但它的基线比后续触发更高，不能单独作为启动标定。
+    samples[:1000, 1] += .08
+    samples[5000:, 1] -= .15
+
+    def packets(reader):
+        for i in range(10):
+            if reader.stop.wait(.035):
+                return
+            yield Chunk(i, i*1000, 10000, samples[1000*i:1000*(i+1)], i*35, time.monotonic())
+        reader.stop.wait(3)
+
+    monkeypatch.setattr(Acquisition, '_device', packets)
+    with TestClient(create_app()) as c:
+        dev, post = configure(c, 'hantek')
+        post('waveform/profile/save', admin_token=dev, profile={})
+        data = post('waveform/open', detecting=True)
+        sid = data['session_id']
+        result = data['frame']['result']
+        assert not result.get('active_layout')
+        deadline = time.monotonic() + 3
+        while not result.get('active_layout') or (result.get('tracked_bounds') or [0, 0])[1] < 405:
+            assert time.monotonic() < deadline
+            result = post('video/next', session_id=sid)['result']
+        assert 385 < result['active_layout']['baseline']['y'] < 400
+        assert c.get('/api/waveform/profile').json()['layout'] is None

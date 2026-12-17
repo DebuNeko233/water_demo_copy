@@ -94,8 +94,8 @@ export function dragLayout(l, handle, dx, dy) {
 
 // Use the detector's coordinates for this packet, never overwrite the saved calibration.
 export function activeLayout(layout, geometry) {
-  if (!layout) return layout
   const active=geometry?.active_layout
+  if (!layout) return active && validateLayout(active) ? active : layout
   if (active) return active.width===layout.width && active.height===layout.height &&
     validateLayout(active) ? active : layout
   if (!geometry?.active_rows) return layout

@@ -96,12 +96,16 @@ class WaveSettings:
     ng_hold_s: float = .2
     recover_hold_s: float = .32
     baseline_min_pixels: int = 12
-    # 原始主判定默认仅顶框跟随，手动重置可保留固定框。
+    # 原始主判定启动时定位一次七区，随后仅跟随顶框。手动重置可保留固定框。
     track_points: bool = True
     width_anchor: tuple[int, int, int] | None = None
     height_anchor: tuple[int, int] | None = None
     raw_check: SampleSettings = field(default_factory=SampleSettings)
     center_anchor: int | None = None
+
+    @property
+    def auto_calibrate(self):
+        return self.raw_check.mode == 'decide' and self.track_points
 
     def __post_init__(self):
         if self.height_anchor is not None and (
@@ -188,12 +192,12 @@ def count_baseline_intrusion(frame, roi, settings):
 
 
 class WaveformDetector:
-    def __init__(self, layout: WaveLayout, settings: WaveSettings | None = None):
+    def __init__(self, layout: WaveLayout | None, settings: WaveSettings | None = None):
         self.layout = layout
         self.settings = settings or WaveSettings()
         modes = self.settings.algorithm_modes
         # 旧版仅标定六区的方案不要求基线输入。显式启用则必须提供 ROI。
-        if layout.baseline is None and 'baseline' not in modes:
+        if layout is not None and layout.baseline is None and 'baseline' not in modes:
             modes = {**modes, 'baseline': 'off'}
         self.plan = AlgorithmPlan(modes)
         self.reset()
@@ -204,7 +208,24 @@ class WaveformDetector:
         self.bad_since = None
         self.good_since = None
 
+    def empty_result(self, t, *, waiting=False):
+        return {
+            'role_detection': self.settings.role_detection,
+            'role_scores': [None]*6, 'role_features': None,
+            'status': 'WARMUP' if waiting else 'PAUSED', 'time_s': t,
+            'reason': 'HEIGHT_UNAVAILABLE' if waiting else 'DETECTION_STOPPED',
+            'algorithms': {}, 'triggered_algorithms': [],
+            'entropy': [None]*6, 'symmetry': [None]*3, 'pixel_counts': [0]*6,
+            'invalid_regions': [], 'bad_regions': [], 'bad_pairs': [],
+            'baseline_configured': self.layout is not None and self.layout.baseline is not None,
+            'baseline_pixels': None, 'baseline_bad': False,
+            'abnormal_run_s': 0.0,
+        }
+
     def process(self, frame, time_s, *, trace_mask=None, signal=None, point_geometry=None):
+        if self.layout is None:
+            # 未取得可靠七区时不产生分区读数。原始采样流仍独立分窗、判定和归档。
+            return self.empty_result(time_s, waiting=True)
         size = self.layout.height, self.layout.width
         if trace_mask is not None:
             if trace_mask.shape != size or trace_mask.dtype != bool:
@@ -352,6 +373,8 @@ def render_waveform_frame(frame, layout, result):
         layout = replace(layout, top_y=top, split_y=split, bottom_y=bottom,
                          center_x=result.get("active_center_x", layout.center_x))
     image = frame.copy()
+    if layout is None:
+        return image
     bad = set(result["bad_regions"])
     for pair in result["bad_pairs"]:
         bad.update(map(int, pair.split("-")))

@@ -51,7 +51,7 @@ def save_profile(req: SaveProfile, request: Request):
 @router.post('/open')
 def open_wave_video(req: WaveVideoOpenInput, request: Request):
     profile = request.app.state.waveform_profile.current()
-    if profile.layout is None:
+    if profile.layout is None and not (req.detecting and profile.settings.auto_calibrate):
         raise HTTPException(422, detail='请开发者先完成七区域标定')
     try:
         access = request.app.state.user_access

@@ -4,6 +4,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import deque
+from dataclasses import replace
 from uuid import uuid4
 
 from pydantic import BaseModel, Field
@@ -67,6 +68,8 @@ class PythonVideoStream:
         self._sample_stream = None
         self._live_started = 0.0
         self._detecting = True
+        self._calibration_pending = False
+        self._calibration_since = None
         self._id: str | None = None
         self._fps = 0.0
         self._frame_count = 0
@@ -118,6 +121,9 @@ class PythonVideoStream:
                     self._incidents.actor = actor
                 self._history.clear()
                 self._detector.reset()
+                self._points = PointTracker()
+                self._calibration_pending = self._detector.settings.auto_calibrate
+                self._calibration_since = None
                 if self._sample_stream:
                     self._sample_stream.reset()
             if self._detecting != enabled and self._source_kind in LIVE_WAVES:
@@ -125,6 +131,7 @@ class PythonVideoStream:
                 self._detect_after = time.monotonic()
             self._detecting = enabled
             if not enabled:
+                self._calibration_pending = False
                 if self._incidents:
                     self._incidents.reset()
                 self._live_overlay_result = None
@@ -140,7 +147,8 @@ class PythonVideoStream:
              waveform_layout: WaveLayout | None = None,
              waveform_settings: WaveSettings | None = None, *, actor=None) -> dict:
         settings = source_settings or VideoSourceSettings()
-        if waveform_layout is None or waveform_settings is None:
+        if waveform_settings is None or (waveform_layout is None and not (
+                req.detecting and waveform_settings.auto_calibrate)):
             raise InvalidFrame('请先完成七区域标定')
         if settings.kind in LIVE_WAVES:
             if req.start_time_s:
@@ -161,7 +169,7 @@ class PythonVideoStream:
             width, height = cap.width, cap.height
             fps = cap.fps
             frame_count = 0 if live else cap.frame_count
-            if (height, width) != (waveform_layout.height, waveform_layout.width):
+            if waveform_layout and (height, width) != (waveform_layout.height, waveform_layout.width):
                 raise VideoDimensionsMismatch(width, height, waveform_layout)
             detector = WaveformDetector(waveform_layout, waveform_settings)
             cap.trace_enabled = 'multi_trace' in detector.plan.keys
@@ -176,6 +184,8 @@ class PythonVideoStream:
                 if check.mode != 'off':
                     self._sample_stream = SampleStream(check)
                 self._detecting = req.detecting
+                self._calibration_pending = req.detecting and waveform_settings.auto_calibrate
+                self._calibration_since = None
                 self._id = 'wave-' + uuid4().hex
                 self._width, self._height = width, height
                 self._fps = fps
@@ -392,6 +402,45 @@ class PythonVideoStream:
             finally:
                 cap.release()
 
+    def _point_geometry(self, summary, realtime, blocking):
+        cfg = self._detector.settings
+        if cfg.raw_check.mode != 'decide':
+            return None
+        if not cfg.track_points:
+            return None, None
+        if blocking and blocking != 'ACQUISITION_FILLING':
+            self._points = PointTracker()
+            self._calibration_since = None
+        cap = self._cap
+        valid = summary and not blocking
+        fit = cap.pipeline.points.fit(cap.source) if valid else None
+        if self._calibration_pending and valid:
+            # 硬件按首个有效块开始计时，设备打开或断流等待时间不能充当采样时间。
+            ready = True
+            if realtime and cap.reader.hardware:
+                if self._calibration_since is None:
+                    self._calibration_since = cap.previous.received
+                ready = cap.previous.received - self._calibration_since >= cap.source.raw_window_s
+            if ready and fit is not None:
+                self._calibrate_once(fit)
+        layout = self._detector.layout
+        if layout is None:
+            return None, None
+        bounds, tracked = self._points.follow(fit, layout, self._detector.settings)
+        return bounds, tracked or layout
+
+    def _calibrate_once(self, fit):
+        # 只替换会话内的几何和锚点。旧框的轮廓参考不能套在新框上，也不从未知波形学习。
+        layout = fit.layout
+        cfg = replace(self._detector.settings, height_anchor=(fit.top, fit.base),
+                      center_anchor=layout.center_x, role_reference=(), entropy_ranges=(),
+                      width_anchor=(layout.outer_half_width, layout.inner_half_width, layout.top_half_width))
+        self._detector = WaveformDetector(layout, cfg)
+        self._points = PointTracker()
+        self._calibration_pending = False
+        self._live_overlay_result = None
+        self._history.clear()
+
     def _next_locked(self, with_preview: bool = True, *, received=False) -> dict:
         started = time.perf_counter()
         cap = self._cap
@@ -415,15 +464,7 @@ class PythonVideoStream:
         sample_stream = self._sample_stream
         # 独立触发限制结论的覆盖范围，不否决已经采到的观测窗。
         blocking = quality if quality != 'ACQUISITION_CONTINUITY_UNVERIFIED' else ''
-        cfg = self._detector.settings
-        point_geometry = None
-        if blocking and blocking != 'ACQUISITION_FILLING':
-            self._points = PointTracker()
-        if cfg.raw_check.mode == 'decide':
-            point_geometry = (None, None)
-            if cfg.track_points:
-                fit = cap.pipeline.points.fit(cap.source) if summary and not blocking else None
-                point_geometry = self._points.follow(fit, self._detector.layout, cfg)
+        point_geometry = self._point_geometry(summary, realtime, blocking)
         if blocking:
             if sample_stream and blocking != 'ACQUISITION_FILLING':
                 sample_stream.reset()
@@ -446,7 +487,8 @@ class PythonVideoStream:
                         data['time_s'] = t
                         summary['geometry_updated'] = True
                     else:
-                        data = self._detector.process(None, t, trace_mask=cap.empty_mask)
+                        data = self._detector.process(None, t, trace_mask=cap.empty_mask,
+                                                      point_geometry=point_geometry)
                 except ValueError as exc:
                     raise InvalidFrame(str(exc)) from exc
                 self._history.append({'time_s': t, 'entropy': data['entropy'],
@@ -462,16 +504,7 @@ class PythonVideoStream:
                             triggered_algorithms=[], abnormal_run_s=0.0)
                 self._detector.reset()
         self._live_overlay_result = None if blocking else data
-        result = (dict(data) if data is not None else {
-            'role_detection': self._detector.settings.role_detection,
-            'role_scores': [None]*6, 'role_features': None,
-            'status': 'PAUSED', 'reason': 'DETECTION_STOPPED', 'time_s': t,
-            'entropy': [None]*6, 'symmetry': [None]*3, 'pixel_counts': [0]*6,
-            'invalid_regions': [], 'bad_regions': [], 'bad_pairs': [],
-            'baseline_configured': self._detector.layout.baseline is not None,
-            'baseline_pixels': None, 'baseline_bad': False,
-            'abnormal_run_s': 0.0,
-        })
+        result = dict(data) if data is not None else self._detector.empty_result(t)
         # 单纯预览也使用同一定位逻辑，不启动判定、计时或学习。
         if not self._detecting and point_geometry is not None:
             bounds, tracked = point_geometry

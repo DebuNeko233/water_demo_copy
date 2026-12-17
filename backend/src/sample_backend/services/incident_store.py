@@ -41,7 +41,7 @@ def snapshot(detector, result):
         for rule in rules.values():
             rule['mode'] = 'observe'
         rules['raw_check'] = dict(title='原始波形',mode='decide',version='2')
-    profile = dict(layout=asdict(detector.layout), settings=settings, rules=rules)
+    profile = dict(layout=asdict(detector.layout) if detector.layout else None, settings=settings, rules=rules)
     hits = [rules[key]['title'] for key in result['triggered_algorithms'] if key in rules]
     if not settings['role_detection']:
         if any(n != 7 for n in result['bad_regions']):

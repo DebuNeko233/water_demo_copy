@@ -266,7 +266,10 @@ def test_indexed_recording_reports_and_archives_confirmed_ng(tmp_path, monkeypat
                    for r in results)
         assert results[90]['status'] == results[-1]['status'] == 'OK'
         # 基线下移时警戒框保持原位，原始电压报警仍独立生效。
-        assert results[136]['active_layout']['baseline'] == results[60]['active_layout']['baseline'] == asdict(LAYOUT.baseline)
+        guard = results[0]['active_layout']['baseline']
+        assert guard['y'] == results[0]['tracked_bounds'][1] + 4
+        assert all(r['active_layout']['baseline'] == guard for r in results)
+        assert c.get('/api/waveform/profile').json()['layout'] == asdict(LAYOUT)
         assert results[90]['algorithms']['contour']['mode'] == 'observe'
         assert results[90]['algorithms']['contour']['reason'] == 'REFERENCE_REQUIRED'
         alarms = [r for r in results if r['status'] == 'NG']

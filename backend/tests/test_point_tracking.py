@@ -11,7 +11,7 @@ from sample_backend.services.point_tracking import PointTracker
 from sample_backend.services.raw_signal_simulation import generate
 from sample_backend.services.raw_wave_capture import RawWaveCapture
 from sample_backend.services.video_source import VideoSourceSettings
-from sample_backend.services.video_stream import PythonVideoStream, WaveVideoOpenInput, VideoSeekInput
+from sample_backend.services.video_stream import PythonVideoStream, WaveVideoOpenInput, VideoSeekInput, VideoNextInput
 from sample_backend.services.waveform_detection import WaveSettings, render_waveform_frame
 from sample_backend.services.waveform_pipeline import WaveformPipeline
 from sample_backend.services.waveform_profile import WaveProfile
@@ -86,19 +86,31 @@ def test_preview_seek_detect_and_archive_reuse_raw_layout_without_trace(monkeypa
         assert moved['top_y'] - initial['top_y'] > 30
         stream.set_detection(sid, True)
         result = view(2.5)
-        assert result['active_layout'] == moved
+        # 开始时重定七区一次，后续跳转只能改变高度，不能重新对齐下移的基线。
+        samples = generate('intermittent', src.demo_seed, src.demo_duration, src.demo_sample_rate)
+        start = round(2.5 * src.demo_sample_rate)
+        expected = locate(samples[start:start+round(src.raw_window_s*src.demo_sample_rate)])
+        active = result['active_layout']
+        assert active == asdict(expected.layout) and active != moved
         assert result['pixel_counts'] == [0]*6
         assert result['raw_check']['mode'] == 'decide'
         assert asdict(LAYOUT) == saved
         image = render_waveform_frame(np.zeros((480,640,3),np.uint8), LAYOUT, result)
-        assert image[moved['baseline']['y'], 320].any()
-        side_x = LAYOUT.center_x - LAYOUT.outer_half_width + 4
-        assert image[moved['split_y'], side_x].any()
-        assert not image[moved['split_y'] - 1, side_x].any()
-        assert image[moved['top_y'], 320].any()
+        assert image[active['baseline']['y'], 320].any()
+        side_x = active['center_x'] - active['outer_half_width'] + 4
+        assert image[active['split_y'], side_x].any()
+        assert not image[active['split_y'] - 1, side_x].any()
+        assert image[active['top_y'], 320].any()
         assert not image[initial['top_y'], 320].any()
-        assert view(0)['active_layout'] == initial
-        fixed = stream.open(WaveVideoOpenInput(), src, LAYOUT, WaveSettings(track_points=False))
+        stream.set_detection(sid, True)  # 重复的开始请求不能重置本轮标定。
+        normal = view(0)
+        shift = normal['tracked_bounds'][0] - expected.top
+        assert shift < -30
+        assert normal['active_layout'] == asdict(expected.layout.follow_top(shift))
+        stream.set_detection(sid, False)
+        stream.set_detection(sid, True)
+        assert view(0)['active_layout'] == asdict(locate(samples[:round(src.raw_window_s*src.demo_sample_rate)]).layout)
+        fixed = stream.open(WaveVideoOpenInput(detecting=True), src, LAYOUT, WaveSettings(track_points=False))
         assert not fixed['frame']['result'].get('active_layout')
     finally:
         stream.close()
@@ -173,3 +185,23 @@ def test_shared_row_is_counted_once_when_top_moves():
         result = detector.process(None, i * .04, trace_mask=mask, point_geometry=(None, active))
         assert result['pixel_counts'] == [1] * 6
         assert result['active_rows'] == [active.top_y, s, LAYOUT.bottom_y]
+
+def test_start_on_baseline_waits_for_points_without_restarting_raw_stream(monkeypatch):
+    src = VideoSourceSettings(kind='demo', demo_duration=4., demo_sample_rate=10000)
+    samples = generate('normal', 42, 4, 10000)
+    samples[:15000, 2] = .2
+    cap = RawWaveCapture(src, calibration_data=samples)
+    monkeypatch.setattr('sample_backend.services.video_stream.open_capture', lambda _: cap)
+    stream = PythonVideoStream()
+    try:
+        opened = stream.open(WaveVideoOpenInput(detecting=True), src, None, WaveSettings())
+        req = VideoNextInput(session_id=opened['session_id'])
+        results = [opened['frame']['result']] + [stream.next(req)['result'] for _ in range(90)]
+        assert all(not r.get('active_layout') and r['baseline_pixels'] is None for r in results[:30])
+        assert results[29]['raw_check']['phase'] == 'standby'
+        fitted = [r for r in results if r.get('active_layout')]
+        assert fitted and all(r['active_layout']['baseline'] == fitted[0]['active_layout']['baseline']
+                              for r in fitted)
+        assert len([w for r in results for w in r['raw_check']['windows']]) == 3
+    finally:
+        stream.close()

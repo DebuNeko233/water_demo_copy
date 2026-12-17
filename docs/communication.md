@@ -176,7 +176,9 @@ V5 默认由 `settings.raw_check.mode = "decide"` 决定总状态和异常事件
 
 ## 波形自动标定
 
-复用管理员接口和原检测结果，不增加 IPC 权限。
+复用现有检测接口和结果，不增加 IPC 权限。
+
+- 原始主判定且 `track_points=true` 时，`POST /api/waveform/open` 的 `detecting=true` 允许没有已保存的布局。直接打开检测和 `POST /api/video/detection/start` 从停止转入检测都会请求一次会话内标定。等待首个可靠定位期间，无已保存框时 `active_layout` 可缺省，分区指标为空。原始判定照常推进。就绪后直接从 `active_layout` 取七区，无须另存配置。重复 start、seek 和断流恢复不重新定框。仅预览、固定框及七区主判定仍要求已保存布局。
 
 - POST `/api/video/snapshot` 返回 `auto_calibration`。原始波形主判定直接从同步电压点生成 `layout`、`height_anchor`，定位失败时建议为 null。`tracked_layout` 是顶框与侧框高度联动的当帧布局，仅用于显示。标定编辑使用已保存布局或显式请求的完整建议。读取不会修改配置。
 - POST `/api/waveform/profile/save` 保留高度和中心锚点，并以 `settings.width_anchor` 记录外框、主体、顶部的原始半宽。为兼容历史配置保留这些字段，运行时保持标定的中心和宽度。原始主判定下 `settings.track_points` 缺省为 true，无锚点时让顶框中线对准顶端。重置为固定框并保存会关闭跟踪。旧七区主判定由 `height_anchor` 启用顶框跟随。
