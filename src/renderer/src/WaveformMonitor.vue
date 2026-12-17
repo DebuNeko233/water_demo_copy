@@ -201,7 +201,7 @@ const alerts=computed(()=>auxiliary.value.filter(row=>row.status!=='仅观察'))
 const observing=computed(()=>auxiliary.value.filter(row=>row.status==='仅观察'))
 const sourceNotice=computed(()=>{
   if(source.value.kind==='live_demo'||source.value.kind==='demo')return '非实测'
-  if(source.value.kind==='csv' && source.value.notice==='导入 SCAN/BEAM 数据')return ''
+  if(source.value.kind==='csv')return ''
   if(source.value.notice===reason.value)return ''
   return source.value.notice
 })

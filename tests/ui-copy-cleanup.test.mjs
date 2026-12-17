@@ -28,6 +28,13 @@ test('active waveform monitor video action is icon-only, accessible, and support
 
 const renderer = file => readFileSync(path.join(root, 'src/renderer/src', file), 'utf8')
 
+test('imported SCAN/BEAM files keep the source label without a footer notice', () => {
+  const monitor = renderer('WaveformMonitor.vue')
+  const notice = monitor.match(/const sourceNotice=computed\(\(\)=>\{[\s\S]*?\n\}\)/)?.[0]
+  assert.match(notice, /if\(source\.value\.kind==='csv'\)return ''/)
+  assert.match(monitor, /<strong>{{sourceLabel}}<\/strong>/)
+})
+
 test('live monitoring keeps actionable warnings outside collapsed diagnostics', () => {
   const monitor = renderer('WaveformMonitor.vue')
   const details = monitor.match(/<details[^>]*class="signal-summary"[\s\S]*?<\/details>/)?.[0]
