@@ -106,7 +106,7 @@ const deciding = computed(()=>props.algorithms.filter(a=>s.value.algorithm_modes
       <label>换片等待 (s)<input v-model.number="s.raw_check.timeout_s" type="number" min="1" max="600" step="1"/></label>
     </div>
     <p>每秒判定一次，轮廓不足时扩至两秒。最近三窗中两窗命中即报警，连续三窗未命中后解除。</p>
-    <p>基线、扫幅和上扫速度使用本片前两个连续未命中窗作基准。多轨迹按三个高度复核，无需正常参考。</p>
+    <p>基线、扫幅和上扫速度使用本片前两个连续未命中窗作基准。在 30%、50%、70% 高度检查交叉。</p>
   </section>
   <section v-else>
     <div class="form-grid">

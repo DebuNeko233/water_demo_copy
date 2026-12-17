@@ -105,16 +105,24 @@ test('collapsed trace hint keeps the gap visible and reserves evidence for revie
     trace_end_s:4.5,trace_switches:151,trace_repeats:3
   },{hits:[{key:'expansion',title:'外扩 · 区域 1 / 2'}]})
   const [summary,body]=html.split('</summary>')
-  assert.match(summary,/疑似双轨.*间距.*266 mV.*诊断明细/s)
+  assert.match(summary,/交叉.*间距.*266 mV.*诊断明细/s)
   assert.doesNotMatch(summary,/观察命中|置信度|切换|复现|<table| open[ >]|NG/)
   for (const value of ['外扩','636 条轮廓','置信度高','-100','166','50.0%','4.00–4.50 s','151 次','3/3 段']) assert.ok(body.includes(value),value)
 })
 
 test('multi-group review uses the closest pair and respects signal units and missing evidence',async()=>{
   const signal={trace_state:'candidate',trace_groups:3,trace_gaps:[.266,.121]}
-  assert.match(await diagnostic(signal),/疑似三轨.*最小间距.*121 mV/s)
+  assert.match(await diagnostic(signal),/三重交叉.*最小间距.*121 mV/s)
   assert.match(await diagnostic(signal,{source:'live_demo'}),/0.121 a.u./)
   assert.match(await diagnostic(signal,{collector:false}),/0.121 原单位/)
-  assert.doesNotMatch(await diagnostic({trace_state:'no_evidence',trace_gap:.266}),/疑似|间距|<table/)
+  assert.doesNotMatch(await diagnostic({trace_state:'no_evidence',trace_gap:.266}),/交叉|间距|<table/)
   assert.doesNotMatch(await diagnostic({trace_state:'candidate',trace_groups:2}),/undefined|NaN|间距/)
+})
+
+test('crossing labels follow the number of centers when the count is absent', async () => {
+  for (const [count, title] of [[2,'交叉'],[3,'三重交叉'],[4,'四重交叉'],[5,'五重交叉'],[0,'多重交叉']]) {
+    const html = await diagnostic({trace_state:'candidate',trace_centers:Array.from({length:count},(_,i)=>i)})
+    const label = html.match(/<strong class="trace-title"[^>]*>(.*?)<\/strong>/s)?.[1]
+    assert.equal(label?.replace(/<[^>]*>/g, '').trim(), title)
+  }
 })

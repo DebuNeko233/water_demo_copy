@@ -12,7 +12,12 @@ const props = defineProps<{
 const grades = {high:'高',medium:'中',low:'低'}
 const candidate = computed(() => props.signal?.trace_state==='candidate' ? props.signal : undefined)
 const groups = computed(() => candidate.value?.trace_groups || candidate.value?.trace_centers?.length || 0)
-const traceTitle = computed(() => ['','','疑似双轨','疑似三轨','疑似四轨'][groups.value] || '疑似多轨')
+const traceTitle = computed(() => {
+  const count = groups.value
+  if (count === 2) return '交叉'
+  if (!Number.isInteger(count) || count < 3) return '多重交叉'
+  return `${'零一二三四五六七八九'[count] ?? count}重交叉`
+})
 // CSV 可能没有物理单位，只有确认以伏特采集的信号才换算为毫伏。
 const unit = computed(() => {
   if (props.source==='demo' || props.source==='live_demo') return 'a.u.'

@@ -55,7 +55,7 @@ BUILTINS = (
     Algorithm('expansion', '外扩 · 区域 1 / 2', ('features',), expansion, 'decide'),
     Algorithm('contour', '侧边与顶部 · 区域 3–6', ('features',), contour, 'decide'),
     Algorithm('baseline', '基线入侵 · 区域 7', ('baseline_bad',), baseline, 'decide'),
-    Algorithm('multi_trace', '多轨迹 · 原始采样', ('signal',), trace_groups, decision_allowed=False),
+    Algorithm('multi_trace', '交叉 · 原始采样', ('signal',), trace_groups, decision_allowed=False),
 )
 
 

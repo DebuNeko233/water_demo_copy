@@ -203,7 +203,7 @@ const auxiliary = computed(()=>{
     if(!item || item.mode==='off')return [{key:a.key,title:a.title,status:'已停用'}]
     if(item.reason==='ALGORITHM_ERROR')return [{key:a.key,title:a.title,status:'执行失败'}]
     if(item.mode!=='observe')return []
-    // 多轨迹已有独立摘要，避免重复显示同一条观察结果。
+    // 交叉已有独立摘要，避免重复显示同一条观察结果。
     if(a.key==='multi_trace' && r.signal){
       const trace=r.signal.trace_state
       if(trace==='candidate' || (!item.triggered && ['insufficient','no_evidence'].includes(trace)))return []
@@ -789,7 +789,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
             <div v-for="a in observing" :key="a.key">{{a.title}} · {{a.status}}</div>
             <template v-if="result?.signal">
               <template v-if="['insufficient','no_evidence'].includes(result.signal.trace_state)">
-                <div>多轨迹 · {{result.signal.trace_state==='insufficient'?'证据不足':'未见多轨迹特征'}}</div>
+                <div>{{result.signal.trace_state==='insufficient'?'交叉 · 样本不足':'未见交叉'}}</div>
                 <div>{{fmt(result.signal.trace_begin_s,2)}}–{{fmt(result.signal.trace_end_s,2)}} s · {{result.signal.trace_count}} 条可比轮廓</div>
               </template>
               <div>有效采样 {{result.signal.valid.toLocaleString()}} / {{result.signal.samples.toLocaleString()}}</div>
