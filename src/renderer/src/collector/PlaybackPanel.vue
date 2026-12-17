@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ElIcon } from 'element-plus'
 import { FolderOpened, Refresh, Upload, VideoPlay, VideoPause, ArrowLeft, ArrowRight, Download, Files, Aim } from '@element-plus/icons-vue'
+import SplineControls from '../components/SplineControls.vue'
 import WaveScope from '../components/WaveScope.vue'
 import { recordings, type Playback, type RecentCapture, type RecordingItem, type ScopeFrame } from '../services/recordings'
 
@@ -260,6 +261,7 @@ defineExpose({review,saving})
             <span v-if="loading&&!playing">读取中…</span>
           </div>
           <div class="row metadata">
+            <SplineControls v-if="pair"/>
             <span v-if="frame">[{{format(frame.start)}}, {{format(frame.start+frame.count)}}) 帧</span>
             <span v-if="frame?.breaks" class="issue">{{frame.breaks}} 处断开</span>
             <span v-if="selected.complete===false" class="issue">部分录制</span>

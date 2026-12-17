@@ -6,7 +6,8 @@ export interface XYDisplay {
   begin: number
   end: number
   reset: boolean
-  batches: {start:number; stop:number; paths:string[]}[]
+  sample_rate?: number
+  batches: {start:number; stop:number; paths:string[]; steps?:string[]}[]
 }
 export interface TimeDisplay {
   format: 'time-f32le-v1'

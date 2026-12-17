@@ -21,7 +21,7 @@
 }
 .monitor-settings::backdrop{background:#010914b8;backdrop-filter:blur(3px)}
 .monitor-settings[open]{display:grid;grid-template-columns:196px minmax(0,1fr)}
-.monitor-settings svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.monitor-settings button svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .monitor-settings :where(h2,h3,p,fieldset){margin:0;padding:0;border:0;min-width:0}
 .monitor-settings h2{font-size:19px;font-weight:600;letter-spacing:.04em}
 .monitor-settings small,.monitor-settings p{font-size:13px;font-weight:400;color:var(--muted);line-height:1.65}

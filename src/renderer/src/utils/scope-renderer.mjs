@@ -1,3 +1,5 @@
+import { smoothPath } from './smoothing-spline.mjs'
+
 // Each path carries interleaved little-endian voltage pairs followed by one link byte per point.
 function bytes(encoded) {
   if (Uint8Array.fromBase64) return Uint8Array.fromBase64(encoded)
@@ -45,7 +47,8 @@ function cutLongSteps({xy,link},previous,[left,right,low,high]) {
 }
 
 export class Scope {
- constructor(canvas){
+ constructor(canvas,fitLevel=2){
+  this.fitLevel=fitLevel;
   this.canvas=canvas;
   this.ctx=canvas.getContext('2d',{alpha:false,willReadFrequently:true});
   this.history=[];
@@ -139,10 +142,25 @@ export class Scope {
      this.stamp(points[2*j],points[2*j+1],dir)
    }
  }
+ setFit(level) {
+   if (this.fitLevel===level) return
+   this.fitLevel=level
+   if (!this.data || this.data.format==='time-f32le-v1') return
+   // Redraw the retained raw samples, including on a paused or frozen frame.
+   for (let i=0;i<this.history.length;i++) this.prepare(this.history[i],this.history[i-1])
+   this.repaint()
+ }
+ prepare(path,previous) {
+   path.link=path.raw.link.slice()
+   path.xy=path.raw.xy
+   // Decide discontinuities on the original voltages, before smoothing.
+   cutLongSteps(path,previous?.raw,this.data.bounds)
+   path.xy=smoothPath(path.xy,path.link,path.steps,this.data.sample_rate,this.fitLevel)
+   if (path.xy!==path.raw.xy) cutLongSteps(path,previous,this.data.bounds)
+ }
  append(path) {
    const last=this.history.length-1
-   // Cut before computing either tangent. Only the decoded display copy changes.
-   cutLongSteps(path,this.history[last],this.data.bounds)
+   this.prepare(path,this.history[last])
    const connected=this.w && last>=0 && path.link[0]
    // On arrival only the previous tail gains an extra tangent neighbour.
    if (connected) this.edge(last,this.history[last].link.length-1,-1)
@@ -191,6 +209,7 @@ export class Scope {
  }
  update(data) {
    const reset=data.reset || !this.data || this.data.format!==data.format ||
+     this.data.sample_rate!==data.sample_rate ||
      String(this.data.bounds)!==String(data.bounds) || data.begin<this.data.begin
    this.data=data
    if (reset || data.format==='time-f32le-v1') this.history=[]
@@ -200,9 +219,12 @@ export class Scope {
      this.expire()
    }
    for (const b of data.batches) {
-     for (const encoded of b.paths) {
+     for (const [i,encoded] of b.paths.entries()) {
        if (!encoded) continue
-       this.append({stop:b.stop,...decode(encoded)})
+       const raw=decode(encoded)
+       const ticks=b.steps?.[i] ? bytes(b.steps[i]) : null
+       const steps=ticks?.length===2*raw.link.length ? new Uint16Array(ticks.buffer,ticks.byteOffset,raw.link.length) : null
+       this.append({stop:b.stop,raw,steps})
      }
    }
    if (this.w) this.paint()

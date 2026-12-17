@@ -4,7 +4,7 @@ from base64 import b64encode
 import numpy as np
 
 from .collector_csv import CHANNELS
-from .scope_data import encode
+from .scope_data import encode, timed_path
 
 
 def scale(values):
@@ -44,8 +44,16 @@ def render(window, req, *, evidence=None, bounds=None):
         else:
             left, right, low, high = bounds
             valid &= (vx >= left) & (vx <= right) & (vy >= low) & (vy <= high)
-        path = encode(vx, vy, valid, cuts, budget=n)
+        batch = dict(start=0, stop=n)
+        if evidence:
+            # 历史异常归档不包含触发边界，保留原始证据的逐点显示。
+            batch['paths'] = [encode(vx, vy, valid, cuts, budget=n)]
+        else:
+            path, steps, _ = timed_path(vx, vy, valid, rate, start=first,
+                                        triggers=triggers, cuts=cuts, budget=n)
+            batch.update(paths=[path], steps=[steps])
+            info['sample_rate'] = rate
         info.update(format='xy-f32le-link-v1', bounds=bounds, reset=True, begin=0, end=n,
-                    batches=[dict(start=0, stop=n, paths=[path])])
+                    batches=[batch])
     return dict(display=info, start=req.start, count=n, first=first, breaks=len(cuts),
                 triggers=len(triggers) if triggers is not None else None)

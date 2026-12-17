@@ -175,3 +175,74 @@ test('large jumps at packet seams behave like explicit cuts even after resizing 
   scope.update({...data,reset:false,begin:2,batches:[]})
   assert.ok(scope.sum.every(v=>v===0))
 })
+
+test('smoothing matches cubic regression at irregular sample times on both axes',async()=>{
+  const {smoothPath}=await import('../src/renderer/src/utils/smoothing-spline.mjs')
+  const ticks=[0,1,2,1,1,1,2,1,1,1,1,3]
+  const raw=Float64Array.from([0,1,4,1,4,3,4,5,6,7,4,2].flatMap(y=>[y,y]))
+  const fit=smoothPath(raw,Uint8Array.from(ticks,Boolean),ticks,1e6,2)
+  // SciPy make_smoothing_spline on nonuniform times, lambda=band^4/mean(dt).
+  const expected=[.465813715636,.244495561717,3.332032210975,3.120320906230,
+    4.848633654219,5.151874465217,3.252020705829,2.200025956722]
+  const actual=[0,4,7,11].flatMap(i=>[fit[2*i],fit[2*i+1]])
+  actual.forEach((v,i)=>assert.ok(Math.abs(v-expected[i])<1e-9))
+})
+
+test('three strengths redraw a paused trace from its raw values and restore the old pixels',()=>{
+  const scope=smallScope()
+  const pts=Array.from({length:60},(_,i)=>[.15+i*.01,.48+.06*(-1)**i])
+  const links=pts.map((_,i)=>+(i>0))
+  const paths=[path(pts.flat(),links)]
+  const steps=[Buffer.from(Uint16Array.from(links).buffer).toString('base64')]
+  const data={...voltage,sample_rate:1250000,batches:[{stop:1,paths,steps}]}
+  scope.setFit(0)
+  scope.update(data)
+  const before=scope.sum.slice()
+  let variation=Infinity
+  for (const level of [1,2,3]){
+    scope.setFit(level)
+    const xy=scope.history[0].xy
+    const noise=pts.reduce((s,_,i)=>s+(xy[2*i+1]-.48)**2,0)
+    assert.ok(noise<variation)
+    variation=noise
+    assert.notDeepEqual(scope.sum,before)
+  }
+  scope.setFit(0)
+  assert.deepEqual(scope.history[0].xy,decode(paths[0]).xy)
+  assert.deepEqual(scope.sum,before)
+  scope.setFit(2)
+  scope.update({...data,reset:false,begin:1,batches:[]})
+  assert.ok(scope.sum.every(v=>v===0))
+})
+
+test('cuts on raw jumps and trigger boundaries precede fitting, short runs keep their values',()=>{
+  const scope=smallScope()
+  const pts=Array.from({length:24},(_,i)=>[i<10?.1:.7,i<20?.25+.01*i:.5])
+  const links=pts.map((_,i)=>+(i>0))
+  const ticks=Uint16Array.from(links)
+  ticks[20]=0
+  const paths=[path(pts.flat(),links)]
+  const steps=[Buffer.from(ticks.buffer).toString('base64')]
+  scope.update({...voltage,sample_rate:1e6,batches:[{stop:1,paths,steps}]})
+  const line=scope.history[0]
+  assert.equal(line.link[10],0)
+  assert.equal(line.link[20],0)
+  assert.deepEqual(line.xy,line.raw.xy)
+  scope.setFit(0)
+  assert.equal(line.link[10],0)
+  assert.equal(line.link[20],1)
+})
+
+test('untimed paths fall back to measured points and time-domain views ignore fit changes',()=>{
+  const scope=smallScope()
+  const paths=[path([.1,.1,.15,.3,.17,.29],[0,1,1])]
+  for (const steps of [undefined,['AAA=']]) {
+    scope.update({...voltage,sample_rate:1e6,batches:[{stop:1,paths,steps}]})
+    assert.equal(scope.history[0].xy,scope.history[0].raw.xy)
+  }
+  const time=new Scope({getContext:()=>({})})
+  time.update({format:'time-f32le-v1'})
+  time.repaint=()=>assert.fail('unexpected time-domain redraw')
+  time.setFit(3)
+  time.setFit(0)
+})

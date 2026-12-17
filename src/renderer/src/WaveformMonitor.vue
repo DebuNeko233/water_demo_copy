@@ -83,6 +83,8 @@ const heightAnchor=ref<[number,number]|null>(null)
 const chartMode=ref<'entropy'|'symmetry'>('entropy')
 // display 是增量包。切换工作区时直接移动同一个画布，保留已经累积的样点和跟踪框。
 const collectorStage=shallowRef<HTMLElement|null>(null)
+const settingsStage=shallowRef<HTMLElement|null>(null)
+const scopeStage=computed(()=>settingsStage.value ?? collectorStage.value)
 const workspace=ref<HTMLElement|null>(null)
 const defaultVideoRatio=1.8/2.8
 const videoRatio=ref(defaultVideoRatio)
@@ -720,7 +722,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
         </div></div>
         <div class="video-stage">
           <span v-if="!token" class="data-label">登录后可使用检测</span>
-          <Teleport v-else-if="renderedFrame" :to="collectorStage ?? 'body'" :disabled="!collectorStage">
+          <Teleport v-else-if="renderedFrame" :to="scopeStage ?? 'body'" :disabled="!scopeStage">
             <div class="scope-fit">
               <WaveScope :display="renderedFrame" :layout="displayLayout" :bad="result?.bad_regions" :baseline-bad="result?.baseline_bad"/>
             </div>
@@ -891,6 +893,9 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
       :live-session="isWaveLive&&hasSession" :message="message" :busy="busy"
       @close="closeModal()" @clear="message=''" @source-save="applySource" @detector-save="applyDetector"
       @archive="archive">
+      <template #display>
+        <div v-if="renderedFrame" ref="settingsStage" class="fit-preview"/>
+      </template>
       <template #source>
         <SourceSettings :source="sourceDraft" :scenarios="scenarios" :file="csvFile" :info="recordingInfo"
           :part="requestedPart" :preview-error="previewError" :manual="mappingChanged" :recording="selectedRecording"
@@ -961,6 +966,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
 .wave-calibration-body{display:flex;align-items:center;justify-content:center;min-height:120px;padding:10px 16px;background:#040c13;overflow:auto}
 .wave-calibration-frame{position:relative;flex:none}
 .video-stage{container-type:size}
+.fit-preview{container-type:size;height:min(44vh,384px);display:grid;grid-template-columns:100%;place-items:center;background:#071824;border-radius:6px;overflow:hidden}
 .scope-fit{width:min(100%,133.33333cqh);aspect-ratio:4/3}
 .wave-empty{padding:40px;color:#9ab5c9}
 .wave-calibration-tools{padding:10px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}

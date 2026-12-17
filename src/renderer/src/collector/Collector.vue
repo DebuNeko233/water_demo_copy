@@ -6,6 +6,7 @@ import { ElMessage, ElButton, ElCheckbox, ElCheckboxGroup, ElIcon, ElInput, ElIn
 import 'element-plus/dist/index.css'
 import './collector.css'
 import PlaybackPanel from './PlaybackPanel.vue'
+import SplineControls from '../components/SplineControls.vue'
 import {
   Monitor, Back, FolderOpened, VideoPlay, VideoPause,
   Download, ArrowDown, ArrowUp, Setting, Aim, Delete
@@ -1325,6 +1326,11 @@ defineExpose({busy})
                   </el-select>
                 </div>
               </div>
+            </section>
+
+            <section v-if="monitorView" class="settings-group">
+              <div class="group-heading"><h2>波形显示</h2></div>
+              <SplineControls />
             </section>
 
             <section v-if="!isPointMode && !monitorView" class="settings-group scope-display-settings">

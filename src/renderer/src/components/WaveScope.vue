@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed, onMounted, onBeforeUnmount, ref, watch} from 'vue'
 import type { ScopeDisplay } from '../services/scope-data'
+import { fitLevel } from '../services/scope-fit'
 import { Scope } from '../utils/scope-renderer.mjs'
 import { rectangles, type WaveLayout } from '../utils/waveform-layout.mjs'
 import { REGION_COLORS } from '../utils/waveform-colors.mjs'
@@ -17,13 +18,14 @@ const boxes=computed(()=>{
 let scope:Scope|undefined, observer:ResizeObserver|undefined
 function resize(){scope?.resize()}
 onMounted(()=>{
-  scope=new Scope(canvas.value!)
+  scope=new Scope(canvas.value!,fitLevel.value)
   resize()
   scope.update(props.display)
   observer=new ResizeObserver(resize)
   observer.observe(canvas.value!)
   window.addEventListener('resize',resize)
 })
+watch(fitLevel,level=>scope?.setFit(level))
 watch(()=>props.display,d=>scope?.update(d))
 onBeforeUnmount(()=>{
   observer?.disconnect()
