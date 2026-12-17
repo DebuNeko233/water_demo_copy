@@ -2,7 +2,7 @@ import { computed, reactive, watch } from 'vue'
 
 const storageKey='zebovision.xy-smoothing.v1'
 export const fitLevels=['轻','中','强'] as const
-const settings={enabled:true, level:2}
+const settings={enabled:true, level:1}
 try {
   const saved=JSON.parse(localStorage.getItem(storageKey) ?? 'null')
   if(typeof saved?.enabled==='boolean') settings.enabled=saved.enabled

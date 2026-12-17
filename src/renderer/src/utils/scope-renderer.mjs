@@ -47,7 +47,7 @@ function cutLongSteps({xy,link},previous,[left,right,low,high]) {
 }
 
 export class Scope {
- constructor(canvas,fitLevel=2){
+ constructor(canvas,fitLevel=1){
   this.fitLevel=fitLevel;
   this.canvas=canvas;
   this.ctx=canvas.getContext('2d',{alpha:false,willReadFrequently:true});
