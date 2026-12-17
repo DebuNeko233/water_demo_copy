@@ -37,15 +37,18 @@ test('imported SCAN/BEAM files keep the source label without a footer notice', (
 
 test('live monitoring keeps actionable warnings outside collapsed diagnostics', () => {
   const monitor = renderer('WaveformMonitor.vue')
-  const details = monitor.match(/<details[^>]*class="signal-summary"[\s\S]*?<\/details>/)?.[0]
+  const details = monitor.match(/<SignalDiagnostics[\s\S]*?<\/SignalDiagnostics>/)?.[0]
   assert.ok(details)
-  assert.match(details, /诊断明细/)
+  const diagnostics = renderer('components/SignalDiagnostics.vue')
+  assert.match(diagnostics, /<summary>[\s\S]*?traceTitle[\s\S]*?诊断明细[\s\S]*?<\/summary>/)
+  assert.match(details, /:hits="observationHits"/)
   assert.match(details, /acquisition\.queued/)
   assert.match(details, /acquisition\.processing_ms/)
   const visible = monitor.replace(details, '')
   assert.match(visible, /role="alert">采集断开/)
   assert.match(visible, /丢块 {{acquisition\.dropped}}/)
-  assert.match(visible, /多轨迹 · 待复核/)
+  assert.match(visible, /row.status==='执行失败'/)
+  assert.doesNotMatch(visible, /trace-diagnostic|trace-row/)
   assert.doesNotMatch(visible, /波形正常|acquisition\.queued/)
 })
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import WaveScope from './components/WaveScope.vue'
+import SignalDiagnostics from './components/SignalDiagnostics.vue'
 import { shallowRef } from 'vue'
 import type { XYDisplay } from './services/scope-data'
 import MonitorSettings from './components/settings/MonitorSettings.vue'
@@ -202,7 +203,7 @@ const auxiliary = computed(()=>{
     if(!item || item.mode==='off')return [{key:a.key,title:a.title,status:'已停用'}]
     if(item.reason==='ALGORITHM_ERROR')return [{key:a.key,title:a.title,status:'执行失败'}]
     if(item.mode!=='observe')return []
-    // 多轨迹已有分组卡片和证据摘要，避免重复显示同一条观察结果。
+    // 多轨迹已有独立摘要，避免重复显示同一条观察结果。
     if(a.key==='multi_trace' && r.signal){
       const trace=r.signal.trace_state
       if(trace==='candidate' || (!item.triggered && ['insufficient','no_evidence'].includes(trace)))return []
@@ -210,7 +211,8 @@ const auxiliary = computed(()=>{
     return [{key:a.key,title:a.title,status:item.triggered?'观察命中':'仅观察'}]
   })
 })
-const alerts=computed(()=>auxiliary.value.filter(row=>row.status!=='仅观察'))
+const alerts=computed(()=>auxiliary.value.filter(row=>row.status==='已停用'||row.status==='执行失败'))
+const observationHits=computed(()=>auxiliary.value.filter(row=>row.status==='观察命中'))
 const observing=computed(()=>auxiliary.value.filter(row=>row.status==='仅观察'))
 const sourceNotice=computed(()=>{
   if(source.value.kind==='live_demo'||source.value.kind==='demo')return '非实测'
@@ -222,7 +224,6 @@ const pairs=['1–2','3–4','5–6']
 const pairLabel=(pair:string)=>'区域'+pair.replace(/[–-]/g,'–区域')
 const timeLabel=(v:number)=>v.toFixed(1)+' s'
 const fmt=(v:number|null|undefined,digits=3)=>v==null?'--':v.toFixed(digits)
-const traceGrades = { high: '高', medium: '中', low: '低' }
 const percent=(v:number|null|undefined)=>v==null?'--':(100*v).toFixed(1)+'%'
 const copy=<T,>(v:T):T=>JSON.parse(JSON.stringify(v)) as T
 const progress=computed(()=>100*(seekDraft.value??currentTime.value)/Math.max(.01,duration.value))
@@ -774,24 +775,8 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
           <div v-if="result?.raw_check?.mode==='observe'" class="algorithm-note">原始波形 · 仅观察 · {{rawLabel}}</div>
           <div v-for="a in alerts" :key="a.key" class="algorithm-note">{{a.title}} · {{a.status}}</div>
           <div v-if="isAdmin && acquisition?.dropped" class="algorithm-note">丢块 {{acquisition.dropped}}</div>
-          <div v-if="result?.signal?.trace_state==='candidate'" class="trace-diagnostic">
-            <div class="trace-label">
-              <span>半高多轨迹 · 待复核</span>
-              <strong>{{result.signal.trace_groups}} 组 · 分组置信度{{result.signal.trace_confidence && traceGrades[result.signal.trace_confidence]}}</strong>
-            </div>
-            <div>{{fmt(result.signal.trace_begin_s,2)}}–{{fmt(result.signal.trace_end_s,2)}} s · {{result.signal.trace_count}} 条可比轮廓</div>
-            <div>切换 {{result.signal.trace_switches}} 次 · 全部分组在 {{result.signal.trace_repeats}}/3 段中复现</div>
-            <div class="trace-row">
-              <span>中心 {{result.continuity_unverified?'V':source.kind==='demo'?'a.u.':'（原单位）'}}</span>
-              <span>占比</span><span>与前组间距</span>
-            </div>
-            <div v-for="(center,i) in result.signal.trace_centers" :key="i" class="trace-row">
-              <span>{{fmt(center)}}</span><span>{{percent(result.signal.trace_shares?.[i])}}</span>
-              <span>{{i ? fmt(result.signal.trace_gaps?.[i-1]) : '—'}}</span>
-            </div>
-          </div>
-          <details v-if="result?.signal || (isAdmin && acquisition) || observing.length" class="signal-summary">
-            <summary>诊断明细</summary>
+          <SignalDiagnostics v-if="result?.signal || (isAdmin && acquisition) || observing.length || observationHits.length"
+            :signal="result?.signal" :source="source.kind" :collector="result?.continuity_unverified" :hits="observationHits">
             <template v-if="result?.raw_check">
               <div>原始波形 · {{rawLabel}}</div>
               <div>基线下移 {{result.raw_check.drop_v==null?'—':fmt(result.raw_check.drop_v*1000,1)+' mV'}} · 内轨外伸 {{percent(result.raw_check.nest_score??null)}}</div>
@@ -813,7 +798,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
               <div>SCAN 周期估计 {{result.signal.period_s == null ? '证据不足' : fmt(result.signal.period_s*1000,4)+' ms'}}</div>
               <div>形态窗峰值命中 {{result.signal.peak_hits.toLocaleString()}} 次{{result.signal.geometry_updated?'':' · 末窗保持'}}</div>
             </template>
-          </details>
+          </SignalDiagnostics>
         </section>
         <section class="panel chart-panel wave-chart">
           <div class="panel-heading"><span class="panel-title">指标趋势</span><div class="heading-actions">
@@ -924,13 +909,6 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
 .wave-resizing,.wave-resizing *{cursor:col-resize!important;user-select:none!important}
 .wave-right{overflow:auto}
 .algorithm-note{font-size:12px;color:#f5ca83;margin:0 12px}
-.trace-diagnostic{margin:8px 12px 0;padding:8px 10px;border:1px solid #d69a34;background:#d69a3414;border-radius:6px;font-size:12px;line-height:1.65;font-variant-numeric:tabular-nums}
-.trace-row{display:grid;grid-template-columns:1.2fr .8fr 1fr;text-align:right;border-bottom:1px solid #8294af33}
-.trace-row span:first-child{text-align:left}
-.trace-label{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap}
-.trace-diagnostic strong{color:#ffca74}
-.signal-summary{padding:8px 12px;font-size:12px;line-height:1.7;font-variant-numeric:tabular-nums}
-.signal-summary summary{cursor:pointer}
 .wave-verdict{display:grid;grid-template-columns:1fr 1fr;gap:6px 16px;padding:12px 16px;align-items:center;flex-shrink:0}
 .wave-verdict .status-description{grid-column:1/-1;max-width:none;white-space:normal;overflow-wrap:anywhere;margin:0}
 .wave-baseline{padding:0 12px 10px}
@@ -981,7 +959,6 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
   .wave-metric-grid .wave-metric{flex-direction:row;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:2px;padding:6px 7px}
   .wave-metric-grid b{font-size:16px}
   .wave-baseline{padding:0 10px 6px}
-  .signal-summary{padding:4px 12px}
   .wave-chart .panel-heading{min-height:38px;padding:0 10px}
   .wave-chart-legend{gap:2px;padding:4px 6px}
 }
