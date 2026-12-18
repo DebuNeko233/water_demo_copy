@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { historyRoles as roles } from '../services/accounts'
 import WaveScope from './WaveScope.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { getIncident, getPlot, listIncidents, type Incident, type IncidentDetail, type IncidentPlot } from '../services/incidents'
@@ -12,7 +13,7 @@ const tabs={annotated:'标注图', original:'原图', wave:'同步波形', rules
 const tab=ref<keyof typeof tabs>('annotated')
 const mode=ref<'split'|'xy'>('split'), zoom=ref(false), cursor=ref(0)
 const sources={demo:'离线模拟',live_demo:'实时模拟',csv:'导入数据',file:'本地视频',usb:'USB 摄像头',rtsp:'RTSP',hantek:'HT6004BX'}
-const roles={anonymous:'未登录',operator:'晶圆生产员',supervisor:'主管',developer:'开发者'}
+
 const outcomes={active:'持续中',interrupted:'已中断',recovered:'已恢复'}
 const evidence={partial:'证据不完整',writing:'写入中',complete:''}
 const local=(v:string)=>new Date(v).toLocaleString('zh-CN',{hour12:false})

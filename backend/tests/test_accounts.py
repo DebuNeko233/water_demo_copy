@@ -70,7 +70,10 @@ def test_accounts_have_one_role_and_no_admin_rights(role):
         assert c.post('/api/users/developer/check',json={'admin_token':dev}).status_code==403
         for path in ('users/operations','incidents/list'):
             assert c.post('/api/'+path,json={'admin_token':key}).status_code==(200 if role=='supervisor' else 403)
-        assert c.post('/api/video/detection/stop',json={'session_id':'wave-missing'}).status_code==(403 if role=='supervisor' else 409)
+        for action in ('start', 'stop'):
+            assert c.post('/api/video/detection/'+action, json={'session_id':'wave-missing'}).status_code==409
+        for options in (dict(detecting=False), dict(detecting=True, start_time_s=1)):
+            assert c.post('/api/waveform/open', json=options).status_code==403
         assert c.post('/api/users/logout',json={'admin_token':key}).status_code==200
         assert c.get('/api/waveform/profile').status_code==403
 

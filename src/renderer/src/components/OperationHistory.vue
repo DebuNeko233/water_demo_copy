@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { historyRoles as roles } from '../services/accounts'
 import { ref, onMounted } from 'vue'
 import { loadOperations, type Operation } from '../services/user-management'
 
@@ -6,7 +7,7 @@ const props = defineProps<{token:string}>()
 const emit = defineEmits<{close:[]}>()
 const rows = ref<Operation[]>([])
 const more = ref(false), busy = ref(false), error = ref(false)
-const roles = { anonymous:'未登录',operator:'晶圆生产员', supervisor:'主管', developer:'开发者' }
+
 async function load(older=false) {
   if (busy.value) return
   busy.value=true

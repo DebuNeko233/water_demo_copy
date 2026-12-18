@@ -78,7 +78,9 @@ test('account management and read-only incident endpoints are restricted to exac
 test('the monitor checks the signed-in role for detection, history and device actions', () => {
   const view=read('src/renderer/src/WaveformMonitor.vue')
   assert.match(view, /<LoginDialog v-if="loginOpen && !token"/)
-  assert.match(view, /const canDetect=computed\(\(\)=>!!token.value && \(isAdmin.value \|\| user.value\?\.role==='operator'\)\)/)
+  assert.match(view, /const canDetect=computed\(\(\)=>!!token.value && !!user.value\)/)
+  assert.doesNotMatch(view, /v-if="!supervisor"/)
+  assert.match(read('src/renderer/src/services/accounts.ts'), /supervisor:'设备'/)
   for (const action of ['runDetection','stopDetection','openVideo']) {
     const handler=view.split('async function '+action+'(')[1].split('\n}')[0]
     assert.match(handler, /if\(!canDetect.value.*\)return/)

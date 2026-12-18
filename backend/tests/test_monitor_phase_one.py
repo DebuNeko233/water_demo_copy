@@ -60,14 +60,19 @@ def test_roles_restart_and_audit_paging(tmp_path, monkeypatch):
                 ('users/accounts/create', {'username':'a','role':'developer','password':DEV})]:
             for token in (sup, dev):
                 assert c.post('/api/'+path, json={**args, 'admin_token':token}).status_code == 403
-        assert c.post('/api/video/detection/stop', json={'session_id':sid}).status_code == 403
+        # 换班后设备账号能接管生产员的检测，也能独立开启检测。
+        assert not post(c, 'video/detection/stop', session_id=sid)['detecting']
+        assert post(c, 'video/detection/start', session_id=sid)['detecting']
+        sid = post(c, 'waveform/open', detecting=True)['session_id']
         assert post(c, 'video/next', session_id=sid)['detecting']
         page = post(c, 'users/operations', admin_token=sup, limit=3)
         assert page['more'] and len(page['rows']) == 3
         older = post(c, 'users/operations', admin_token=sup, before=page['rows'][-1]['id'])
         assert older['rows'][0]['id'] < page['rows'][-1]['id']
         assert any(r['action']=='开启检测' and r['role']=='operator' for r in older['rows'])
-        assert page['rows'][0]['status'] == 403 and page['rows'][0]['role'] == 'supervisor'
+        assert all(row['status'] == 200 and row['role'] == 'supervisor' for row in page['rows'])
+        assert [row['action'] for row in page['rows']] == ['开启检测', '开启检测', '停止检测']
+        assert any(row['status'] == 403 and row['role'] == 'supervisor' for row in older['rows'])
         post(c, 'users/logout', admin_token=sup)
         post(c, 'users/login',username='op',password='operator-test')
         post(c, 'video/detection/stop', session_id=sid)

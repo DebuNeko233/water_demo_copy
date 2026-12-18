@@ -50,15 +50,12 @@ def save_profile(req: SaveProfile, request: Request):
 
 @router.post('/open')
 def open_wave_video(req: WaveVideoOpenInput, request: Request):
-    profile = request.app.state.waveform_profile.current()
-    if profile.layout is None and not (req.detecting and profile.settings.auto_calibrate):
-        raise HTTPException(422, detail='请开发者先完成七区域标定')
     try:
-        access = request.app.state.user_access
-        if access.role == 'supervisor':
-            raise HTTPException(403, 'READ_ONLY')
         if req.admin_token or not req.detecting or req.start_time_s != 0:
-            access.require_admin(req.admin_token)
+            request.app.state.user_access.require_admin(req.admin_token)
+        profile = request.app.state.waveform_profile.current()
+        if profile.layout is None and not (req.detecting and profile.settings.auto_calibrate):
+            raise HTTPException(422, detail='请开发者先完成七区域标定')
         if req.detecting:
             request.state.action = '开启检测'
         return request.app.state.wave_stream.open(

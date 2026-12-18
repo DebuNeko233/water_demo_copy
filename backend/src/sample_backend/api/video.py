@@ -21,8 +21,6 @@ def stream_for(request, req, action='read'):
             access.require_admin(req.admin_token)
         except AccessDenied as exc:
             raise HTTPException(exc.status_code, detail=exc.code) from exc
-    if action == 'detect' and access.role == 'supervisor':
-        raise HTTPException(403, 'READ_ONLY')
     return request.app.state.wave_stream
 
 

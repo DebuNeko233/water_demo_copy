@@ -1,4 +1,5 @@
-export const roles={operator:'晶圆生产员',supervisor:'主管',developer:'开发者'}
+export const roles={operator:'晶圆生产员',supervisor:'设备',developer:'开发者'}
+export const historyRoles={anonymous:'未登录',...roles}
 export type Role=keyof typeof roles
 export interface Account {id:string;username:string;role:Role;protected:boolean}
 export interface Session {admin_token:string;username:string;role:Role}

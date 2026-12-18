@@ -104,7 +104,7 @@ def create_app() -> FastAPI:
         code = 500
         try:
             if (path.startswith('/api/') and not public and role != 'developer'
-                    and path not in MONITOR and not (role=='operator' and path in OPERATE)
+                    and path not in MONITOR and not (role in ('operator', 'supervisor') and path in OPERATE)
                     and not (role=='supervisor' and path in REVIEW)):
                 code = 403
                 return JSONResponse(status_code=code, content={'detail':'ROLE_FORBIDDEN'})

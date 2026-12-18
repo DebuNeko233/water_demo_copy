@@ -28,12 +28,11 @@ import brandIconUrl from './assets/brand-icon.ico?url'
 const token=ref('')
 const incidentsOpen=ref(false)
 const user=ref<Session>()
-const supervisor=computed(()=>user.value?.role==='supervisor')
 const operationsOpen=ref(false)
 const algorithms=ref<Algorithm[]>([])
 const isAdmin=computed(()=>user.value?.role==='developer')
-const canDetect=computed(()=>!!token.value && (isAdmin.value || user.value?.role==='operator'))
-const canReview=computed(()=>supervisor.value||isAdmin.value)
+const canDetect=computed(()=>!!token.value && !!user.value)
+const canReview=computed(()=>user.value?.role==='supervisor'||isAdmin.value)
 const d=useWaveformVideoStream(()=>isAdmin.value?token.value:undefined,()=>!!token.value)
 const scenarios=ref<RawScenario[]>([])
 const csvFile=ref<File|null>(null)
@@ -729,7 +728,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
             </div>
           </Teleport>
           <div v-if="token && error" class="video-error"><span>{{error}}</span><button class="btn btn-muted" @click="reconnect">重试后端连接</button></div>
-          <span v-else-if="token && !renderedFrame" class="data-label">{{!profile?.layout&&!autoOnStart?(isAdmin?'请先完成七区域标定':'等待开发者标定'):isAdmin?openSourceLabel:supervisor?'等待现场画面':'等待启动检测'}}</span>
+          <span v-else-if="token && !renderedFrame" class="data-label">{{!profile?.layout&&!autoOnStart?(isAdmin?'请先完成七区域标定':'等待开发者标定'):isAdmin?openSourceLabel:'等待启动检测'}}</span>
         </div>
         <div v-if="isAdmin" class="video-footer">
           <input v-if="!isLive" class="progress-range" type="range" min="0" :max="duration||1" step=".01" :value="seekDraft??currentTime" :style="{'--progress':progress+'%'}" :disabled="!hasSession||!duration" @input="inputSeek" @change="commitSeek"/>
@@ -836,8 +835,8 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
       </div>
       <div v-else class="file-info" role="status">{{configured===null?loginError:''}}</div>
       <div class="footer-actions">
-        <button v-if="!supervisor" class="btn btn-primary" :disabled="!canDetect||loginBusy||busy||isDetecting||status==='connecting'" @click="runDetection">开始检测</button>
-        <button v-if="!supervisor" class="btn btn-danger" :disabled="!canDetect||loginBusy||busy||!isDetecting" @click="stopDetection">停止检测</button>
+        <button class="btn btn-primary" :disabled="!canDetect||loginBusy||busy||isDetecting||status==='connecting'" @click="runDetection">开始检测</button>
+        <button class="btn btn-danger" :disabled="!canDetect||loginBusy||busy||!isDetecting" @click="stopDetection">停止检测</button>
         <button v-if="isAdmin" class="btn btn-muted" :disabled="!records.length" @click="d.exportCSV">导出结果</button>
       </div>
     </footer>

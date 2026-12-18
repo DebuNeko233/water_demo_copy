@@ -20,16 +20,16 @@ SCAN/BEAM 通过原有源设置、标定、播放和检测接口接入；扩展�
 | POST /api/users/login | username、password，成功返回 username、role、admin_token。重新登录撤销旧会话 |
 | POST /api/users/logout | 提交 admin_token 并撤销会话，保留主界面布局，清空监控显示并禁用检测操作 |
 | POST /api/users/accounts | 开发者提交 admin_token，返回 id、username、role、protected |
-| POST /api/users/accounts/create | 开发者提交 admin_token、username、password、role。角色为 operator、supervisor、developer 之一 |
+| POST /api/users/accounts/create | 开发者提交 admin_token、username、password、role。角色为 operator（晶圆生产员）、supervisor（设备）、developer（开发者）之一 |
 | POST /api/users/accounts/delete | 开发者提交 admin_token、username、id。禁止删除 admin 或自己，拒绝过期账号 ID |
 | POST /api/users/password | 开发者提交 admin_token 和 password 修改本人密码 |
-| POST /api/users/operations | 主管或开发者提交 admin_token、可选 before 和 limit（1 至 100），返回 rows 和 more。记录含 id、at（UTC）、role、username、account_id、action、status |
-| POST /api/incidents/list | 主管或开发者提交 admin_token、可选 before 和 limit（1 至 50），按事件 ID 倒序分页 |
+| POST /api/users/operations | 设备账号或开发者提交 admin_token、可选 before 和 limit（1 至 100），返回 rows 和 more。记录含 id、at（UTC）、role、username、account_id、action、status |
+| POST /api/incidents/list | 设备账号或开发者提交 admin_token、可选 before 和 limit（1 至 50），按事件 ID 倒序分页 |
 | POST /api/incidents/detail | 同上权限，提交 admin_token、id，返回事件详情和邻近操作 |
 | POST /api/incidents/view | 同上权限，提交 admin_token、id，可选 start、count、cursor 和 mode（split 或 xy），仅限该事件的波形 |
 | GET /api/waveform/algorithms | 返回 key、title、requires、default、decision_allowed。配置使用 v5 settings.algorithm_modes，按稳定 ID 选择 decide、observe 或 off。缺省使用目录默认值，未标定第七区的旧配置默认停用基线 |
-| POST /api/waveform/open | 开启检测用 detecting=true、start_time_s=0。主管只读。只预览或指定非零起点需开发者 admin_token |
-| POST /api/video/next、/api/video/seek、/api/video/detection/start、/api/video/detection/stop | 波形 session_id 以 wave- 开头。登录后各角色均可读取数值窗口，跳转和关闭会话需开发者，主管不能启停。更换来源或配置后重新打开 |
+| POST /api/waveform/open | 开启检测用 detecting=true、start_time_s=0。三个角色均可启动检测。只预览或指定非零起点需开发者 admin_token |
+| POST /api/video/next、/api/video/seek、/api/video/detection/start、/api/video/detection/stop | 波形 session_id 以 wave- 开头。登录后各角色均可读取数值窗口和启停检测，跳转和关闭会话需开发者。更换来源或配置后重新打开 |
 
 检测结果 algorithms 以 ID 索引 mode、hits、invalid、scores、triggered 和 reason。triggered_algorithms 只含主判据的当帧命中，最终状态仍由质量检查与连续确认决定。可用原因包括 INPUT_UNAVAILABLE、ALGORITHM_ERROR 和 NO_DECISION_RULE。signal.trace_state 增加 disabled、error，这两种情况下其余 trace 字段可以缺省。原 CSV 列顺序保留。[使用及测试](phase-one-validation.md)
 
