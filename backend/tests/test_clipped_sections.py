@@ -7,6 +7,7 @@ import pytest
 
 from sample_backend.services.incident_capture import IncidentCapture
 from sample_backend.services.sample_check import legacy
+from sample_backend.services.sample_check.clipped import side_levels
 from sample_backend.services.sample_check.cycle import Decisions
 from sample_backend.services.sample_check.metrics import evaluate
 from sample_backend.services.sample_check.settings import SampleSettings
@@ -26,11 +27,26 @@ def check(blocks):
     return evaluate(blocks, (STEP, STEP), CFG)
 
 
+def test_side_levels_separate_left_from_right_and_require_two_supported_heights():
+    # 左端点在 -1 和 -0.875 之间往返，右端点固定在 1。
+    left = [(0., 2.), (.0625, 1.875)] * 8
+    right = [(-c, w) for c, w in left]
+    assert side_levels([left, left, right], 0) == pytest.approx([.625, 0])
+    assert side_levels([right, [], right], 0) == pytest.approx([0, .625])
+    assert side_levels([right, left[:7], []], 0) is None
+    assert side_levels([left] * 3, .2) is None
+    # 不把窄内轨和孤立的远点当成持续波动。
+    nested = [(0., 2.)] * 12 + [(0., 1.)] * 12 + [(.7, 2.)]
+    assert side_levels([nested] * 3, 0) == [0, 0]
+
+
 def test_clipped_and_full_waveforms_have_separate_confirmation():
     single = check([sweep()] * 24)
     assert single['quality'] == 'top_clipped' and single['hit'] is None and not single['sparse']
     assert single['n50'] == 24 and single['center_spread50'] == 0
+    assert single['side_levels'] == [0, 0]
     split = check([sweep(-.24), sweep(.24)] * 12)
+    assert min(split['side_levels']) > 1
     assert split['center_hit'] and split['hit']
     assert 'shape_hit' not in split and 'slope' not in split
     dec = Decisions(CFG)
@@ -68,6 +84,7 @@ def test_never_combine_rise_and_fall_across_triggers():
         blocks.extend(tuple(a[s] for a in axes) for s in (slice(256), slice(256, None)))
     row = check(blocks)
     assert row['n50'] == 0 and row['sparse'] and row['hit'] is None
+    assert row['side_levels'] is None
 
 
 def test_partial_edges_require_gate_and_both_sides_repeated():

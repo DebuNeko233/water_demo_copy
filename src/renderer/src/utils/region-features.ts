@@ -60,7 +60,13 @@ export function regionFeatures(result?: WaveResult | null, settings?: WaveSettin
     const score = r.role_scores[i]
     if (n <= 2) return feature(ratio(score, settings.expansion_min_pixels), tone, '外扩量 / 外扩阈值')
 
-    // 无参考时使用判据已有的 60% 轮廓覆盖下限，不给左右区域分摊全局异常。
+    // 原始主判定且没有参考分数时，左右分开取同一采样窗的交点离散度。
+    if (n <= 4 && raw && score == null) {
+      const value = raw.side_levels?.[i - 2]
+      const level = value != null && Number.isFinite(value) && value >= 0 ? value : null
+      return feature(level, tone, '侧边偏差 / 侧边阈值')
+    }
+    // 顶部和传统七区模式保留 60% 轮廓覆盖下限。
     if (score == null && report?.reason === 'REFERENCE_REQUIRED') {
       const coverage = r.role_features?.coverage[i-2]
       if (coverage != null && r.pixel_counts.some(count => count > 0)) {

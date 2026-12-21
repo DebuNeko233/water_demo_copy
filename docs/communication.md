@@ -176,6 +176,8 @@ V5 默认由 `settings.raw_check.mode = "decide"` 决定总状态和异常事件
 
 原始规则 v4 在 `raw_check` 和 `raw_check.windows[]` 上补充可选的削顶证据，详见[原始波形检测](raw-window-detection.md)。`quality=top_clipped` 和 `quality=legacy_sides` 表示仅复核侧边。证据充足时 `side_bounds` 含三个截面的左右交点中位数。单窗 `hit` 取 true、false 或 null。两窗稳定时 `status=OK`、`phase=sides_ok`，原始主判定返回 `reason=RAW_SIDES_OK`，主屏注明「仅判断侧边」。旧录制 `inferred_blocks=true` 时通过 `first_sample` 和 `end_sample` 定位，省略主机秒 `start` 和 `stop`，不显示持续时长。缺索引且不符合复核条件时仍为 UNKNOWN。接口路径、权限和配置版本不变。
 
+`raw_check.side_levels` 和 `raw_check.windows[].side_levels` 为可选的 [左侧值, 右侧值]。完整和削顶波形共用这个字段。值来自采样窗内同高度外轨交点的离散程度，仅供区域 3、4 显示。无可比数据时字段为 null 或缺省，前端显示“--”。详见[分区显示](raw-scan-beam.md)。
+
 ## 波形自动标定
 
 复用现有检测接口和结果，不增加 IPC 权限。

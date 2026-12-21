@@ -175,13 +175,15 @@ test('feature vector uses per-zone thresholds and backend hits, including strict
 
 test('raw decision keeps observed zones separate from baseline and global alarms',async()=>{
   const {regionFeatures,rawHitLabel}=await features()
-  const raw={mode:'decide',status:'NG',hit:true,stability_hit:true,drop_v:.18,drop_limit_v:.12}
+  const raw={mode:'decide',status:'NG',hit:true,stability_hit:true,drop_v:.18,drop_limit_v:.12,side_levels:[.36,.77]}
   const sample={...regions,bad_regions:[],raw_check:raw,
     algorithms:{expansion:{mode:'observe',hits:[2]},contour:{mode:'observe',reason:'REFERENCE_REQUIRED',hits:[]}},
     role_features:{coverage:[.8,.6,1,.9]},role_scores:[20,100,null,null,null,null]}
   const v=regionFeatures(sample,limits)
   assert.equal(v[1].tone,'observed')
-  assert.deepEqual(v.slice(2,6).map(f=>f.text),['0.50','1.00','0.00','0.25'])
+  assert.deepEqual(v.slice(2,6).map(f=>f.text),['0.36','0.77','0.00','0.25'])
+  const legacy=regionFeatures({...sample,raw_check:undefined},limits)
+  assert.deepEqual(legacy.slice(2,4).map(f=>f.text),['0.50','1.00'])
   assert.equal(v[6].text,'1.50')
   assert.equal(v[6].tone,'bad')
   assert.equal(rawHitLabel(raw),'基线下移')
@@ -197,6 +199,22 @@ test('raw decision keeps observed zones separate from baseline and global alarms
   const signal={trace_state:'candidate',trace_groups:2,trace_gap:.266}
   assert.match(await diagnostic(signal,{crossingAlarm:true}),/signal-summary crossing/)
   assert.doesNotMatch(await diagnostic(signal),/signal-summary crossing/)
+})
+
+test('side readouts respond independently at full coverage and keep reference and disabled modes',async()=>{
+  const {regionFeatures}=await features()
+  const sample={...regions,bad_regions:[],role_features:{coverage:[1,1,1,1]},
+    algorithms:{contour:{mode:'observe',reason:'REFERENCE_REQUIRED',hits:[]}},
+    role_scores:[20,100,null,null,null,null]}
+  const read=(values, override={})=>regionFeatures({...sample,
+    raw_check:{mode:'decide',quality:'top_clipped',side_levels:values},...override},limits)
+    .slice(2,4).map(f=>f.text)
+  assert.deepEqual(read([0,1.24]),['0.00','1.24'])
+  assert.deepEqual(read([3.14,.52]),['3.14','0.52'])
+  assert.deepEqual(read(null),['--','--'])
+  assert.deepEqual(read([NaN,-1]),['--','--'])
+  assert.deepEqual(read([3,4],{role_scores:regions.role_scores}),['1.00','2.00'])
+  assert.deepEqual(read([3,4],{algorithms:{contour:{mode:'off',hits:[]}}}),['--','--'])
 })
 
 test('entropy ranges respect both limits and leave absent data blank',async()=>{

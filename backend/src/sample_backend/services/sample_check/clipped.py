@@ -10,6 +10,30 @@ MIN_CONTOURS = 16
 SIDE_QUALITIES = ('top_clipped', 'legacy_sides')
 
 
+def side_levels(levels, scan_step):
+    """区域 3、4 的显示值。每层只比较宽度相近的外轨，不参与命中和确认。"""
+    spreads = []
+    for pairs in levels:
+        if len(pairs) < 8:
+            continue
+        center, width = np.asarray(pairs, dtype=float).T
+        wide = np.percentile(width, 85)
+        if not np.isfinite(wide) or wide <= 0 or wide < 12 * scan_step:
+            continue
+        # 内轨自然收放会拉大跨度。稀疏窗最多放宽到 ±20%，仍须有八条可比轮廓。
+        keep = (width >= 0.90 * wide) & (width <= 1.10 * wide)
+        if keep.sum() < 8:
+            keep = (width >= 0.80 * wide) & (width <= 1.20 * wide)
+        if keep.sum() < 8:
+            continue
+        c, half = center[keep], width[keep] / 2
+        edges = np.column_stack((c - half, c + half))
+        lo, hi = np.percentile(edges, [10, 90], axis=0, method='nearest')
+        if np.isfinite([lo, hi]).all():
+            spreads.append((hi - lo) / (wide * SIDE_LIMIT))
+    return np.median(spreads, axis=0).tolist() if len(spreads) >= 2 else None
+
+
 def side_section(pairs, scan_step):
     """宽轮廓中心的稳健跨度，剔除窄内轨、孤点和单向移动。"""
     if not pairs:
@@ -62,15 +86,17 @@ def side_features(blocks, steps, out, lo, hi, *, quality='top_clipped'):
     x, y, valid = (np.concatenate(parts) for parts in zip(*blocks))
     sizes = np.array([len(a) for a, _, _ in blocks], dtype='uint64')
     triggers = np.column_stack((np.cumsum(sizes) - sizes, sizes))
-    sections, bounds = [], []
+    sections, bounds, levels = [], [], []
     for level in (30, 50, 70):
         pairs = contours(x, y, valid, triggers=triggers, fraction=level / 100)
+        levels.append(pairs)
         n, spread, hit, edges = side_section(pairs, steps[0])
         if edges is not None:
             bounds.append(edges)
         out[f'n{level}'] = n
         out[f'center_spread{level}'] = spread
         sections.append(hit)
+    out['side_levels'] = side_levels(levels, steps[0])
     # 常规半高 + 另一高度。小样本必须三个截面均复现大幅摆动。
     normal_size = min(out['n50'], max(out['n30'], out['n70'])) >= MIN_CONTOURS
     if normal_size:

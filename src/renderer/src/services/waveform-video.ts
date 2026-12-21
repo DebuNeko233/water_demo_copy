@@ -54,6 +54,7 @@ interface SampleWindow {
   center_spread50?: number|null
   center_spread70?: number|null
   side_bounds?: [number, number][]
+  side_levels?: [number, number] | null
   center_hit?: boolean
   left_blocks?: number
   right_blocks?: number

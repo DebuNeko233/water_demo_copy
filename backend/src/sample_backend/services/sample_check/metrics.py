@@ -3,7 +3,7 @@
 import numpy as np
 
 from ..dual_trace import classify, contours
-from .clipped import side_features
+from .clipped import side_features, side_levels
 from .shape import measurements, profile
 from .stability import nesting, rising_slopes
 
@@ -86,15 +86,16 @@ def evaluate(blocks, steps, cfg):
     shape = measurements(profile(x, y, base, height), cfg)
     if shape:
         out.update(shape)
-        if shape['shape_hit']:
-            return dict(out, hit=True, quality='ok')
-    reports, levels = [], []
+    levels = []
     for fraction in (0.3, 0.5, 0.7):
         pairs = []
         for a, b, v in usable:
             pairs.extend(contours(a, b, v, fraction=fraction))
         levels.append(pairs)
-        reports.append(classify(pairs))
+    out['side_levels'] = side_levels(levels, steps[0] if steps else 0.0)
+    if shape and shape['shape_hit']:
+        return dict(out, hit=True, quality='ok')
+    reports = [classify(pairs) for pairs in levels]
     out.update(nesting(levels, cfg))
     low, half, high = reports
     out.update({k: r['trace_count'] for k, r in zip(('n30', 'n50', 'n70'), reports)})
