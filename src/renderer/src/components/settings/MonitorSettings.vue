@@ -36,6 +36,8 @@ const pages = {
 }
 type Page = keyof typeof pages
 const page = ref<Page>('source')
+const advanced = ref(false)
+const detectorClicks:number[] = []
 const dialog = ref<HTMLDialogElement>()
 const body = ref<HTMLElement>()
 const saved = JSON.parse(JSON.stringify(props.source)) as VideoSourceSettings
@@ -54,8 +56,18 @@ const issue = computed(()=>{
   if (page.value==='detector') return detectorProblem(props.profile.settings)
   return ''
 })
-function navigate(key:Page) {
-  if (props.busy || key===page.value) return
+function navigate(key:Page, now=performance.now()) {
+  if (props.busy) return
+  // 计入首次进入和已选中时的重复点击，仅在本次停留期间展开。
+  if (key!=='detector') {
+    detectorClicks.length=0
+    advanced.value=false
+  } else if (!advanced.value) {
+    detectorClicks.push(now)
+    while (now-detectorClicks[0]>1200) detectorClicks.shift()
+    if (detectorClicks.length===3) advanced.value=true
+  }
+  if (key===page.value) return
   page.value=key
   if (body.value) body.value.scrollTop=0
   emit('clear')
@@ -97,7 +109,7 @@ onBeforeUnmount(()=>dialog.value?.close())
       <div ref="body" class="settings-scroll">
         <fieldset :disabled="busy" @input="emit('clear')">
           <div v-show="page==='source'" class="stack"><slot name="source"/></div>
-          <div v-show="page==='detector'" class="stack"><slot name="detector"/></div>
+          <div v-show="page==='detector'" class="stack"><slot name="detector" :advanced="advanced"/></div>
           <section v-if="page==='display'">
             <h3>SCAN / BEAM</h3>
             <SplineControls/>

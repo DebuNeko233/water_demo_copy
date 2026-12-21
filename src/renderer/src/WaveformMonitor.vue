@@ -930,8 +930,8 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
           :part="requestedPart" :preview-error="previewError" :manual="mappingChanged" :recording="selectedRecording"
           @select="selectDataFile" @preview="previewRecording" @reset="resetDisplayRanges"/>
       </template>
-      <template #detector>
-        <DetectionSettings :defaults="defaults" :settings="draft.settings" :algorithms="algorithms" :csv="source.kind==='csv'"
+      <template #detector="{advanced}">
+        <DetectionSettings :advanced="advanced" :defaults="defaults" :settings="draft.settings" :algorithms="algorithms" :csv="source.kind==='csv'"
           :unverified="source.kind==='hantek'||(source.kind==='csv'&&sourceDraft.raw_collector)"
           :can-preset="!!defaults&&sourceDraft.kind==='csv'&&!csvFile"
           @ranges="enableRanges" @learn="useNormalSamples" @preset="useSimulationDefaults"/>

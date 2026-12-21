@@ -49,9 +49,9 @@ test('simulated sources show sample limits without hardware or playback instruct
 function renderTiming(props) {
   return renderToString(h({...Detection, setup(input,ctx){
     const state=Detection.setup(input,ctx)
-    state.page.value=state.pages.indexOf('算法与时序')
+    state.page.value=state.pages.value.indexOf('算法与时序')
     return state
-  }},props))
+  }},{...props,advanced:true}))
 }
 
 test('observation hints remain on the controls and UNKNOWN only appears without a decision rule', async () => {
@@ -282,12 +282,39 @@ test('detection opens on raw thresholds and sections, without item switches', as
   const html=await renderToString(h(Detection,{
     settings:{raw_check:raw},defaults:{sample_rules:rules},algorithms:[],csv:true,unverified:false,canPreset:false
   }))
-  assert.match(html,/aria-pressed="true"[^>]*>原始波形<.*检测项<.*算法与时序.*七区阈值.*波形提取/s)
+  assert.match(html,/aria-pressed="true"[^>]*>原始波形<.*检测项</s)
+  assert.doesNotMatch(html,/算法与时序|七区阈值|波形提取/)
   assert.match(html,/检测截面 · 精简 · 3 层/)
   assert.match(html,/内部波形交叉阈值/)
   assert.doesNotMatch(html,/>观察<|>关闭<|>开启<|未启用判定项/)
   assert.match(detectorProblem({raw_check:{...raw,sections:[25,35]}}),/截面/)
   assert.match(detectorProblem({raw_check:{...raw,cross_share:0}}),/阈值/)
+})
+
+test('only three rapid clicks on detection reveal advanced tabs until navigation or close', async ()=>{
+  const Monitor=(await settingsModule('MonitorSettings.vue')).default
+  const profile={settings:{raw_check:sample(),algorithm_modes:{}}}
+  async function render(clicks){
+    return renderToString(h({...Monitor,setup(props,ctx){
+      const state=Monitor.setup(props,ctx)
+      for(const [key,at] of clicks) state.navigate(key,at)
+      return state
+    }},{source:defaults,sourceLabel:'SCAN/BEAM',profile,file:null,info:null,previewError:'',
+      preset:false,token:'test',liveSession:false,message:'',busy:false},{
+      detector:({advanced})=>h(Detection,{advanced,settings:profile.settings,defaults:{sample_rules:rules},
+        algorithms:[],csv:true,unverified:false,canPreset:false})
+    }))
+  }
+  const first=['detector',0], second=['detector',200], third=['detector',400]
+  const extra=/算法与时序|七区阈值|波形提取/
+  for(const sequence of [[first],[first,second],[first,second,['detector',1600]],
+      [first,['display',100],second,third]]) {
+    assert.doesNotMatch(await render(sequence),extra)
+  }
+  assert.match(await render([first,second,third]),/原始波形<.*检测项<.*算法与时序.*七区阈值.*波形提取/s)
+  assert.match(await render([first,['detector',5000],['detector',5100],['detector',5200]]),/算法与时序/)
+  assert.doesNotMatch(await render([first,second,third,['source',500],['detector',600]]),extra)
+  assert.doesNotMatch(await render([first]),extra)
 })
 
 test('item switches share the detector draft and save action without a sidebar entry', async ()=>{
@@ -307,7 +334,7 @@ test('item switches share the detector draft and save action without a sidebar e
   assert.match(html,/保存检测参数/)
   const checks=await renderToString(h({...Detection,setup(props,ctx){
     const tabs=Detection.setup(props,ctx)
-    tabs.page.value=tabs.pages.indexOf('检测项')
+    tabs.page.value=tabs.pages.value.indexOf('检测项')
     return tabs
   }},{settings:profile.settings,defaults:{sample_rules:rules},algorithms:[],csv:true,unverified:false,canPreset:false}))
   assert.match(checks,/aria-pressed="true"[^>]*>检测项</)
