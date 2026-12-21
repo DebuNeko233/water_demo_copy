@@ -35,7 +35,7 @@ test('raw windows keep host boundaries and multiple decisions even when the prim
     symmetry: Array(3).fill(null), abnormal_run_s: 0, bad_regions: [], bad_pairs: [], invalid_regions: [],
     raw_check: { mode:'decide', windows:[
       {start: 497,stop:498,status:'WARMUP',hit:true,fine_gap_v:0.08,inner_shift_hit:false},
-      {start: 498,stop:499,status:'NG',hit:true,inner_shift_hit:true}
+      {start: 498,stop:499,status:'NG',hit:true,inner_shift_hit:true,center_hit:true,center_spread50:.35,n50:21}
     ] }
   }
   const [header, row] = waveformCSV([record]).split('\r\n').map(line=>line.split(','))
@@ -44,6 +44,9 @@ test('raw windows keep host boundaries and multiple decisions even when the prim
   assert.equal(row[header.indexOf('raw_status')],'WARMUP;NG')
   assert.equal(row[header.indexOf('raw_fine_gap_v')],'0.08;')
   assert.equal(row[header.indexOf('raw_inner_shift_hit')],'false;true')
+  assert.equal(row[header.indexOf('raw_center_spread50')],';0.35')
+  assert.equal(row[header.indexOf('raw_center_hit')],';true')
+  assert.equal(row[header.indexOf('raw_n50')],';21')
   assert.equal(row[header.indexOf('status')],'UNKNOWN')
 })
 

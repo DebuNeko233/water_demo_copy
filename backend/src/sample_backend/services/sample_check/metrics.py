@@ -3,6 +3,7 @@
 import numpy as np
 
 from ..dual_trace import classify, contours
+from .clipped import clipped_features
 from .shape import measurements, profile
 from .stability import nesting, rising_slopes
 
@@ -48,11 +49,16 @@ def evaluate(blocks, steps, cfg):
     y = np.concatenate([b[v] for a, b, v in usable])
     if len(x) < 320:
         return dict(out, quality='few_points')
+    top_clipped = False
     if steps is not None:
         for name, values, step in zip(('scan', 'beam'), (x, y), steps):
-            out[name + '_rail'] = float(np.mean((values <= -127.5 * step) | (values >= 126.5 * step)))
-            if out[name + '_rail'] >= 0.01:
-                return dict(out, quality='clipping')
+            lower = float(np.mean(values <= -127.5 * step))
+            upper = float(np.mean(values >= 126.5 * step))
+            out[name + '_rail'] = lower + upper
+            if lower + upper >= 0.01:
+                if name == 'scan' or upper < 0.01 or lower >= 0.01:
+                    return dict(out, quality='clipping')
+                top_clipped = True
     bottom, base, median, top, peak = np.percentile(y, [1, 5, 50, 95, 99])
     height = float(top - base)
     out['height'] = height
@@ -67,6 +73,11 @@ def evaluate(blocks, steps, cfg):
         spread98=float(peak - bottom),
         adc_step=steps[1] if steps else 0.0,
     )
+    if top_clipped:
+        # 幅高太小，截面滞回带会落在量化噪声或饱和带内。
+        if height < 16 * steps[1]:
+            return dict(out, quality='clipping')
+        return clipped_features(usable, steps, out, lo, hi)
     if height <= max(0.05, 3 * out['adc_step']) and out['spread98'] <= 2 * max(
         0.05, 3 * out['adc_step']
     ):

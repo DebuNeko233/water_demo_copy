@@ -44,6 +44,20 @@ interface SampleWindow {
   span_change?: number
   speed_change?: number
   multi_hit?: boolean
+  inferred_blocks?: boolean
+  beam_rail?: number
+  base?: number
+  n30?: number
+  n50?: number
+  n70?: number
+  center_spread30?: number|null
+  center_spread50?: number|null
+  center_spread70?: number|null
+  center_hit?: boolean
+  left_blocks?: number
+  right_blocks?: number
+  outer_hit?: boolean
+  sparse?: boolean
 }
 export interface WaveSettings {
   raw_check: SampleSettings

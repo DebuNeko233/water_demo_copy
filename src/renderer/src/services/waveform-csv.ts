@@ -9,7 +9,9 @@ export function waveformCSV(records: WaveResult[]): string {
   // 一帧可能完成多个独立观测窗。各列用分号按同一顺序写出，保持原有一帧一行。
   const rawFields = ['start','stop','first_sample','end_sample','phase','quality','hit','status',
     'depression','notch','imbalance','flank','multi_hit','nest_score','drop_v','span_change','speed_change',
-    'inner_shift_hit','fine_gap_v'] as const
+    'inner_shift_hit','fine_gap_v','inferred_blocks','beam_rail','base','n30','n50','n70',
+    'center_spread30','center_spread50','center_spread70','center_hit','left_blocks','right_blocks',
+    'outer_hit','sparse'] as const
   const raw = records.some(x=>x.raw_check)
   const flagged = records.some(x=>x.continuity_unverified)
   const columns = ['frame', 'time_s', 'status', ...[1,2,3,4,5,6].map(n=>'entropy_'+n),

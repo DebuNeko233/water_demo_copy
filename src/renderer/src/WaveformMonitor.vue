@@ -157,6 +157,10 @@ const rawLabel=computed(()=>{
   if(c.phase==='timeout')return 'NG · 换片等待超时'
   if(c.phase==='standby')return '仅有基线，等待波形'
   if(c.phase==='filling')return '等待完整采样窗'
+  if(c.quality==='top_clipped'){
+    if(c.hit)return '削顶 · '+rawHitLabel(c)+(c.phase==='confirming'?' · 正在确认':'')
+    return c.sparse?'削顶 · 轮廓不足':'削顶 · 侧边未见异常'
+  }
   if(c.status==='WARMUP')return '正在确认'
   if(c.status==='UNKNOWN'){
     if(c.phase==='invalid_scan')return '扫描幅度不足'
@@ -178,6 +182,7 @@ const reason=computed(()=>{
   if(r.reason==='ACQUISITION_GAP') return '采样中断，已重置连续计时'
   if(r.raw_check?.mode==='decide'){
     const c=r.raw_check
+    if(c.quality==='top_clipped')return rawLabel.value
     const label=rawHitLabel(c)
     if(c.phase==='confirming' && label)return label+' · 正在确认'
     if(c.phase==='measuring')return label || '原始波形判定'
@@ -761,7 +766,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
       <div class="right-column wave-right">
         <section class="panel wave-verdict">
           <div><div class="data-label">检测结果</div><div class="status-unavailable" :class="{'status-good':state==='OK','status-bad':state==='NG','status-error':state==='ERROR'||offline}">{{state}}</div></div>
-          <div><div class="data-label">异常持续时间</div><strong>{{fmt(result?.abnormal_run_s,2)}}</strong></div>
+          <div><div class="data-label">异常持续时间</div><strong>{{result?.raw_check?.inferred_blocks?'—':fmt(result?.abnormal_run_s,2)}}</strong></div>
           <p v-if="reason" class="status-description" role="status">{{reason}}</p>
         </section>
         <section class="panel wave-metrics">
@@ -795,8 +800,15 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
             :signal="result?.signal" :source="source.kind" :collector="result?.continuity_unverified" :hits="observationHits">
             <template v-if="result?.raw_check">
               <div>原始波形 · {{rawLabel}}</div>
-              <div>基线下移 {{result.raw_check.drop_v==null?'—':fmt(result.raw_check.drop_v*1000,1)}} · 内轨外伸 {{percent(result.raw_check.nest_score??null)}}</div>
-              <div>扫幅偏差 {{percent(result.raw_check.span_change??null)}} · 上扫速度偏差 {{percent(result.raw_check.speed_change??null)}}</div>
+              <template v-if="result.raw_check.quality==='top_clipped'">
+                <div>削顶占比 {{fmt(result.raw_check.beam_rail,3)}} · 可比轮廓 {{result.raw_check.n50}}</div>
+                <div v-if="result.raw_check.left_blocks!=null">外扩块数 · 左 {{result.raw_check.left_blocks}} · 右 {{result.raw_check.right_blocks}}</div>
+                <div v-if="result.raw_check.center_spread50!=null">半高中心跨度比 {{fmt(result.raw_check.center_spread50,3)}}</div>
+              </template>
+              <template v-else>
+                <div>基线下移 {{result.raw_check.drop_v==null?'—':fmt(result.raw_check.drop_v*1000,1)}} · 内轨外伸 {{percent(result.raw_check.nest_score??null)}}</div>
+                <div>扫幅偏差 {{percent(result.raw_check.span_change??null)}} · 上扫速度偏差 {{percent(result.raw_check.speed_change??null)}}</div>
+              </template>
             </template>
             <template v-if="acquisition && isAdmin">
               <div>采样 {{acquisition.sample_rate?.toLocaleString()??'—'}} · 排队 {{acquisition.queued}}/{{acquisition.capacity}}</div>
@@ -804,13 +816,14 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
             </template>
             <div v-for="a in observing" :key="a.key">{{a.title}} · {{a.status}}</div>
             <template v-if="result?.signal">
-              <template v-if="['insufficient','no_evidence'].includes(result.signal.trace_state)">
+              <template v-if="result.raw_check?.quality!=='top_clipped' && ['insufficient','no_evidence'].includes(result.signal.trace_state)">
                 <div>{{result.signal.trace_state==='insufficient'?'交叉 · 样本不足':'未见交叉'}}</div>
                 <div>{{fmt(result.signal.trace_begin_s,2)}}–{{fmt(result.signal.trace_end_s,2)}} · 可比轮廓 {{result.signal.trace_count}}</div>
               </template>
               <div>有效采样 {{result.signal.valid.toLocaleString()}} / {{result.signal.samples.toLocaleString()}}</div>
               <div>起始序号 {{result.signal.start_index.toLocaleString()}} · 视野外 {{result.signal.outside.toLocaleString()}}</div>
-              <div>涉及触发窗 {{result.signal.triggers ?? '无索引'}} · 触及量程 {{result.signal.rail_samples ?? '未知'}}</div>
+              <div v-if="result.raw_check?.inferred_blocks">按块复核 · {{result.raw_check.first_sample}}–{{(result.raw_check.end_sample??1)-1}}</div>
+              <div v-else>涉及触发窗 {{result.signal.triggers ?? '无索引'}} · 触及量程 {{result.signal.rail_samples ?? '未知'}}</div>
               <div>SCAN 周期估计 {{result.signal.period_s == null ? '证据不足' : fmt(result.signal.period_s*1000,4)}}</div>
               <div>形态窗峰值命中 {{result.signal.peak_hits.toLocaleString()}}{{result.signal.geometry_updated?'':' · 末窗保持'}}</div>
             </template>

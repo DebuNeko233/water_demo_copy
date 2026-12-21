@@ -163,6 +163,9 @@ test('raw decision keeps observed zones separate from baseline and global alarms
   assert.equal(rawHitLabel(raw),'基线下移')
   const crossing={mode:'decide',status:'NG',hit:true,multi_hit:true}
   assert.equal(rawHitLabel(crossing),'交叉')
+  assert.equal(rawHitLabel({hit:true,center_hit:true}),'轮廓中心分散')
+  assert.equal(rawHitLabel({hit:true,outer_hit:true}),'双侧外扩')
+  assert.equal(rawHitLabel({hit:null,center_hit:false}),'')
   assert.equal(rawHitLabel({...crossing,hit:false}),'等待恢复')
   const globalHit=regionFeatures({...sample,baseline_pixels:1058,raw_check:crossing},limits)
   assert.ok(globalHit.every(f=>f.tone!=='bad'))

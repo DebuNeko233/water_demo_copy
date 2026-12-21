@@ -17,6 +17,12 @@ class Cycle:
         if self.last is not None and self.last != row['start']:
             self.wait = 0
         self.last = row['stop']
+        if row['quality'] == 'top_clipped':
+            self.wait = 0
+            self.ref = None
+            if (row.get('center_hit') or row.get('outer_hit')) and row['hit'] is True:
+                return 'measuring', True
+            return 'invalid', None
         if row['quality'] not in ('ok', 'flat', 'few_contours', 'coverage') or 'scan_span' not in row:
             self.wait = 0
             return 'invalid', None
@@ -80,8 +86,16 @@ class Decisions:
         self.tracker = Stability(cfg)
         self.confirm = Confirmation()
         self.since = None
+        self.clipped = False
 
     def push(self, row):
+        # 削顶只确认侧边异常。切换工况后不沿用另一种证据或历史报警。
+        clipped = row['quality'] == 'top_clipped'
+        if clipped != self.clipped:
+            self.clipped = clipped
+            self.tracker.reset()
+            self.confirm = Confirmation()
+            self.since = None
         phase, hit = self.cycle.classify(row)
         hit = self.tracker.check(row, phase, hit)
         if row.get('stability_hit') and self.tracker.anchor:

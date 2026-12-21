@@ -6,12 +6,25 @@ from dataclasses import dataclass, field
 import numpy as np
 from loguru import logger
 
+from . import legacy
 from .cycle import Decisions
 from .metrics import evaluate, no_merge
 
 # 限制单窗内存及极端索引的计算量，超出预算不截短后判正常。
 MAX_POINTS = 5_000_000
 MAX_TRIGGERS = 4096
+MIN_TRIGGERS = 8
+MAX_TRIGGER_GAP_MS = 250
+
+
+def _merge_group(metrics):
+    # 只允许同一工况扩窗。低幅度待确认时不拿下一片的波形补齐。
+    quality = metrics['quality']
+    if quality in ('top_clipped', 'flat'):
+        return quality
+    if quality == 'ok' or not no_merge(metrics):
+        return 'active'
+    return None
 
 
 @dataclass
@@ -21,6 +34,10 @@ class Bucket:
     axes: list = field(default_factory=list)
     times: list = field(default_factory=list)
     error: str = ''
+
+    @property
+    def few_triggers(self):
+        return 0 < len(self.times) < MIN_TRIGGERS
 
     def add(self, axes, stop, host=None):
         if self.error:
@@ -38,7 +55,7 @@ class Bucket:
             return {'quality': self.error, 'hit': None}
         if self.times:
             edges = [1000 * self.start, *self.times, 1000 * stop]
-            if len(self.times) < 8 or max(b - a for a, b in itertools.pairwise(edges)) > 250:
+            if max(b - a for a, b in itertools.pairwise(edges)) > MAX_TRIGGER_GAP_MS:
                 return {'quality': 'trigger_gap', 'hit': None}
             blocks = self.axes
         else:
@@ -61,6 +78,11 @@ class SampleStream:
         self.finished = []
 
     def _publish(self, bucket, stop, end, metrics):
+        # 稀疏首秒仅用于选取可合并的工况，未凑够触发数不能用于确认或换片计时。
+        if bucket.few_triggers and metrics['quality'] != 'capacity':
+            metrics = {'quality': 'trigger_gap', 'hit': None}
+        if metrics['quality'] == 'trigger_gap':
+            self.decision = Decisions(self.cfg)
         row = dict(metrics, start=bucket.start, stop=stop, first_sample=bucket.first, end_sample=end)
         self.latest = self.decision.push(row)
         self.finished.append(self.latest)
@@ -68,21 +90,25 @@ class SampleStream:
     def _close(self, stop, end):
         b = self.current
         metrics = b.check(self.cfg, self.steps, stop)
-        # 先单独验证后一秒，换片、削波或门控中断不得被扩窗掩盖。
+        group = _merge_group(metrics)
         if self.pending:
             prev, prior = self.pending
             self.pending = None
-            if metrics['quality'] in ('ok', 'few_contours') and end - prev.first <= MAX_POINTS:
+            if (
+                group and group == _merge_group(prior)
+                and end - prev.first <= MAX_POINTS
+                and len(prev.times) + len(b.times) <= MAX_TRIGGERS
+            ):
                 prev.axes.extend(b.axes)
                 prev.times.extend(b.times)
                 self._publish(prev, stop, end, prev.check(self.cfg, self.steps, stop))
                 return
             self._publish(prev, b.start, b.first, prior)
-        if no_merge(metrics):
-            self._publish(b, stop, end, metrics)
-        else:
+        if group and (b.few_triggers or metrics.get('sparse') or metrics['quality'] == 'few_contours'):
             self.pending = (b, metrics)
             self.latest = None
+        else:
+            self._publish(b, stop, end, metrics)
 
     def _continuous(self, pipe, first, end):
         if self.current is None:
@@ -122,6 +148,12 @@ class SampleStream:
             raise ValueError('触发时钟倒退')
         if second != self.current.start:
             previous = self.current.start
+            # 跨秒空档可能被两个合法的窗边距掩盖，例如 800 ms 到 1200 ms。
+            if (
+                second == previous + 1 and self.current.times and not self.current.error
+                and elapsed - self.current.times[-1] > MAX_TRIGGER_GAP_MS
+            ):
+                self.current.error = 'trigger_gap'
             self._close(previous + 1, first)
             if second > previous + 1:
                 # 跨越整秒的断点只产生一条无效记录，不补造样点或循环填充。
@@ -170,8 +202,14 @@ class SampleStream:
         if summary['triggers'] is not None:
             self._indexed(pipe, first, end)
         elif pipe.unverified:
-            self.reset()
-            return {'status': 'UNKNOWN', 'phase': 'invalid', 'quality': 'missing_index'}
+            if live or not legacy.supported(pipe):
+                self.reset()
+                return legacy.MISSING.copy()
+            for row in legacy.completed(pipe, self.origin, first, end, self.cfg, self.latest):
+                self.latest = row
+                self.finished.append(row)
+            if not self.latest and end == pipe.base + pipe.hi:
+                return legacy.MISSING.copy()
         else:
             self._continuous(pipe, first, end)
         if not live and end == pipe.base + pipe.hi and self.pending:

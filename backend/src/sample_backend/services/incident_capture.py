@@ -151,6 +151,9 @@ class IncidentCapture:
                     return
                 self._live(cap, raw)
             self.last = result['time_s']
+            # 硬件稀疏触发正在积累第二秒，既有报警等待完整窗再决定是否结束。
+            if raw and raw.get('phase') == 'filling' and not raw.get('windows') and cap.continuity_unverified:
+                return
             if status != 'NG':
                 self._end('recovered' if status == 'OK' else 'interrupted')
                 return

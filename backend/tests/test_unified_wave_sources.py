@@ -31,7 +31,9 @@ def test_same_workflow_normal_reference_alarm_recovery_and_source_change(monkeyp
         save = lambda value: post(c, '/api/video/source/save', {'admin_token': token, 'source': value})
         save(source)
         assert c.post('/api/video/source/save', json={'admin_token': 'bad', 'source': source}).status_code == 403
-        assert c.post('/api/waveform/open', json={}).status_code == 422
+        # 暂停预览须先通过开发者校验，之后才能检查未标定的工位。
+        assert c.post('/api/waveform/open', json={}).status_code == 403
+        assert c.post('/api/waveform/open', json={'admin_token': token}).status_code == 422
         snap = post(c, '/api/video/snapshot', {'admin_token': token, 'time_s': 1.2})
         assert (snap['width'], snap['height'], snap['time_s'], snap['duration_s']) == (640, 480, 1.2, 6.)
         profile = {'layout': asdict(LAYOUT), 'settings': {'raw_check': {'mode': 'observe'}}}

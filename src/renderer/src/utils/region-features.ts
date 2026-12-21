@@ -76,6 +76,8 @@ export function rawHitLabel(raw: NonNullable<WaveResult['raw_check']>) {
   if (raw.hit === false && raw.status === 'NG') return '等待恢复'
   if (!raw.hit) return ''
   const labels = []
+  if (raw.center_hit) labels.push('轮廓中心分散')
+  else if (raw.outer_hit) labels.push('双侧外扩')
   if (raw.multi_hit) labels.push('交叉')
   if (raw.shape_hit) labels.push('轮廓异常')
   if (raw.nest_hit) labels.push(raw.inner_shift_hit ? '内轨偏移' : '内轨外伸')
