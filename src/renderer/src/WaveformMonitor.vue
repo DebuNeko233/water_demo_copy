@@ -793,7 +793,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
           <div v-if="result?.raw_check?.mode==='observe'" class="algorithm-note">原始波形 · 仅观察 · {{rawLabel}}</div>
           <div v-for="a in alerts" :key="a.key" class="algorithm-note">{{a.title}} · {{a.status}}</div>
           <div v-if="isAdmin && acquisition?.dropped" class="algorithm-note">丢块 {{acquisition.dropped}}</div>
-          <SignalDiagnostics v-if="result?.signal || (isAdmin && acquisition) || observing.length || observationHits.length"
+          <SignalDiagnostics v-if="isAdmin && (result?.signal || acquisition || observing.length || observationHits.length)"
             :crossing-alarm="state==='NG' && result?.raw_check?.mode==='decide' && result.raw_check.hit===true && result.raw_check.multi_hit===true"
             :signal="result?.signal" :source="source.kind" :collector="result?.continuity_unverified" :hits="observationHits">
             <template v-if="result?.raw_check">
@@ -808,7 +808,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
                 <div>扫幅偏差 {{percent(result.raw_check.span_change??null)}} · 上扫速度偏差 {{percent(result.raw_check.speed_change??null)}}</div>
               </template>
             </template>
-            <template v-if="acquisition && isAdmin">
+            <template v-if="acquisition">
               <div>采样 {{acquisition.sample_rate?.toLocaleString()??'—'}} · 排队 {{acquisition.queued}}/{{acquisition.capacity}}</div>
               <div>判定延迟 {{fmt(acquisition.processing_ms,1)}} · 重连 {{acquisition.restarts}}</div>
             </template>

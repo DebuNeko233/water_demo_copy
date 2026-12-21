@@ -70,6 +70,30 @@ test('signed-out startup shows the monitor with disabled controls and no login o
   assert.match(html, /<button [^>]*disabled[^>]*>停止检测<\/button>/)
 })
 
+test('only developers see diagnostics when the monitor has signal and observation data', async () => {
+  const Monitor = (await vite.ssrLoadModule('/src/renderer/src/WaveformMonitor.vue')).default
+  for (const role of ['developer','supervisor','operator',null]) {
+    const html = await renderToString(h({...Monitor, setup(props, ctx) {
+      const state = Monitor.setup(props, ctx)
+      if (role) {
+        state.user.value = {role, username:'user', admin_token:'test'}
+        state.token.value = 'test'
+      }
+      state.algorithms.value = [{key:'expansion',title:'外扩',requires:[]}]
+      state.result.value = {
+        status:'OK',bad_pairs:[],symmetry:[],raw_check:{mode:'decide',quality:'top_clipped',status:'OK'},
+        algorithms:{expansion:{mode:'observe',triggered:true}},
+        signal:{valid:100,samples:110,start_index:0,outside:0,peak_hits:0,trace_state:'candidate',trace_groups:2,trace_gap:.25},
+      }
+      return state
+    }}))
+    if (role === 'developer') assert.match(html, /诊断明细.*有效采样/s)
+    else assert.doesNotMatch(html, /诊断明细|signal-summary|有效采样|触轨占比|半高分组|观察命中/)
+    if (role) assert.match(html, /仅判断侧边/)
+    assert.equal(html.includes('异常记录'), role === 'supervisor' || role === 'developer')
+  }
+})
+
 test('raw decision settings show effective region modes without competing verdict controls', async () => {
   const html = await renderToString(h(Detection, {
     settings: {raw_check:{mode:'decide'}, algorithm_modes:{contour:'decide'},ng_hold_s:1,recover_hold_s:1},
