@@ -70,6 +70,30 @@ test('signed-out startup shows the monitor with disabled controls and no login o
   assert.match(html, /<button [^>]*disabled[^>]*>停止检测<\/button>/)
 })
 
+test('verdict hides OK and NG explanations but keeps pending and invalid hints', async () => {
+  const Monitor = (await vite.ssrLoadModule('/src/renderer/src/WaveformMonitor.vue')).default
+  for (const [status,phase,hint] of [
+    ['OK','measuring',null], ['NG','measuring',null], ['NG','timeout',null],
+    ['WARMUP','confirming','正在确认'], ['UNKNOWN','invalid','有效样点不足'],
+  ]) {
+    const html = await renderToString(h({...Monitor, setup(props, ctx) {
+      const state = Monitor.setup(props, ctx)
+      state.user.value = {role:'operator',username:'user',admin_token:'test'}
+      state.token.value = 'test'
+      state.result.value = {
+        status, abnormal_run_s:2, bad_pairs:[], symmetry:[],
+        raw_check:{mode:'decide',status,phase,quality:hint?'few_points':'ok',hit:status==='NG',multi_hit:true},
+      }
+      return state
+    }}))
+    const verdict = html.match(/<section class="panel wave-verdict".*?<\/section>/s)?.[0] ?? ''
+    assert.ok(verdict.includes('>'+status+'<'))
+    assert.match(verdict, /异常持续时间.*2\.00/s)
+    if (hint) assert.ok(verdict.includes(hint))
+    else assert.doesNotMatch(verdict, /status-description|原始波形判定|交叉|换片等待超时/)
+  }
+})
+
 test('only developers see diagnostics when the monitor has signal and observation data', async () => {
   const Monitor = (await vite.ssrLoadModule('/src/renderer/src/WaveformMonitor.vue')).default
   for (const role of ['developer','supervisor','operator',null]) {
@@ -89,7 +113,9 @@ test('only developers see diagnostics when the monitor has signal and observatio
     }}))
     if (role === 'developer') assert.match(html, /诊断明细.*有效采样/s)
     else assert.doesNotMatch(html, /诊断明细|signal-summary|有效采样|触轨占比|半高分组|观察命中/)
-    if (role) assert.match(html, /仅判断侧边/)
+    if (role) assert.doesNotMatch(html, /status-description/)
+    if (role === 'developer') assert.match(html, /仅判断侧边/)
+    else if (role) assert.doesNotMatch(html, /仅判断侧边/)
     assert.equal(html.includes('异常记录'), role === 'supervisor' || role === 'developer')
   }
 })

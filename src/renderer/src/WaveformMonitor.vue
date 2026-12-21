@@ -777,7 +777,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
         <section class="panel wave-verdict">
           <div><div class="data-label">检测结果</div><div class="status-unavailable" :class="{'status-good':state==='OK','status-bad':state==='NG','status-error':state==='ERROR'||offline}">{{state}}</div></div>
           <div><div class="data-label">异常持续时间</div><strong>{{result?.raw_check?.inferred_blocks?'—':fmt(result?.abnormal_run_s,2)}}</strong></div>
-          <p v-if="reason" class="status-description" role="status">{{reason}}</p>
+          <p v-if="state!=='OK' && state!=='NG' && reason" class="status-description" role="status">{{reason}}</p>
         </section>
         <section class="panel wave-metrics">
           <div class="panel-heading"><span class="panel-title">分区检测特征向量</span></div>
