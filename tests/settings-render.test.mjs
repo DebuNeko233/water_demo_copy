@@ -2,7 +2,7 @@ import test, { before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'vite'
 import vue from '@vitejs/plugin-vue'
-import { h } from 'vue'
+import { h, reactive, toRaw } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 
 let vite, Source, Detection, Diagnostics, defaults
@@ -282,7 +282,7 @@ test('detection opens on raw thresholds and sections, without item switches', as
   const html=await renderToString(h(Detection,{
     settings:{raw_check:raw},defaults:{sample_rules:rules},algorithms:[],csv:true,unverified:false,canPreset:false
   }))
-  assert.match(html,/aria-pressed="true"[^>]*>原始波形<.*算法与时序.*七区阈值.*波形提取/s)
+  assert.match(html,/aria-pressed="true"[^>]*>原始波形<.*检测项<.*算法与时序.*七区阈值.*波形提取/s)
   assert.match(html,/检测截面 · 精简 · 3 层/)
   assert.match(html,/内部波形交叉阈值/)
   assert.doesNotMatch(html,/>观察<|>关闭<|>开启<|未启用判定项/)
@@ -290,44 +290,45 @@ test('detection opens on raw thresholds and sections, without item switches', as
   assert.match(detectorProblem({raw_check:{...raw,cross_share:0}}),/阈值/)
 })
 
-test('switches have their own navigation, pending state, and save action', async ()=>{
+test('item switches share the detector draft and save action without a sidebar entry', async ()=>{
   const Monitor=(await settingsModule('MonitorSettings.vue')).default
   const raw=sample()
-  const profile={settings:{raw_check:raw}}
+  const profile=reactive({settings:{raw_check:raw,ng_hold_s:1,recover_hold_s:1,tolerance_ratio:.05,
+    role_detection:true,baseline_min_pixels:1,expansion_min_pixels:1,side_error_px:2,top_error_px:2,
+    min_pixels:20,max_fill:.8,grid_size:4}})
   let state, submitted
   const html=await renderToString(h({...Monitor,setup(props,ctx){
     state=Monitor.setup(props,ctx)
-    state.navigate('checks')
+    state.navigate('detector')
     return state
-  }},{source:defaults,sourceLabel:'SCAN/BEAM',profile,rules,file:null,info:null,previewError:'',
-    preset:false,token:'test',liveSession:false,message:'',busy:false,onChecksSave:value=>{submitted=value}}))
-  assert.match(html,/aria-current="page"[^>]*>.*检测项/s)
-  assert.match(html,/保存检测项/)
-  assert.match(html,/未启用判定项/)
-  assert.match(html,/aria-pressed="true"[^>]*>观察/)
-  assert.doesNotMatch(html,/检测截面|内部波形交叉阈值|type="number"/)
-  state.checkModes.value={inner_cross:'decide'}
-  assert.equal(state.dirty.value.checks,true)
+  }},{source:defaults,sourceLabel:'SCAN/BEAM',profile,file:null,info:null,previewError:'',
+    preset:false,token:'test',liveSession:false,message:'',busy:false,onDetectorSave:()=>{submitted=structuredClone(toRaw(profile))}}))
+  assert.doesNotMatch(html,/检测项/)
+  assert.match(html,/保存检测参数/)
+  const checks=await renderToString(h({...Detection,setup(props,ctx){
+    const tabs=Detection.setup(props,ctx)
+    tabs.page.value=tabs.pages.indexOf('检测项')
+    return tabs
+  }},{settings:profile.settings,defaults:{sample_rules:rules},algorithms:[],csv:true,unverified:false,canPreset:false}))
+  assert.match(checks,/aria-pressed="true"[^>]*>检测项</)
+  assert.match(checks,/未启用判定项/)
+  assert.match(checks,/aria-pressed="true"[^>]*>观察/)
+  assert.doesNotMatch(checks,/检测截面|内部波形交叉阈值|type="number"/)
   assert.equal(state.dirty.value.detector,false)
-  state.navigate('detector')
-  state.navigate('checks')
+  profile.settings.raw_check.check_modes={inner_cross:'decide'}
+  assert.equal(state.dirty.value.detector,true)
+  profile.settings.raw_check.inner_cross=7
   state.save()
-  assert.deepEqual(submitted,{inner_cross:'decide'})
-  assert.deepEqual(raw,sample())
+  assert.deepEqual(submitted.settings.raw_check,{...sample(),inner_cross:7,check_modes:{inner_cross:'decide'}})
 })
 
-test('switch changes and threshold defaults preserve other settings', async ()=>{
-  const {withCheckModes,resetThresholds}=await settingsModule('sample-rules.ts')
-  const raw={...sample(),mode:'observe',inner_cross:7,sections:[25,45,65]}
-  const saved={version:5,layout:null,settings:{raw_check:raw,grid_size:4}}
-  const next=withCheckModes(saved,{inner_cross:'off'})
-  assert.deepEqual(next.settings.raw_check,{...raw,check_modes:{inner_cross:'off'}})
-  assert.equal(saved.settings.raw_check.check_modes.inner_cross,'observe')
+test('restoring threshold defaults preserves item switches and the master mode', async ()=>{
+  const {resetThresholds}=await settingsModule('sample-rules.ts')
+  const raw={...sample(),mode:'observe',inner_cross:7,sections:[25,45,65],check_modes:{inner_cross:'off'}}
   const original=sample()
-  resetThresholds(next.settings.raw_check,original)
-  assert.deepEqual(next.settings.raw_check,{...original,mode:'observe',check_modes:{inner_cross:'off'}})
-  assert.notEqual(next.settings.raw_check.sections,original.sections)
-  assert.equal(saved.settings.raw_check.inner_cross,7)
+  resetThresholds(raw,original)
+  assert.deepEqual(raw,{...original,mode:'observe',check_modes:{inner_cross:'off'}})
+  assert.notEqual(raw.sections,original.sections)
 })
 
 test('raw vector separates left and right and excludes observations from alarm labels', async ()=>{

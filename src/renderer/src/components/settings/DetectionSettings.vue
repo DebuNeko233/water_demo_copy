@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { Algorithm, WaveSettings, WaveDefaults } from '../../services/waveform-video'
+import SampleChecks from './SampleChecks.vue'
 import SampleThresholds from './SampleThresholds.vue'
 import { extraction } from './validation'
 
@@ -14,7 +15,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ preset: [], learn: [], ranges:[e:Event] }>()
 const s = computed(()=>props.settings)
-const pages = ['原始波形','算法与时序','七区阈值','波形提取']
+const pages = ['原始波形','检测项','算法与时序','七区阈值','波形提取']
 const page = ref(0)
 const modeHints = {decide:'参与总判定',observe:'只显示结果，不影响总判定',off:'停止计算该项'}
 const modes = [['decide','参与判定'],['observe','仅观察'],['off','停用']] as const
@@ -32,7 +33,9 @@ const deciding = computed(()=>props.algorithms.filter(a=>s.value.algorithm_modes
     <button v-for="(title,i) in pages" :key="title" :aria-pressed="page===i" @click="page=i">{{title}}</button>
   </div>
   <SampleThresholds v-if="page===0" :settings="s.raw_check" :defaults="defaults" />
-  <template v-else-if="page===1">
+  <SampleChecks v-else-if="page===1" v-model="s.raw_check.check_modes"
+    :mode="s.raw_check.mode" :rules="defaults?.sample_rules??[]" />
+  <template v-else-if="page===2">
     <section v-if="s.raw_check">
       <div class="algorithm-line">
         <span>原始波形</span>
@@ -66,7 +69,7 @@ const deciding = computed(()=>props.algorithms.filter(a=>s.value.algorithm_modes
       </div>
     </section>
   </template>
-  <template v-else-if="page===2">
+  <template v-else-if="page===3">
     <section>
       <h3>正常参考<small>{{s.role_detection?'轮廓模式':'熵值模式'}}</small></h3>
       <div class="row">
