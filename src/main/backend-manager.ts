@@ -36,7 +36,9 @@ export class BackendManager {
   private sessionToken = ''
   private controlToken = ''
   private readyFile = ''
-  private stopping = false
+  private generation = 0
+  private stopPromise: Promise<void> | null = null
+  private get stopping(): boolean { return this.stopPromise !== null }
   private currentStatus: BackendStatus = 'starting'
   private latestError = ''
   private stderrTail = ''
@@ -94,19 +96,24 @@ export class BackendManager {
   }
 
   async start(): Promise<void> {
+    if (this.stopping) return
+    // 停机或重新连接后，忽略旧启动任务迟到的健康检查和就绪文件。
+    const generation = this.generation
+    const cancelled = () => generation !== this.generation
     // 开发时 Python 由单独终端拥有；Electron 只能连接，绝不能代替用户管理它。
     if (!app.isPackaged) {
       this.endpoint = 'http://127.0.0.1:8765'
       try {
         await this.health()
-        this.change('ready')
+        if (!cancelled()) this.change('ready')
       } catch {
+        if (cancelled()) return
         this.latestError = 'Python 开发服务尚未连接。请运行 pnpm dev:backend。'
         this.change('offline')
       }
       return
     }
-    if (this.child || this.stopping) return
+    if (this.child) return
     this.change('starting')
     let python: string
     try {
@@ -156,7 +163,8 @@ export class BackendManager {
         : String(signal)
       const reason = 'Python exited (' + exit + ')' +
         (this.stderrTail.trim() ? ': ' + this.stderrTail.trim() : '')
-      console.error(reason)
+      if (this.stopping && code === 0) console.info('Python stopped')
+      else console.error(reason)
       if (this.child === child) {
         this.child = null
         if (!this.stopping) {
@@ -169,7 +177,8 @@ export class BackendManager {
     try {
       // 就绪握手不仅验证端口，还校验进程 PID 与本次随机会话 ID。
       const deadline = Date.now() + 30_000
-      while (Date.now() < deadline && !this.stopping) {
+      while (Date.now() < deadline) {
+        if (cancelled()) return
         if (failure) throw failure
         if (exited(child)) throw new Error('Python exited before becoming ready')
         if (fs.existsSync(this.readyFile)) {
@@ -181,6 +190,8 @@ export class BackendManager {
           this.endpoint = 'http://127.0.0.1:' + ready.port
           // 有就绪文件不等于 HTTP 已可用；健康检查成功后才报告 ready。
           await this.health()
+          if (cancelled()) return
+          if (exited(child)) throw new Error('Python exited before becoming ready')
           this.change('ready')
           return
         }
@@ -188,6 +199,7 @@ export class BackendManager {
       }
       throw new Error('Python startup timeout')
     } catch (error) {
+      if (cancelled()) return
       const details = [
         error instanceof Error ? error.message : String(error),
         this.stderrTail.trim(),
@@ -201,7 +213,7 @@ export class BackendManager {
       this.change('failed')
       throw new Error(details)
     } finally {
-      this.removeReadyFile()
+      if (!cancelled()) this.removeReadyFile()
     }
   }
 
@@ -247,9 +259,17 @@ export class BackendManager {
     return result
   }
 
-  async stop(): Promise<void> {
-    if (this.stopping) return
-    this.stopping = true
+  stop(): Promise<void> {
+    // 重连和退出可能同时请求停机，所有调用方都必须等同一个子进程退出。
+    if (this.stopPromise) return this.stopPromise
+    this.generation++
+    this.stopPromise = Promise.resolve().then(() => this.stopBackend()).finally(() => {
+      this.stopPromise = null
+    })
+    return this.stopPromise
+  }
+
+  private async stopBackend(): Promise<void> {
     this.change('stopping')
     const child = this.child
     try {
@@ -285,7 +305,6 @@ export class BackendManager {
       this.controlToken = ''
       this.removeReadyFile()
       this.change('offline')
-      this.stopping = false
     }
   }
 }

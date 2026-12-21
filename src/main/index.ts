@@ -33,7 +33,7 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 function publishStatus(status: BackendStatus): void {
-  if(status==='offline'||status==='failed')void stopCollector()
+  if (!closing && (status === 'offline' || status === 'failed')) void stopCollector()
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('backend:status', status)
   }
@@ -51,12 +51,14 @@ let retryPromise: Promise<void> | null = null
 
 /** Manual retry also works when the developer started Python after Electron. */
 function retryBackend(): Promise<void> {
+  if (closing) return Promise.resolve()
   if (retryPromise) return retryPromise
   retryPromise = (async () => {
     stream.stop()
     await backend.stop()
+    if (closing) return
     await backend.start()
-    stream.connect()
+    if (!closing) stream.connect()
   })().finally(() => { retryPromise = null })
   return retryPromise
 }
@@ -239,15 +241,16 @@ function createWindow(show = true): BrowserWindow {
   const createdWindow = mainWindow
   mainWindow.webContents.on('render-process-gone',()=>{void stopCollector()})
   mainWindow.webContents.on('did-start-loading',()=>{void stopCollector()})
-  mainWindow.on('closed', () => { mainWindow = null; void stopCollector() })
+  mainWindow.on('closed', () => { mainWindow = null })
   return createdWindow
 }
 
 async function startBackend(): Promise<void> {
   try {
     await backend.start()
-    stream.connect()
+    if (!closing) stream.connect()
   } catch (error) {
+    if (closing) return
     console.error('Python startup failed. Read the backend log for details:', error)
     publishStatus('failed')
   }
@@ -256,11 +259,17 @@ async function startBackend(): Promise<void> {
 app.on('window-all-closed', () => app.quit())
 // 正式退出前必须先停 WebSocket 和本应用拥有的 Python，再允许 Electron 真正退出。
 app.on('before-quit', (event) => {
-  if (allowQuit || closing) return
+  if (allowQuit) return
   event.preventDefault()
+  // 重复退出也要拦截，直到采集数据写盘和托管后端停机完成。
+  if (closing) return
   closing = true
   stream.stop()
-  void Promise.allSettled([stopCollector(),backend.stop()]).finally(() => {
+  void Promise.allSettled([stopCollector(), backend.stop()]).then(results => {
+    for (const result of results) {
+      if (result.status === 'rejected') console.error('Shutdown cleanup failed:', result.reason)
+    }
+  }).finally(() => {
     allowQuit = true
     app.quit()
   })

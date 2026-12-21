@@ -14,6 +14,12 @@
 | 开发正常，绿色版错误 | `scripts/build.mjs`、`resources/backend/manifest.json` |
 | 退出后还有 Python 进程 | `backend-manager.ts` 和 Python `__main__.py` |
 
+## 关闭窗口后出现 ELIFECYCLE
+
+`pnpm dev:combined` 和 macOS、Linux 上的 `pnpm dev` 由同一个启动器管理前后端。正常关窗返回 0。若仍报错，查看 `ELIFECYCLE` 前面的 `[dev] dev:frontend exited` 或 `[dev] dev:backend exited`，再检查对应进程的日志。
+
+Windows 默认的 `pnpm dev` 分开启动两个终端。关闭桌面窗口会保留独立启动的 Python 服务，需要停服时在后端终端按 Ctrl+C。打包版会在退出时停止自己启动的 Python。
+
 ## Electron uninstall / electron-vite 能编译却打不开窗口
 
 Electron 42+ 不再在 `pnpm install` 的 `postinstall` 中自动下载二进制，`electron-vite dev` 却需要先找到 `electron/path.txt`。模板已通过 `scripts/ensure-electron.mjs` 在 `pnpm dev:frontend`、`pnpm build` 中自动补齐缺失的 Electron 运行文件。
