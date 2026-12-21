@@ -163,7 +163,7 @@ const rawLabel=computed(()=>{
     if(c.phase==='invalid_scan')return '扫描幅度不足'
     const labels:Record<string,string>={missing_index:'缺少触发索引',algorithm_error:'计算失败',clipping:'疑似削波',
       gate:'无有效门控样点',trigger_gap:'触发缺口',scan:'扫描幅度不足',capacity:'采样窗过大',
-      few_contours:'有效轮廓不足',few_points:'有效样点不足'}
+      no_rules:'未启用判定项',few_contours:'有效轮廓不足',few_points:'有效样点不足'}
     return labels[c.quality]??'采样无效'
   }
   return c.status
@@ -226,7 +226,19 @@ const auxiliary = computed(()=>{
   })
 })
 const alerts=computed(()=>auxiliary.value.filter(row=>row.status==='已停用'||row.status==='执行失败'))
-const observationHits=computed(()=>auxiliary.value.filter(row=>row.status==='观察命中'))
+const showTrace=computed(()=>{
+  const modes=profile.value?.settings.raw_check.check_modes
+  const groups=result.value?.signal?.trace_groups
+  if(!modes || !result.value?.raw_check)return true
+  if(!groups)return modes.dual!=='off'||modes.multiple!=='off'
+  return modes[groups>2?'multiple':'dual']!=='off'
+})
+const observationHits=computed(()=>{
+  const raw=result.value?.raw_check
+  const hits=Object.entries(raw?.checks??{}).flatMap(([key,c])=>
+    c.hit && (c.mode==='observe'||raw?.mode==='observe') ? [{key:'raw_'+key,title:c.title}] : [])
+  return [...auxiliary.value.filter(row=>row.status==='观察命中'),...hits]
+})
 const observing=computed(()=>auxiliary.value.filter(row=>row.status==='仅观察'))
 const sourceNotice=computed(()=>{
   if(source.value.kind==='live_demo'||source.value.kind==='demo')return '非实测'
@@ -793,17 +805,22 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
           <div v-if="result?.raw_check?.mode==='observe'" class="algorithm-note">原始波形 · 仅观察 · {{rawLabel}}</div>
           <div v-for="a in alerts" :key="a.key" class="algorithm-note">{{a.title}} · {{a.status}}</div>
           <div v-if="isAdmin && acquisition?.dropped" class="algorithm-note">丢块 {{acquisition.dropped}}</div>
-          <SignalDiagnostics v-if="isAdmin && (result?.signal || acquisition || observing.length || observationHits.length)"
+          <SignalDiagnostics v-if="isAdmin && (result?.signal || result?.raw_check || acquisition || observing.length || observationHits.length)"
             :crossing-alarm="state==='NG' && result?.raw_check?.mode==='decide' && result.raw_check.hit===true && result.raw_check.multi_hit===true"
-            :signal="result?.signal" :source="source.kind" :collector="result?.continuity_unverified" :hits="observationHits">
+            :signal="showTrace?result?.signal:undefined" :source="source.kind" :collector="result?.continuity_unverified" :hits="observationHits">
             <template v-if="result?.raw_check">
               <div>原始波形 · {{rawLabel}}</div>
+              <div v-if="result.raw_check.checks" class="raw-readings">
+                <span v-for="(check,key) in result.raw_check.checks" :key="key" :class="{active:check.hit}">
+                  {{check.title}} {{fmt(check.level,2)}}{{check.mode==='observe'?' · 观察':''}}
+                </span>
+              </div>
               <template v-if="isSideCheck(result.raw_check)">
                 <div>触轨占比 {{fmt(result.raw_check.beam_rail,3)}} · 可比轮廓 {{result.raw_check.n50}}</div>
-                <div v-if="result.raw_check.left_blocks!=null">外扩块数 · 左 {{result.raw_check.left_blocks}} · 右 {{result.raw_check.right_blocks}}</div>
-                <div v-if="result.raw_check.center_spread50!=null">半高中心跨度比 {{fmt(result.raw_check.center_spread50,3)}}</div>
+                <div v-if="!result.raw_check.checks && result.raw_check.left_blocks!=null">外扩块数 · 左 {{result.raw_check.left_blocks}} · 右 {{result.raw_check.right_blocks}}</div>
+                <div v-if="!result.raw_check.checks && result.raw_check.center_spread50!=null">半高中心跨度比 {{fmt(result.raw_check.center_spread50,3)}}</div>
               </template>
-              <template v-else>
+              <template v-else-if="!result.raw_check.checks">
                 <div>基线下移 {{result.raw_check.drop_v==null?'—':fmt(result.raw_check.drop_v*1000,1)}} · 内轨外伸 {{percent(result.raw_check.nest_score??null)}}</div>
                 <div>扫幅偏差 {{percent(result.raw_check.span_change??null)}} · 上扫速度偏差 {{percent(result.raw_check.speed_change??null)}}</div>
               </template>
@@ -814,7 +831,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
             </template>
             <div v-for="a in observing" :key="a.key">{{a.title}} · {{a.status}}</div>
             <template v-if="result?.signal">
-              <template v-if="!isSideCheck(result.raw_check) && ['insufficient','no_evidence'].includes(result.signal.trace_state)">
+              <template v-if="showTrace && !isSideCheck(result.raw_check) && ['insufficient','no_evidence'].includes(result.signal.trace_state)">
                 <div>{{result.signal.trace_state==='insufficient'?'交叉 · 样本不足':'未见交叉'}}</div>
                 <div>{{fmt(result.signal.trace_begin_s,2)}}–{{fmt(result.signal.trace_end_s,2)}} · 可比轮廓 {{result.signal.trace_count}}</div>
               </template>
@@ -914,7 +931,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
           @select="selectDataFile" @preview="previewRecording" @reset="resetDisplayRanges"/>
       </template>
       <template #detector>
-        <DetectionSettings :settings="draft.settings" :algorithms="algorithms" :csv="source.kind==='csv'"
+        <DetectionSettings :defaults="defaults" :settings="draft.settings" :algorithms="algorithms" :csv="source.kind==='csv'"
           :unverified="source.kind==='hantek'||(source.kind==='csv'&&sourceDraft.raw_collector)"
           :can-preset="!!defaults&&sourceDraft.kind==='csv'&&!csvFile"
           @ranges="enableRanges" @learn="useNormalSamples" @preset="useSimulationDefaults"/>
@@ -1012,4 +1029,9 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
   .video-panel .panel-heading{padding-inline:8px;gap:6px}
   .video-panel .heading-actions{gap:5px}
 }
+</style>
+
+<style scoped>
+.raw-readings{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:4px 12px;font-variant-numeric:tabular-nums}
+.raw-readings .active{color:#ffcb75}
 </style>

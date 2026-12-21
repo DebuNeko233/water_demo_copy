@@ -2,6 +2,7 @@
 from pathlib import Path
 
 from .waveform_profile import WaveProfile
+from .sample_check.settings import RULES
 
 RAW_DISPLAY = {'raw_window_s': .04, 'scan_min': -3., 'scan_max': 3.,
                'beam_min': -.2, 'beam_max': 2.2}
@@ -10,6 +11,7 @@ RAW_DISPLAY = {'raw_window_s': .04, 'scan_min': -3., 'scan_max': 3.,
 def simulation_defaults():
     path = Path(__file__).resolve().parents[1] / 'resources' / 'rising_merge_defaults.json'
     return {
+        'sample_rules': RULES,
         'id': 'screenshot-roles-v4-20261207',
         'profile': WaveProfile.model_validate_json(path.read_text(encoding='utf-8')),
         'display': dict(RAW_DISPLAY),

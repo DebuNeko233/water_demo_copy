@@ -174,9 +174,13 @@ Vue 组件
 
 V5 默认由 `settings.raw_check.mode = "decide"` 决定总状态和异常事件。启用的七区规则在结果中标为 observe，保存的七区设置留作手动切换。旧 V1–V4 本地配置和 ZIP 会一次性升级为原始主判定。新导出的 ZIP 使用 `waveform-profile-v5.json`，导入仍兼容 V1–V4。
 
+原始规则 v5 沿用 V5 配置和原权限。GET `/api/waveform/profile/defaults` 增加 `sample_rules[]`，每项含 key、title、group、default 和 extra。extra 是附加阈值键名和标题的二元组列表。主阈值与检测项同名。`settings.raw_check.check_modes` 按 key 保存 off、observe、decide，缺项从注册表补齐，拒绝未知键。`sections` 是 20 至 80 间的 5 的倍数，至少三个且不重复，保存时升序排列。原始主判定没有开启项时，有效完整波形返回 UNKNOWN 和 quality=no_rules。无效数据保留质量原因。
+
+`raw_check` 和各完整窗可携带 `checks[key]`，字段为 title、mode、level 和 hit。level 是相对阈值的读数，hit 包含一致性等额外判据，观察命中不参与确认。`core_sections` 给出低中高三层的实际百分数，按顺序对应历史 n30、n50、n70 字段，CSV 新增 raw_core_sections 列，每个窗口内以斜线分隔。`cross_levels` 为左右两侧内部交叉轨迹占比与配置限值之比。无读数时不填充虚假零值。
+
 原始规则 v4 在 `raw_check` 和 `raw_check.windows[]` 上补充可选的削顶证据，详见[原始波形检测](raw-window-detection.md)。`quality=top_clipped` 和 `quality=legacy_sides` 表示仅复核侧边。证据充足时 `side_bounds` 含三个截面的左右交点中位数。单窗 `hit` 取 true、false 或 null。两窗稳定时 `status=OK`、`phase=sides_ok`，原始主判定返回 `reason=RAW_SIDES_OK`，主屏注明「仅判断侧边」。旧录制 `inferred_blocks=true` 时通过 `first_sample` 和 `end_sample` 定位，省略主机秒 `start` 和 `stop`，不显示持续时长。缺索引且不符合复核条件时仍为 UNKNOWN。接口路径、权限和配置版本不变。
 
-`raw_check.side_levels` 和 `raw_check.windows[].side_levels` 为可选的 [左侧值, 右侧值]。完整和削顶波形共用这个字段。值来自采样窗内同高度外轨交点的离散程度，仅供区域 3、4 显示。无可比数据时字段为 null 或缺省，前端显示“--”。详见[分区显示](raw-scan-beam.md)。
+`raw_check.side_levels` 和 `raw_check.windows[].side_levels` 为可选的 [左侧值, 右侧值]。完整和削顶波形共用这个字段。值来自采样窗内同高度外轨交点的离散程度，默认仅用于区域 3、4 观察，启用轨迹异常离散后可参与判定。无可比数据时字段为 null 或缺省，前端显示“--”。详见[分区显示](raw-scan-beam.md)。
 
 ## 波形自动标定
 

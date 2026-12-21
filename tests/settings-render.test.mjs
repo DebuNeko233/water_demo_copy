@@ -236,3 +236,34 @@ test('clipped verdict exposes its scope without masking pending or abnormal wind
   assert.equal(sideLabel({...c,status:'UNKNOWN',hit:null,sparse:true}),'削顶 · 轮廓不足')
   assert.equal(sideLabel({...c,status:'NG',phase:'measuring',hit:true,center_hit:true}),'削顶 · 轮廓中心分散')
 })
+
+test('raw checks expose independent modes and section presets without changing the master', async ()=>{
+  const path='/src/renderer/src/components/settings/'
+  const Checks=(await vite.ssrLoadModule(path+'SampleChecks.vue')).default
+  const {sectionPresets,detectorProblem}=await vite.ssrLoadModule(path+'validation.ts')
+  assert.deepEqual(sectionPresets.map(p=>p.values.length),[3,7,13])
+  const rules=[{key:'inner_cross',title:'内部波形交叉',group:'内部轮廓',extra:[['cross_share','交叉轨迹占比']]}]
+  const raw={mode:'decide',inner_cross:1.5,cross_share:15,timeout_s:5,sections:[30,50,70],check_modes:{inner_cross:'observe'}}
+  const html=await renderToString(h(Checks,{settings:raw,defaults:{sample_rules:rules}}))
+  assert.match(html,/检测截面 · 精简 · 3 层/)
+  assert.match(html,/未启用判定项/)
+  assert.match(html,/aria-pressed="true"[^>]*>观察/)
+  assert.match(html,/内部波形交叉阈值/)
+  assert.match(detectorProblem({raw_check:{...raw,sections:[25,35]}}),/截面/)
+  assert.match(detectorProblem({raw_check:{...raw,cross_share:0}}),/阈值/)
+})
+
+test('raw vector separates left and right and excludes observations from alarm labels', async ()=>{
+  const {regionFeatures,rawHitLabel}=await vite.ssrLoadModule('/src/renderer/src/utils/region-features.ts')
+  const raw={mode:'decide',status:'NG',hit:true,cross_levels:[3,0],checks:{
+    inner_cross:{title:'内部波形交叉',mode:'observe',level:3,hit:true},
+    top_shift:{title:'顶部整体升降',mode:'off',level:5,hit:true},
+    base_drop:{title:'基线下移',mode:'decide',level:1.25,hit:true}
+  }}
+  const features=regionFeatures({raw_check:raw},{})
+  assert.deepEqual(features.map(f=>f.text),['--','--','3.00','0.00','--','--','1.25'])
+  assert.equal(features[2].tone,'observed')
+  assert.equal(features[3].tone,'normal')
+  assert.equal(features[6].tone,'bad')
+  assert.equal(rawHitLabel(raw),'基线下移')
+})

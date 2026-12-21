@@ -2,7 +2,8 @@
 
 import numpy as np
 
-from ..dual_trace import classify, contours
+from ..dual_trace import classify
+from .sections import extract, geometry, inner_cross, pairs_only
 from .clipped import side_features, side_levels
 from .shape import measurements, profile
 from .stability import nesting, rising_slopes
@@ -23,11 +24,11 @@ def consistent(ref, other):
     )
 
 
-def fine_gap(levels, scan_step):
+def fine_gap(levels, scan_step, threshold=.0125):
     """小间距双轨需要三层同时支持，不能仅凭中层分成两组就报警。"""
     reports = []
     for pairs in levels:
-        report = classify(pairs, fine_step=scan_step)
+        report = classify(pairs, fine_step=scan_step, fine_gap=threshold)
         if report['trace_confidence'] not in ('medium', 'high'):
             return None
         reports.append(report)
@@ -35,6 +36,41 @@ def fine_gap(levels, scan_step):
     if consistent(half, low) and consistent(half, high):
         return half['trace_gap']
     return None
+
+
+def matched(reports):
+    low, half, high = reports
+    return half['trace_confidence'] in ('medium', 'high') and any(
+        consistent(half, r) for r in (low, high))
+
+
+def group_checks(levels, counts, reports, cfg, step, out, other_hit):
+    width = float(np.percentile([p[1] for p in levels[1]], 85))
+    double_hit = many_hit = False
+    fine = None
+    if cfg.enabled('dual'):
+        half = reports[1]
+        found = matched(reports)
+        dual = found and half['trace_groups'] == 2
+        if not found and min(counts) >= 24:
+            fine = fine_gap(levels, step, cfg.fine_gap / 100)
+            # 复查只覆盖原先的窄间距区间，不能绕过用户提高的常规阈值。
+            if fine and fine >= .025 * width:
+                fine = None
+        gap = fine or (half['trace_gap'] if dual else 0)
+        double_hit = cfg.report(out, 'dual', gap * 100 / width, dual or fine is not None,
+                                limit=cfg.fine_gap if fine else cfg.dual)
+    if cfg.enabled('multiple'):
+        # 两组复核按固定标准排除多组。改变观察项的间距不能影响另一项。
+        if cfg.multiple != 2.5:
+            reports = [classify(p, multiple=cfg.multiple / 100) for p in levels]
+        half = reports[1]
+        multiple = half['trace_groups'] > 2 and matched(reports)
+        gap = half['trace_gap'] if multiple else 0
+        many_hit = cfg.report(out, 'multiple', gap * 100 / width, multiple)
+    if fine and double_hit and not (other_hit or many_hit):
+        out['fine_gap_v'] = fine
+    return double_hit or many_hit
 
 
 def evaluate(blocks, steps, cfg):
@@ -77,44 +113,58 @@ def evaluate(blocks, steps, cfg):
         # 幅高太小，截面滞回带会落在量化噪声或饱和带内。
         if height < 16 * steps[1]:
             return dict(out, quality='clipping')
-        return side_features(usable, steps, out, lo, hi)
+        return side_features(usable, steps, out, lo, hi, cfg)
     if height <= max(0.05, 3 * out['adc_step']) and out['spread98'] <= 2 * max(
         0.05, 3 * out['adc_step']
     ):
         return dict(out, quality='flat')
-    out.update(rising_slopes(usable, lo, hi))
-    shape = measurements(profile(x, y, base, height), cfg)
-    if shape:
+    if cfg.enabled('scan_speed'):
+        out.update(rising_slopes(usable, lo, hi))
+    shape = {}
+    if any(cfg.enabled(k) for k in ('flank', 'depression', 'notch', 'imbalance')):
+        shape = measurements(profile(x, y, base, height), cfg)
         out.update(shape)
-    levels = []
-    for fraction in (0.3, 0.5, 0.7):
-        pairs = []
-        for a, b, v in usable:
-            pairs.extend(contours(a, b, v, fraction=fraction))
-        levels.append(pairs)
-    out['side_levels'] = side_levels(levels, steps[0] if steps else 0.0)
-    if shape and shape['shape_hit']:
-        return dict(out, hit=True, quality='ok')
-    reports = [classify(pairs) for pairs in levels]
-    out.update(nesting(levels, cfg))
-    low, half, high = reports
-    out.update({k: r['trace_count'] for k, r in zip(('n30', 'n50', 'n70'), reports)})
-    if out['nest_hit'] and min(out['n50'], max(out['n30'], out['n70'])) >= 16:
-        return dict(out, hit=True, quality='ok')
-    if min(out['n50'], max(out['n30'], out['n70'])) < 16:
+    step = steps[0] if steps else 0.
+    points = extract(usable, cfg)
+    pairs = pairs_only(points)
+    levels = [pairs[h] for h in cfg.core]
+    flags = [shape.get('shape_hit', False)]
+    if cfg.enabled('base_noise') and height > 0:
+        flags.append(cfg.report(out, 'base_noise', (base - bottom) * 100 / height))
+    if any(cfg.enabled(k) for k in ('center', 'symmetry', 'left_expansion', 'right_expansion')):
+        flags.append(geometry(levels, cfg, lo, hi, out))
+    if cfg.enabled('dispersion'):
+        sides = side_levels(pairs.values(), step)
+        out['side_levels'] = [v * 10 / cfg.dispersion for v in sides] if sides else None
+        if sides:
+            flags.append(cfg.report(out, 'dispersion', max(sides) * 10))
+    flags.append(inner_cross(points, cfg, step, out))
+    nested = nesting(levels, cfg)
+    out.setdefault('checks', {}).update(nested.pop('checks', {}))
+    out.update(nested)
+    # 窗口质量与判定项分离。关闭交叉检查仍校验可比的同向宽轮廓数量。
+    groups = cfg.enabled('dual') or cfg.enabled('multiple')
+    if groups:
+        reports = [classify(p, dual=cfg.dual / 100 if cfg.enabled('dual') else .025) for p in levels]
+        counts = [r['trace_count'] for r in reports]
+    else:
+        counts = []
+        for level in levels:
+            w = np.asarray([p[1] for p in level])
+            typical = np.percentile(w, 85) if len(w) else 0
+            counts.append(int(np.count_nonzero((w >= .80 * typical) & (w <= 1.20 * typical))))
+    out.update(zip(('n30', 'n50', 'n70'), counts))
+    out['core_sections'] = cfg.core
+    enough = min(counts[1], max(counts[0], counts[2])) >= 16
+    if not enough and not shape.get('shape_hit'):
         return dict(out, quality='few_contours')
-    hit = half['trace_confidence'] in ('medium', 'high') and any(
-        consistent(half, r) for r in (low, high)
-    )
-    if not hit and min(out['n30'], out['n50'], out['n70']) >= 24:
-        gap = fine_gap(levels, steps[0] if steps else 0.0)
-        if gap is not None:
-            out['fine_gap_v'] = gap
-            hit = True
-    out['multi_hit'] = bool(hit)
-    if not hit and not shape:
+    flags.append(out['nest_hit'])
+    if groups and enough:
+        out['multi_hit'] = group_checks(levels, counts, reports, cfg, step, out, any(flags))
+        flags.append(out['multi_hit'])
+    if not any(flags) and not shape and any(cfg.decides(k) for k in ('flank', 'depression', 'notch', 'imbalance')):
         return dict(out, quality='coverage')
-    return dict(out, hit=bool(hit), quality='ok')
+    return dict(out, hit=bool(any(flags)), quality='ok')
 
 
 def no_merge(r):

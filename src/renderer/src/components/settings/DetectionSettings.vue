@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import type { Algorithm, WaveSettings } from '../../services/waveform-video'
-import { extraction, sampleFields } from './validation'
+import type { Algorithm, WaveSettings, WaveDefaults } from '../../services/waveform-video'
+import SampleChecks from './SampleChecks.vue'
+import { extraction } from './validation'
 
 const props = defineProps<{
+  defaults?: WaveDefaults|null
   settings: WaveSettings
   algorithms: Algorithm[]
   csv: boolean
@@ -97,17 +99,7 @@ const deciding = computed(()=>props.algorithms.filter(a=>s.value.algorithm_modes
       </div>
     </section>
   </template>
-  <section v-else-if="page===3">
-    <h3>原始波形阈值</h3>
-    <div class="form-grid">
-      <label v-for="[key,title] in sampleFields" :key="key">{{title}} (%)
-        <input v-model.number="s.raw_check[key]" type="number" min=".01" max="100" step=".01"/>
-      </label>
-      <label>换片等待 (s)<input v-model.number="s.raw_check.timeout_s" type="number" min="1" max="600" step="1"/></label>
-    </div>
-    <p>每秒判定一次，轮廓不足时扩至两秒。最近三窗中两窗命中即报警，连续三窗未命中后解除。</p>
-    <p>基线、扫幅和上扫速度使用本片前两个连续未命中窗作基准。在 30%、50%、70% 高度检查交叉。</p>
-  </section>
+  <SampleChecks v-else-if="page===3" :settings="s.raw_check" :defaults="defaults" />
   <section v-else>
     <div class="form-grid">
       <label v-for="[key,title,min,max,step] in extraction" :key="key">{{title}}

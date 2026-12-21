@@ -24,20 +24,29 @@ class Cycle:
         low = max(0.05, 3 * row.get('adc_step', 0))
         if self.ref is not None:
             base, height, scan = self.ref
-            low = max(low, 0.08 * height)
+            # 换片识别独立于消失报警的阈值。观察项不能延长等待或改变判定。
+            low = max(low, .08 * height)
             if row['scan_span'] < scan * 0.5:
                 self.wait = 0
                 return 'invalid_scan', None
-        if row['height'] <= low and row['spread98'] <= 2 * low:
-            if self.ref is None:
-                return 'standby', None
-            if abs(row['median'] - base) > 1.5 * low:
-                self.wait = 0
-                return 'measuring', True
+        flat = row['height'] <= low and row['spread98'] <= 2 * low
+        if flat and self.ref is None:
+            return 'standby', None
+        if flat and abs(row['median'] - base) <= 1.5 * low:
             self.wait += row['stop'] - row['start']
-            if self.wait >= self.cfg.timeout_s:
+            if self.cfg.report(row, 'timeout_s', self.wait):
                 return 'timeout', True
             return 'changeover', None
+        if self.ref is not None and self.cfg.enabled('loss'):
+            # 幅度低于上一有效波形的设定比例，且没有明显尖峰。
+            limit = max(.05, 3 * row.get('adc_step', 0), self.cfg.loss / 100 * height)
+            measured = max(row['height'], row.get('spread98', row['height']) / 2)
+            if self.cfg.report(row, 'loss', limit, limit=max(measured, .001)):
+                self.wait = 0
+                return 'measuring', True
+        if flat:
+            self.wait = 0
+            return 'invalid', None
         self.wait = 0
         if row['hit'] is None:
             return 'invalid', None
@@ -103,6 +112,9 @@ class Decisions:
         hit = self.tracker.check(row, phase, hit)
         if row.get('stability_hit') and self.tracker.anchor:
             self.cycle.ref = self.tracker.anchor[:3]
+        if 'decide' not in self.cfg.check_modes.values() and phase not in ('invalid','invalid_scan'):
+            phase, hit = 'invalid', None
+            row['quality'] = 'no_rules'
         if phase == 'timeout':
             self.confirm = Confirmation()
             result = True

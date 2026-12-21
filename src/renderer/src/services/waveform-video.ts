@@ -18,8 +18,35 @@ export interface SampleSettings {
   scan_speed: number
   protrusion: number
   nesting: number
+  center: number
+  symmetry: number
+  left_expansion: number
+  right_expansion: number
+  inner_cross: number
+  cross_share: number
+  inner_shift: number
+  dispersion: number
+  dual: number
+  fine_gap: number
+  multiple: number
+  top_shift: number
+  base_noise: number
+  loss: number
+  sections: number[]
+  check_modes: Record<string,AlgorithmMode>
+}
+export type ThresholdKey = Exclude<keyof SampleSettings,'mode'|'sections'|'check_modes'>
+export interface SampleRule {
+  key: ThresholdKey
+  title: string
+  group: string
+  default: AlgorithmMode
+  extra: [ThresholdKey,string][]
 }
 interface SampleWindow {
+  checks?: Record<string,{mode:AlgorithmMode;title:string;level:number;hit:boolean}>
+  cross_levels?: [number,number]
+  core_sections?: [number,number,number]
   phase: string
   quality: string
   status: 'OK'|'NG'|'UNKNOWN'|'WARMUP'
@@ -94,6 +121,7 @@ export interface WaveProfile {
   settings: WaveSettings
 }
 export interface WaveDefaults {
+  sample_rules: SampleRule[]
   id: string
   profile: WaveProfile
   display: { raw_window_s: number; scan_min: number; scan_max: number; beam_min: number; beam_max: number }

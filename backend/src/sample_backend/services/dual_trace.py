@@ -2,11 +2,11 @@
 import numpy as np
 
 
-def contours(x, y, valid, start=0, triggers=None, *, fraction=.5):
+def contours(x, y, valid, start=0, triggers=None, *, fraction=.5, bounds=False, scale=None):
     """返回同方向完整轮廓的中心和宽度。只允许同一触发内的小间隙。"""
     if valid.sum() < 32:
         return []
-    base, top = np.percentile(y[valid], [5, 95])
+    base, top = np.percentile(y[valid], [5, 95]) if scale is None else scale
     height = top - base
     if height <= 1e-7:
         return []
@@ -44,6 +44,8 @@ def contours(x, y, valid, start=0, triggers=None, *, fraction=.5):
     cross = x[a] + (x[b]-x[a])*(base+fraction*height-y[a])/(y[b]-y[a])
     widths = cross[1::2]-cross[::2]
     ok &= widths > 0
+    if bounds:
+        return list(zip(((cross[::2]+cross[1::2])*.5)[ok], widths[ok], start+left[ok], start+right[ok]))
     return list(zip(((cross[::2]+cross[1::2])*.5)[ok], widths[ok]))
 
 
@@ -132,7 +134,7 @@ def _evidence(center, width, typical, centers, label, sizes, min_gap, fine):
                 trace_switches=len(runs)-1, trace_repeats=repeats, trace_confidence=grade)
 
 
-def classify(pairs, *, fine_step=None):
+def classify(pairs, *, fine_step=None, dual=.025, multiple=.025, fine_gap=.0125):
     """返回可分辨的重复中心组，仅作为复核证据。"""
     report = dict(trace_state='insufficient', trace_count=0, trace_gap=None,
                   trace_fraction=None, trace_switches=None, trace_groups=0,
@@ -150,8 +152,8 @@ def classify(pairs, *, fine_step=None):
     if n < (24 if fine else 16):
         return report
     report['trace_state'] = 'no_evidence'
-    min_gap = max(.0125*typical, 3*fine_step) if fine else .025*typical
     for groups in ((2,) if fine else (4, 3, 2)):
+        min_gap = max(fine_gap*typical, 3*fine_step) if fine else (dual if groups == 2 else multiple)*typical
         if np.ptp(center) < (groups-1)*min_gap:
             continue
         minimum = max(6 if fine else 3, int(np.ceil((.20 if groups == 2 else .10)*n)))

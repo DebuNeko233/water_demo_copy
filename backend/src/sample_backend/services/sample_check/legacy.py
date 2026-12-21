@@ -55,7 +55,7 @@ def review(pipe, first, cfg):
     if row['quality'] == 'ok' and row['hit'] is False:
         # 同一旧录制的峰高可上下移动。触轨不足 1% 且常规检查通过时，仍按侧边复核。
         lo, hi = np.percentile(x[gate], [1, 99])
-        row = side_features([b for b in blocks if b[2].any()], (STEP, STEP), row, lo, hi,
+        row = side_features([b for b in blocks if b[2].any()], (STEP, STEP), {k: row[k] for k in ('base', 'height', 'beam_rail')}, lo, hi, cfg,
                             quality='legacy_sides')
     elif row['quality'] != 'top_clipped':
         return MISSING.copy()

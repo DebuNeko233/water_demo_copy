@@ -59,43 +59,48 @@ def protrusion(pairs, cfg):
 
 
 def shifted_inner(levels, cfg):
-    """外伸票不足时，检查各高度窄轮廓是否相对稳定的宽轮廓整体偏向同一侧。"""
+    """独立检查窄轮廓的持续偏移，不受外伸检测开关影响。"""
     offsets = []
     for pairs in levels:
         if len(pairs) < 16:
-            return False
+            return None
         c, w = np.asarray(pairs, dtype=float).T
         wide = np.percentile(w, 85)
         inner = c[(w >= 0.35 * wide) & (w <= 0.75 * wide)]
         outer = c[(w >= 0.90 * wide) & (w <= 1.10 * wide)]
         if min(len(inner), len(outer)) < 8:
-            return False
+            return None
         center = np.median(outer)
         if np.percentile(np.abs(outer - center), 80) > 0.03 * wide:
-            return False
-        delta = inner - center
+            return None
+        delta = (inner - center) * 100 / wide
         offset = np.median(delta)
-        limit = max(0.08, 3 * cfg.protrusion / 100) * wide
-        if np.mean(np.sign(offset) * delta >= limit) < 0.80:
-            return False
+        if np.mean(np.sign(offset) * delta >= cfg.inner_shift) < 0.80:
+            return 0.
         offsets.append(offset)
-    return bool(np.ptp(offsets) <= 0.20 * np.min(np.abs(offsets)))
+    if np.ptp(offsets) > 0.20 * np.min(np.abs(offsets)):
+        return 0.
+    return float(np.min(np.abs(offsets)))
 
 
 def nesting(levels, cfg):
-    scores = [protrusion(p, cfg) for p in levels]
+    scores = [protrusion(p, cfg) for p in levels] if cfg.enabled('protrusion') else []
     supported = sorted((x for x in scores if x is not None), reverse=True)
     score = supported[1] if len(supported) >= 2 else None
-    threshold = cfg.nesting / 100
-    shifted = score is not None and threshold / 2 <= score < threshold and shifted_inner(levels, cfg)
-    return {
-        'nest30': scores[0],
-        'nest50': scores[1],
-        'nest70': scores[2],
-        'nest_score': score,
-        'inner_shift_hit': shifted,
-        'nest_hit': shifted or (score is not None and score >= threshold),
-    }
+    out = {}
+    extended = False
+    if cfg.enabled('protrusion'):
+        out.update(nest30=scores[0], nest50=scores[1], nest70=scores[2], nest_score=score)
+        if score is not None:
+            extended = cfg.report(out, 'protrusion', score * 100, limit=cfg.nesting)
+    moved = False
+    if cfg.enabled('inner_shift'):
+        offset = shifted_inner(levels, cfg)
+        if offset is not None:
+            moved = cfg.report(out, 'inner_shift', offset)
+        out['inner_shift_hit'] = moved
+    out['nest_hit'] = extended or moved
+    return out
 
 
 class Stability:
@@ -114,9 +119,9 @@ class Stability:
         base, height, span, slope = previous
         limit = max(self.limits.base_drop * max(height, current[1]) / 100, 3 * step)
         return (
-            abs(current[0] - base) < limit
-            and abs(current[2] / span - 1) < self.limits.scan_span / 100
-            and (not slope or not current[3] or abs(current[3] / slope - 1) < self.limits.scan_speed / 100)
+            (not self.limits.decides('base_drop') or abs(current[0] - base) < limit)
+            and (not self.limits.decides('scan_span') or abs(current[2] / span - 1) < self.limits.scan_span / 100)
+            and (not self.limits.decides('scan_speed') or not slope or not current[3] or abs(current[3] / slope - 1) < self.limits.scan_speed / 100)
         )
 
     def check(self, row, phase, hit):
@@ -143,14 +148,20 @@ class Stability:
         speed = abs(value[3] / slope - 1) if value[3] and slope else None
         error = abs(value[2] / span - 1)
         limit = max(self.limits.base_drop * height / 100, 3 * row.get('adc_step', 0))
-        alarm = bool(
-            delta >= limit
-            or error >= self.limits.scan_span / 100
-            or (speed is not None and speed >= self.limits.scan_speed / 100)
-        )
-        row.update(
-            drop_v=delta, drop_limit_v=limit, span_change=error, speed_change=speed, stability_hit=alarm
-        )
+        cfg = self.limits
+        flags = []
+        if cfg.enabled('base_drop'):
+            row.update(drop_v=delta, drop_limit_v=limit)
+            flags.append(cfg.report(row, 'base_drop', delta, limit=limit))
+        if cfg.enabled('scan_span'):
+            row['span_change'] = error
+            flags.append(cfg.report(row, 'scan_span', error * 100))
+        if cfg.enabled('scan_speed') and speed is not None:
+            row['speed_change'] = speed
+            flags.append(cfg.report(row, 'scan_speed', speed * 100))
+        if cfg.enabled('top_shift'):
+            flags.append(cfg.report(row, 'top_shift', abs(value[1] / height - 1) * 100))
+        alarm = row['stability_hit'] = any(flags)
         if hit or alarm:
             self.recent.clear()
         else:
@@ -158,7 +169,8 @@ class Stability:
             if len(self.recent) == 3:
                 new = self.combine(self.recent)
                 # 基线只允许在持续上移时重新建立，防止小步下漂被吸收。
-                if min(v[0] for v in self.recent) > base + limit:
+                anchor_limit = limit if cfg.decides('base_drop') else max(.08 * height, 3 * row.get('adc_step', 0))
+                if min(v[0] for v in self.recent) > base + anchor_limit:
                     base, height = new[:2]
                 self.anchor = (base, height, span, slope or new[3])
         return bool(hit or alarm)

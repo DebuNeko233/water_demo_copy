@@ -23,6 +23,30 @@ function feature(level: number | null, tone: Tone, source: string): Feature {
   }
 }
 
+const regionChecks = [
+  ['left_expansion'], ['right_expansion'],
+  ...Array(2).fill(['dispersion','inner_cross','protrusion','inner_shift','flank']),
+  ...Array(2).fill(['depression','notch','imbalance','top_shift']),
+  ['base_drop','base_noise']
+] as string[][]
+
+function sampleFeature(raw:NonNullable<WaveResult['raw_check']>, index:number) {
+  const candidates=regionChecks[index].flatMap(key=>{
+    const item=raw.checks?.[key]
+    if (!item || item.mode==='off') return []
+    const level=key==='dispersion' ? raw.side_levels?.[index-2]
+      : key==='inner_cross' ? raw.cross_levels?.[index-2] : item.level
+    if (level==null || !Number.isFinite(level)) return []
+    const hit=item.hit && level>=1
+    const alarm=hit && item.mode==='decide' && raw.status==='NG' && raw.hit
+    const tone:Tone=alarm?'bad':hit?'observed':'normal'
+    return [{level,tone,title:item.title,priority:alarm?2:hit?1:0}]
+  })
+  // 优先呈现实际判定命中，其次是观察命中。同级取最大的归一化读数。
+  const best=candidates.sort((a,b)=>b.priority-a.priority || b.level-a.level)[0]
+  return best ? feature(best.level,best.tone,best.title+' / 阈值') : feature(null,'normal','未检测')
+}
+
 export function regionFeatures(result?: WaveResult | null, settings?: WaveSettings | null): Feature[] {
   return Array.from({length: 7}, (_, i) => {
     const n = i + 1
@@ -31,6 +55,7 @@ export function regionFeatures(result?: WaveResult | null, settings?: WaveSettin
     const key = n <= 2 ? 'expansion' : n <= 6 ? 'contour' : 'baseline'
     const report = r.role_detection ? r.algorithms?.[key] : undefined
     const raw = r.raw_check?.mode === 'decide' ? r.raw_check : undefined
+    if (raw?.checks) return sampleFeature(raw,i)
     const invalid = r.invalid_regions.includes(n) || report?.invalid?.includes(n)
     const hit = r.bad_regions.includes(n) || (n === 7 && r.baseline_bad) || report?.hits.includes(n)
     const tone: Tone = hit ? (raw || report?.mode === 'observe' ? 'observed' : 'bad')
@@ -81,6 +106,10 @@ export function regionFeatures(result?: WaveResult | null, settings?: WaveSettin
 export function rawHitLabel(raw: NonNullable<WaveResult['raw_check']>) {
   if (raw.hit === false && raw.status === 'NG') return '等待恢复'
   if (!raw.hit) return ''
+  if (raw.checks) {
+    const active=Object.values(raw.checks).filter(c=>c.mode==='decide' && c.hit)
+    if (active.length) return active.map(c=>c.title).join(' · ')
+  }
   const labels = []
   if (raw.center_hit) labels.push('轮廓中心分散')
   else if (raw.outer_hit) labels.push('双侧外扩')

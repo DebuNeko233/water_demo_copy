@@ -11,7 +11,7 @@ export function waveformCSV(records: WaveResult[]): string {
     'depression','notch','imbalance','flank','multi_hit','nest_score','drop_v','span_change','speed_change',
     'inner_shift_hit','fine_gap_v','inferred_blocks','beam_rail','base','n30','n50','n70',
     'center_spread30','center_spread50','center_spread70','center_hit','left_blocks','right_blocks',
-    'outer_hit','sparse'] as const
+    'outer_hit','sparse','core_sections'] as const
   const raw = records.some(x=>x.raw_check)
   const flagged = records.some(x=>x.continuity_unverified)
   const columns = ['frame', 'time_s', 'status', ...[1,2,3,4,5,6].map(n=>'entropy_'+n),
@@ -29,7 +29,7 @@ export function waveformCSV(records: WaveResult[]): string {
       return Array.isArray(value) ? value.join(';') : value ?? ''
     }),
     ...(raw?[x.raw_check?.mode??'',...rawFields.map(k =>
-      (x.raw_check?.windows??[]).map(w=>w[k]??'').join(';'))]:[]),
+      (x.raw_check?.windows??[]).map(w=>k==='core_sections'?w.core_sections?.join('/')??'':w[k]??'').join(';'))]:[]),
     ...(flagged?[x.continuity_unverified??false]:[])
   ].join(','))].join('\r\n')
 }
