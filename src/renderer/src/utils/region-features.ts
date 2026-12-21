@@ -1,0 +1,87 @@
+import type { WaveResult, WaveSettings } from '../services/waveform-video'
+
+type Tone = 'normal' | 'bad' | 'observed' | 'invalid'
+interface Feature {
+  text: string
+  tone: Tone
+  title: string
+  level: number | null
+}
+
+function ratio(value: number | null | undefined, limit: number) {
+  return value != null && Number.isFinite(value) && limit > 0 ? value / limit : null
+}
+
+// 只做显示换算。是否命中取自后端，避免四舍五入、严格大于和跨过整个基线框造成误判。
+function feature(level: number | null, tone: Tone, source: string): Feature {
+  const state = { normal: '', bad: ' · 判定命中', observed: ' · 观察命中', invalid: ' · 数据不足' }
+  return {
+    level,
+    text: level == null ? '--' : level.toFixed(2),
+    tone,
+    title: source + state[tone],
+  }
+}
+
+export function regionFeatures(result?: WaveResult | null, settings?: WaveSettings | null): Feature[] {
+  return Array.from({length: 7}, (_, i) => {
+    const n = i + 1
+    const r = result
+    if (!r || !settings || r.status === 'PAUSED') return feature(null, 'normal', '未检测')
+    const key = n <= 2 ? 'expansion' : n <= 6 ? 'contour' : 'baseline'
+    const report = r.role_detection ? r.algorithms?.[key] : undefined
+    const raw = r.raw_check?.mode === 'decide' ? r.raw_check : undefined
+    const invalid = r.invalid_regions.includes(n) || report?.invalid?.includes(n)
+    const hit = r.bad_regions.includes(n) || (n === 7 && r.baseline_bad) || report?.hits.includes(n)
+    const tone: Tone = hit ? (raw || report?.mode === 'observe' ? 'observed' : 'bad')
+      : invalid ? 'invalid' : 'normal'
+
+    if (n === 7) {
+      // 原始主判定使用本片基准和采样量化步长确定的实际下移限值。
+      if (raw) {
+        if (!raw.drop_limit_v || raw.drop_v == null) return feature(null, 'normal', '暂无基线下移量')
+        const level = ratio(raw.drop_v, raw.drop_limit_v)
+        const active = raw.hit && level != null && level >= 1
+        return feature(level, active ? (raw.status === 'NG' ? 'bad' : 'observed') : 'normal', '基线下移 / 下移限值')
+      }
+      return feature(ratio(r.baseline_pixels, settings.baseline_min_pixels), tone, '基线入侵量 / 入侵阈值')
+    }
+
+    if (!r.role_detection) {
+      const value = r.entropy[i]
+      const range = settings.entropy_ranges[i]
+      if (value == null || !range) return feature(null, tone, '缺少熵值或参考范围')
+      const [lo, hi] = range
+      return feature(ratio(Math.abs(2 * value - lo - hi), hi - lo), tone, '熵值偏离中心的幅度 / 参考半宽')
+    }
+    if (report?.mode === 'off' || (!report && settings.algorithm_modes[key] === 'off')) {
+      return feature(null, 'normal', '已停用')
+    }
+    const score = r.role_scores[i]
+    if (n <= 2) return feature(ratio(score, settings.expansion_min_pixels), tone, '外扩量 / 外扩阈值')
+
+    // 无参考时使用判据已有的 60% 轮廓覆盖下限，不给左右区域分摊全局异常。
+    if (score == null && report?.reason === 'REFERENCE_REQUIRED') {
+      const coverage = r.role_features?.coverage[i-2]
+      if (coverage != null && r.pixel_counts.some(count => count > 0)) {
+        return feature(ratio(1 - coverage, 0.4), tone, '轮廓缺失比例 / 允许缺失比例')
+      }
+    }
+    const limit = n <= 4 ? settings.side_error_px : settings.top_error_px
+    return feature(ratio(score, limit), tone, n <= 4 ? '侧边偏差 / 侧边阈值' : '顶端偏差 / 顶端阈值')
+  })
+}
+
+export function rawHitLabel(raw: NonNullable<WaveResult['raw_check']>) {
+  if (raw.hit === false && raw.status === 'NG') return '等待恢复'
+  if (!raw.hit) return ''
+  const labels = []
+  if (raw.multi_hit) labels.push('交叉')
+  if (raw.shape_hit) labels.push('轮廓异常')
+  if (raw.nest_hit) labels.push(raw.inner_shift_hit ? '内轨偏移' : '内轨外伸')
+  if (raw.stability_hit) {
+    if (raw.drop_limit_v && raw.drop_v != null && raw.drop_v >= raw.drop_limit_v) labels.push('基线下移')
+    else labels.push('扫描偏差')
+  }
+  return labels.join(' · ')
+}

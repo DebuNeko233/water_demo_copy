@@ -62,6 +62,8 @@ test('signed-out startup shows the monitor with disabled controls and no login o
   const Monitor = (await vite.ssrLoadModule('/src/renderer/src/WaveformMonitor.vue')).default
   const html = await renderToString(h(Monitor))
   assert.match(html, /class="panel-title"[^>]*>检测画面/)
+  assert.match(html, /分区检测特征向量/)
+  assert.doesNotMatch(html.replace(/<[^>]*>/g,''), /分区检测指标|分区熵值| px| FPS|-- s|-5 s/)
   assert.match(html, /class="role-switch"[^>]*aria-label="登录"/)
   assert.doesNotMatch(html, /<dialog|系统设置|操作记录|异常记录|导出结果|区域标定|<input/)
   assert.match(html, /<button [^>]*disabled[^>]*>开始检测<\/button>/)
@@ -104,17 +106,18 @@ test('collapsed trace hint keeps the gap visible and reserves evidence for revie
     trace_count:636,trace_confidence:'high',trace_shares:[.5,.5],trace_begin_s:4,
     trace_end_s:4.5,trace_switches:151,trace_repeats:3
   },{hits:[{key:'expansion',title:'外扩 · 区域 1 / 2'}]})
+  assert.doesNotMatch(html.replace(/<[^>]*>/g,''), /mV|a\.u\.|原单位|%|4\.50 s|151 次|3\/3 段/)
   const [summary,body]=html.split('</summary>')
-  assert.match(summary,/交叉.*间距.*266 mV.*诊断明细/s)
+  assert.match(summary,/交叉.*间距.*266.*诊断明细/s)
   assert.doesNotMatch(summary,/观察命中|置信度|切换|复现|<table| open[ >]|NG/)
-  for (const value of ['外扩','636 条轮廓','置信度高','-100','166','50.0%','4.00–4.50 s','151 次','3/3 段']) assert.ok(body.includes(value),value)
+  for (const value of ['外扩','轮廓 636','置信度高','-100','166','50.0','4.00–4.50','切换 151','复现 3/3']) assert.ok(body.includes(value),value)
 })
 
-test('multi-group review uses the closest pair and respects signal units and missing evidence',async()=>{
+test('multi-group review uses the closest pair and preserves signal scaling and missing evidence',async()=>{
   const signal={trace_state:'candidate',trace_groups:3,trace_gaps:[.266,.121]}
-  assert.match(await diagnostic(signal),/三重交叉.*最小间距.*121 mV/s)
-  assert.match(await diagnostic(signal,{source:'live_demo'}),/0.121 a.u./)
-  assert.match(await diagnostic(signal,{collector:false}),/0.121 原单位/)
+  assert.match(await diagnostic(signal),/三重交叉.*最小间距.*121/s)
+  assert.match(await diagnostic(signal,{source:'live_demo'}),/0\.121/)
+  assert.match(await diagnostic(signal,{collector:false}),/0\.121/)
   assert.doesNotMatch(await diagnostic({trace_state:'no_evidence',trace_gap:.266}),/交叉|间距|<table/)
   assert.doesNotMatch(await diagnostic({trace_state:'candidate',trace_groups:2}),/undefined|NaN|间距/)
 })
@@ -125,4 +128,53 @@ test('crossing labels follow the number of centers when the count is absent', as
     const label = html.match(/<strong class="trace-title"[^>]*>(.*?)<\/strong>/s)?.[1]
     assert.equal(label?.replace(/<[^>]*>/g, '').trim(), title)
   }
+})
+
+const features = () => vite.ssrLoadModule('/src/renderer/src/utils/region-features.ts')
+const limits = { expansion_min_pixels:100, side_error_px:2, top_error_px:4, baseline_min_pixels:10, algorithm_modes:{} }
+const regions = {
+  status:'NG', role_detection:true, role_scores:[20,100,2,4,0,1],
+  bad_regions:[2,4], invalid_regions:[], baseline_pixels:5,
+  pixel_counts:[0,100,200,300,400,500]
+}
+
+test('feature vector uses per-zone thresholds and backend hits, including strict equality',async()=>{
+  const {regionFeatures}=await features()
+  const v=regionFeatures(regions,limits)
+  assert.deepEqual(v.map(f=>f.text),['0.20','1.00','1.00','2.00','0.00','0.25','0.50'])
+  assert.deepEqual(v.map(f=>f.tone),['normal','bad','normal','bad','normal','normal','normal'])
+  assert.equal(regionFeatures({...regions,baseline_pixels:0,baseline_bad:true},limits)[6].tone,'bad')
+  assert.ok(regionFeatures(null,limits).every(f=>f.text==='--'))
+  assert.equal(regionFeatures(regions,{...limits,side_error_px:0})[2].text,'--')
+  assert.ok(regionFeatures({...regions,status:'PAUSED'},limits).every(f=>f.level===null))
+})
+
+test('raw decision keeps observed zones separate from baseline and global alarms',async()=>{
+  const {regionFeatures,rawHitLabel}=await features()
+  const raw={mode:'decide',status:'NG',hit:true,stability_hit:true,drop_v:.18,drop_limit_v:.12}
+  const sample={...regions,bad_regions:[],raw_check:raw,
+    algorithms:{expansion:{mode:'observe',hits:[2]},contour:{mode:'observe',reason:'REFERENCE_REQUIRED',hits:[]}},
+    role_features:{coverage:[.8,.6,1,.9]},role_scores:[20,100,null,null,null,null]}
+  const v=regionFeatures(sample,limits)
+  assert.equal(v[1].tone,'observed')
+  assert.deepEqual(v.slice(2,6).map(f=>f.text),['0.50','1.00','0.00','0.25'])
+  assert.equal(v[6].text,'1.50')
+  assert.equal(v[6].tone,'bad')
+  assert.equal(rawHitLabel(raw),'基线下移')
+  const crossing={mode:'decide',status:'NG',hit:true,multi_hit:true}
+  assert.equal(rawHitLabel(crossing),'交叉')
+  assert.equal(rawHitLabel({...crossing,hit:false}),'等待恢复')
+  const globalHit=regionFeatures({...sample,baseline_pixels:1058,raw_check:crossing},limits)
+  assert.ok(globalHit.every(f=>f.tone!=='bad'))
+  assert.equal(globalHit[6].text,'--')
+  const signal={trace_state:'candidate',trace_groups:2,trace_gap:.266}
+  assert.match(await diagnostic(signal,{crossingAlarm:true}),/signal-summary crossing/)
+  assert.doesNotMatch(await diagnostic(signal),/signal-summary crossing/)
+})
+
+test('entropy ranges respect both limits and leave absent data blank',async()=>{
+  const {regionFeatures}=await features()
+  const sample={...regions,role_detection:false,entropy:[.25,.5,.75,1,null,.1]}
+  const v=regionFeatures(sample,{...limits,entropy_ranges:Array(5).fill([.25,.75])})
+  assert.deepEqual(v.slice(0,6).map(f=>f.text),['1.00','0.00','1.00','2.00','--','--'])
 })

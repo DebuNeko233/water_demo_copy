@@ -37,6 +37,10 @@ interface SampleWindow {
   inner_shift_hit?: boolean
   fine_gap_v?: number
   drop_v?: number
+  drop_limit_v?: number
+  shape_hit?: boolean
+  nest_hit?: boolean
+  stability_hit?: boolean
   span_change?: number
   speed_change?: number
   multi_hit?: boolean
@@ -139,7 +143,7 @@ export interface WaveResult extends WaveHistory {
   archive_disabled?: boolean
   acquisition?: AcquisitionStatus
   triggered_algorithms?: string[]
-  algorithms?: Record<string,{triggered: boolean; mode: AlgorithmMode; hits: number[]; reason: string; scores: (number|null)[]}>
+  algorithms?: Record<string,{triggered: boolean; mode: AlgorithmMode; hits: number[]; invalid?: number[]; reason: string; scores: (number|null)[]}>
   signal?: SignalSummary
   tracked_bounds?: [number, number] | null
   active_layout?: WaveLayout | null

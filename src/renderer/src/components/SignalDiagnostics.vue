@@ -7,6 +7,7 @@ const props = defineProps<{
   signal?: SignalSummary
   source: VideoSourceKind
   collector?: boolean
+  crossingAlarm?: boolean
   hits: { key: string; title: string }[]
 }>()
 const grades = {high:'高',medium:'中',low:'低'}
@@ -18,14 +19,12 @@ const traceTitle = computed(() => {
   if (!Number.isInteger(count) || count < 3) return '多重交叉'
   return `${'零一二三四五六七八九'[count] ?? count}重交叉`
 })
-// CSV 可能没有物理单位，只有确认以伏特采集的信号才换算为毫伏。
-const unit = computed(() => {
-  if (props.source==='demo' || props.source==='live_demo') return 'a.u.'
-  return props.source==='hantek' || props.collector ? 'mV' : '原单位'
-})
+// 沿用原来的采集数值精度，模拟和普通 CSV 保留原始刻度。
+const measured = computed(() => props.source==='hantek' ||
+  (props.collector && props.source!=='demo' && props.source!=='live_demo'))
 function value(n?: number | null) {
   if (n==null || !Number.isFinite(n)) return '—'
-  return unit.value==='mV' ? (1000*n).toFixed(0) : n.toFixed(3)
+  return measured.value ? (1000*n).toFixed(0) : n.toFixed(3)
 }
 const gap = computed(() => {
   const s = candidate.value
@@ -36,16 +35,16 @@ const gap = computed(() => {
 </script>
 
 <template>
-  <details class="signal-summary">
+  <details class="signal-summary" :class="{crossing:crossingAlarm}">
     <summary>
       <template v-if="candidate">
         <strong class="trace-title">
           <svg viewBox="0 0 20 18" aria-hidden="true"><path d="M1 15h1c2 0 2-12 5-12h2c3 0 3 12 5 12h1M5 15h1c2 0 2-12 5-12h2c3 0 3 12 5 12h1"/></svg>
           {{traceTitle}}
         </strong>
-        <span v-if="gap!=null" class="gap">{{groups>2?'最小间距':'间距'}} <b>{{value(gap)}} {{unit}}</b></span>
+        <span v-if="gap!=null" class="gap">{{groups>2?'最小间距':'间距'}} <b>{{value(gap)}}</b></span>
       </template>
-      <span v-else-if="hits.length" class="hit">{{hits.length===1 ? '观察 · '+hits[0].title : hits.length+' 项观察命中'}}</span>
+      <span v-else-if="hits.length" class="hit">{{hits.length===1 ? '观察 · '+hits[0].title : '观察命中 '+hits.length}}</span>
       <span class="toggle" :class="{end:candidate || hits.length}">
         诊断明细
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
@@ -57,18 +56,18 @@ const gap = computed(() => {
       </template>
       <section v-if="candidate">
         <div class="line">
-          <span>半高分组 · {{candidate.trace_count ?? '—'}} 条轮廓</span>
+          <span>半高分组 · 轮廓 {{candidate.trace_count ?? '—'}}</span>
           <span v-if="candidate.trace_confidence">置信度{{grades[candidate.trace_confidence]}}</span>
         </div>
         <table v-if="candidate.trace_centers?.length" aria-label="半高轨迹分组">
-          <thead><tr><th>中心 ({{unit}})</th><th>占比</th><th>相邻间距 ({{unit}})</th></tr></thead>
+          <thead><tr><th>中心</th><th>占比</th><th>相邻间距</th></tr></thead>
           <tbody>
             <tr v-for="(center,i) in candidate.trace_centers" :key="i">
               <td>{{value(center)}}</td>
               <td>
                 <template v-if="candidate.trace_shares?.[i]!=null">
                   <span class="bar" aria-hidden="true"><i :style="{width:100*candidate.trace_shares[i]+'%'}"/></span>
-                  {{(100*candidate.trace_shares[i]).toFixed(1)}}%
+                  {{(100*candidate.trace_shares[i]).toFixed(1)}}
                 </template>
                 <template v-else>—</template>
               </td>
@@ -77,9 +76,9 @@ const gap = computed(() => {
           </tbody>
         </table>
         <div class="line muted">
-          <span v-if="candidate.trace_begin_s!=null && candidate.trace_end_s!=null">{{candidate.trace_begin_s.toFixed(2)}}–{{candidate.trace_end_s.toFixed(2)}} s</span>
-          <span v-if="candidate.trace_switches!=null">切换 {{candidate.trace_switches}} 次</span>
-          <span v-if="candidate.trace_repeats!=null">复现 {{candidate.trace_repeats}}/3 段</span>
+          <span v-if="candidate.trace_begin_s!=null && candidate.trace_end_s!=null">{{candidate.trace_begin_s.toFixed(2)}}–{{candidate.trace_end_s.toFixed(2)}}</span>
+          <span v-if="candidate.trace_switches!=null">切换 {{candidate.trace_switches}}</span>
+          <span v-if="candidate.trace_repeats!=null">复现 {{candidate.trace_repeats}}/3</span>
         </div>
       </section>
       <slot/>
@@ -95,6 +94,7 @@ summary::-webkit-details-marker{display:none}
 summary:focus-visible{outline:2px solid #56caff;outline-offset:-1px}
 svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .trace-title,.hit{color:#f2c478}
+.crossing .trace-title,.crossing .gap b{color:#ff9198}
 .trace-title{gap:6px;font-size:13px}
 .trace-title svg{width:19px;stroke-width:1.35}
 .gap,.muted,th{color:#9ab4c9}
