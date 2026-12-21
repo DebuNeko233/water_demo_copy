@@ -87,3 +87,15 @@ export function rawHitLabel(raw: NonNullable<WaveResult['raw_check']>) {
   }
   return labels.join(' · ')
 }
+
+export function isSideCheck(raw: WaveResult['raw_check']) {
+  return raw?.quality === 'top_clipped' || raw?.quality === 'legacy_sides'
+}
+
+export function sideLabel(raw: NonNullable<WaveResult['raw_check']>) {
+  if (raw.status === 'OK') return '仅判断侧边'
+  const prefix = raw.quality === 'top_clipped' ? '削顶 · ' : ''
+  if (raw.hit) return prefix + rawHitLabel(raw) + (raw.phase === 'confirming' ? ' · 正在确认' : '')
+  if (raw.status === 'WARMUP') return '侧边确认中'
+  return prefix + (raw.sparse ? '轮廓不足' : '侧边证据不足')
+}

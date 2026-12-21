@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .incident_store import now
+from .sample_check.clipped import SIDE_QUALITIES
 
 
 CONTEXT = .25
@@ -153,6 +154,10 @@ class IncidentCapture:
             self.last = result['time_s']
             # 硬件稀疏触发正在积累第二秒，既有报警等待完整窗再决定是否结束。
             if raw and raw.get('phase') == 'filling' and not raw.get('windows') and cap.continuity_unverified:
+                return
+            # 报警后的首个稳定侧边窗还在确认，等下一窗区分恢复和中断。
+            if (self.in_ng and raw and status == 'WARMUP' and raw.get('quality') in SIDE_QUALITIES
+                    and raw.get('hit') is False):
                 return
             if status != 'NG':
                 self._end('recovered' if status == 'OK' else 'interrupted')

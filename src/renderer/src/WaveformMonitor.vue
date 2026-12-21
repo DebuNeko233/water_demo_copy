@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { regionFeatures, rawHitLabel } from './utils/region-features'
+import { regionFeatures, rawHitLabel, isSideCheck, sideLabel } from './utils/region-features'
 import WaveScope from './components/WaveScope.vue'
 import SignalDiagnostics from './components/SignalDiagnostics.vue'
 import { shallowRef } from 'vue'
@@ -157,10 +157,7 @@ const rawLabel=computed(()=>{
   if(c.phase==='timeout')return 'NG · 换片等待超时'
   if(c.phase==='standby')return '仅有基线，等待波形'
   if(c.phase==='filling')return '等待完整采样窗'
-  if(c.quality==='top_clipped'){
-    if(c.hit)return '削顶 · '+rawHitLabel(c)+(c.phase==='confirming'?' · 正在确认':'')
-    return c.sparse?'削顶 · 轮廓不足':'削顶 · 侧边未见异常'
-  }
+  if(isSideCheck(c))return sideLabel(c)
   if(c.status==='WARMUP')return '正在确认'
   if(c.status==='UNKNOWN'){
     if(c.phase==='invalid_scan')return '扫描幅度不足'
@@ -182,7 +179,7 @@ const reason=computed(()=>{
   if(r.reason==='ACQUISITION_GAP') return '采样中断，已重置连续计时'
   if(r.raw_check?.mode==='decide'){
     const c=r.raw_check
-    if(c.quality==='top_clipped')return rawLabel.value
+    if(isSideCheck(c))return rawLabel.value
     const label=rawHitLabel(c)
     if(c.phase==='confirming' && label)return label+' · 正在确认'
     if(c.phase==='measuring')return label || '原始波形判定'
@@ -630,6 +627,7 @@ function useNormalSamples(){
   if(recent.length<20||last.time_s-(recent[0]?.time_s??last.time_s)<1||recent.some(x=>!x.role_features||x.role_features.coverage.some(v=>v<.6))){
     message.value='需要最近至少 20 帧且跨越 1 秒的有效波形数据';return
   }
+  if(recent.some(x=>isSideCheck(x.raw_check))){message.value='侧边判定不能用于建立完整波形参考';return}
   if(recent.some(x=>x.baseline_bad)){message.value='近期波形越过区域7，不能建立正常参考';return}
   if(recent.some(x=>x.role_features!.expansion_pixels.some(v=>v>=draft.value!.settings.expansion_min_pixels))){
     message.value='正常轨迹进入了 1/2 扩展区，请把两区内边界放到正常侧边之外，再重新采样';return
@@ -800,8 +798,8 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
             :signal="result?.signal" :source="source.kind" :collector="result?.continuity_unverified" :hits="observationHits">
             <template v-if="result?.raw_check">
               <div>原始波形 · {{rawLabel}}</div>
-              <template v-if="result.raw_check.quality==='top_clipped'">
-                <div>削顶占比 {{fmt(result.raw_check.beam_rail,3)}} · 可比轮廓 {{result.raw_check.n50}}</div>
+              <template v-if="isSideCheck(result.raw_check)">
+                <div>触轨占比 {{fmt(result.raw_check.beam_rail,3)}} · 可比轮廓 {{result.raw_check.n50}}</div>
                 <div v-if="result.raw_check.left_blocks!=null">外扩块数 · 左 {{result.raw_check.left_blocks}} · 右 {{result.raw_check.right_blocks}}</div>
                 <div v-if="result.raw_check.center_spread50!=null">半高中心跨度比 {{fmt(result.raw_check.center_spread50,3)}}</div>
               </template>
@@ -816,7 +814,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
             </template>
             <div v-for="a in observing" :key="a.key">{{a.title}} · {{a.status}}</div>
             <template v-if="result?.signal">
-              <template v-if="result.raw_check?.quality!=='top_clipped' && ['insufficient','no_evidence'].includes(result.signal.trace_state)">
+              <template v-if="!isSideCheck(result.raw_check) && ['insufficient','no_evidence'].includes(result.signal.trace_state)">
                 <div>{{result.signal.trace_state==='insufficient'?'交叉 · 样本不足':'未见交叉'}}</div>
                 <div>{{fmt(result.signal.trace_begin_s,2)}}–{{fmt(result.signal.trace_end_s,2)}} · 可比轮廓 {{result.signal.trace_count}}</div>
               </template>

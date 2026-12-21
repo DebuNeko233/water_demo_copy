@@ -181,3 +181,16 @@ test('entropy ranges respect both limits and leave absent data blank',async()=>{
   const v=regionFeatures(sample,{...limits,entropy_ranges:Array(5).fill([.25,.75])})
   assert.deepEqual(v.slice(0,6).map(f=>f.text),['1.00','0.00','1.00','2.00','--','--'])
 })
+
+test('clipped verdict exposes its scope without masking pending or abnormal windows',async()=>{
+  const {isSideCheck,sideLabel}=await features()
+  const c={quality:'top_clipped',status:'OK',phase:'sides_ok',hit:false}
+  assert.ok(isSideCheck(c))
+  assert.ok(isSideCheck({quality:'legacy_sides'}))
+  assert.equal(isSideCheck({quality:'ok'}),false)
+  assert.equal(sideLabel(c),'仅判断侧边')
+  assert.equal(sideLabel({...c,quality:'legacy_sides'}),'仅判断侧边')
+  assert.equal(sideLabel({...c,phase:'confirming',status:'WARMUP'}),'侧边确认中')
+  assert.equal(sideLabel({...c,status:'UNKNOWN',hit:null,sparse:true}),'削顶 · 轮廓不足')
+  assert.equal(sideLabel({...c,status:'NG',phase:'measuring',hit:true,center_hit:true}),'削顶 · 轮廓中心分散')
+})

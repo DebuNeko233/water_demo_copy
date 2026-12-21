@@ -3,7 +3,7 @@
 import numpy as np
 
 from ..dual_trace import classify, contours
-from .clipped import clipped_features
+from .clipped import side_features
 from .shape import measurements, profile
 from .stability import nesting, rising_slopes
 
@@ -77,7 +77,7 @@ def evaluate(blocks, steps, cfg):
         # 幅高太小，截面滞回带会落在量化噪声或饱和带内。
         if height < 16 * steps[1]:
             return dict(out, quality='clipping')
-        return clipped_features(usable, steps, out, lo, hi)
+        return side_features(usable, steps, out, lo, hi)
     if height <= max(0.05, 3 * out['adc_step']) and out['spread98'] <= 2 * max(
         0.05, 3 * out['adc_step']
     ):

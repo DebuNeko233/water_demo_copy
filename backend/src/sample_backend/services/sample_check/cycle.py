@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 
+from .clipped import confirm_sides
 from .stability import Stability
 
 
@@ -17,12 +18,6 @@ class Cycle:
         if self.last is not None and self.last != row['start']:
             self.wait = 0
         self.last = row['stop']
-        if row['quality'] == 'top_clipped':
-            self.wait = 0
-            self.ref = None
-            if (row.get('center_hit') or row.get('outer_hit')) and row['hit'] is True:
-                return 'measuring', True
-            return 'invalid', None
         if row['quality'] not in ('ok', 'flat', 'few_contours', 'coverage') or 'scan_span' not in row:
             self.wait = 0
             return 'invalid', None
@@ -82,20 +77,28 @@ class Decisions:
     """按完整观测窗推进，预览帧、回放速度和七区时间参数不参与。"""
 
     def __init__(self, cfg):
+        self.cfg = cfg
         self.cycle = Cycle(cfg)
         self.tracker = Stability(cfg)
         self.confirm = Confirmation()
         self.since = None
-        self.clipped = False
+        self.last_clipped = None
 
     def push(self, row):
-        # 削顶只确认侧边异常。切换工况后不沿用另一种证据或历史报警。
-        clipped = row['quality'] == 'top_clipped'
-        if clipped != self.clipped:
-            self.clipped = clipped
-            self.tracker.reset()
-            self.confirm = Confirmation()
-            self.since = None
+        # 削顶期间不更新正常模板、换片计时或全波形确认历史。
+        if row['quality'] == 'top_clipped':
+            if self.last_clipped is None:
+                self.cycle = Cycle(self.cfg)
+                self.tracker.reset()
+                self.confirm = Confirmation()
+                self.since = None
+            checked = confirm_sides(row, self.last_clipped)
+            self.last_clipped = checked
+            self.since = (self.since or row['stop']) if checked['status'] == 'NG' else None
+            return dict(checked, baseline_s=0,
+                        abnormal_run_s=0 if self.since is None else row['stop'] - self.since)
+        if self.last_clipped is not None:
+            self.last_clipped = self.since = None
         phase, hit = self.cycle.classify(row)
         hit = self.tracker.check(row, phase, hit)
         if row.get('stability_hit') and self.tracker.anchor:

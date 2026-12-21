@@ -107,7 +107,8 @@ def test_only_pool_clipped_with_clipped(monkeypatch):
     (125, .09, ['WARMUP', 'NG']),
     (250, .20, ['WARMUP', 'NG']),
     (250, .09, ['UNKNOWN', 'UNKNOWN']),
-    (125, 0., ['UNKNOWN', 'UNKNOWN']),
+    (125, 0., ['WARMUP', 'OK']),
+    (250, 0., ['UNKNOWN', 'UNKNOWN']),
 ])
 def test_clipped_sparse_crossings(interval_ms, shift, expected):
     # 单块只含一条完整振幅削顶的轨迹。相邻块的中心交替漂移。

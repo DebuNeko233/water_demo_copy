@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from sample_backend.services.incident_capture import IncidentCapture
 from sample_backend.services.sample_check import legacy
 from sample_backend.services.sample_check.cycle import Decisions
 from sample_backend.services.sample_check.metrics import evaluate
@@ -25,7 +26,7 @@ def check(blocks):
     return evaluate(blocks, (STEP, STEP), CFG)
 
 
-def test_only_positive_evidence_and_fresh_confirmation():
+def test_clipped_and_full_waveforms_have_separate_confirmation():
     single = check([sweep()] * 24)
     assert single['quality'] == 'top_clipped' and single['hit'] is None and not single['sparse']
     assert single['n50'] == 24 and single['center_spread50'] == 0
@@ -36,7 +37,7 @@ def test_only_positive_evidence_and_fresh_confirmation():
     normal = dict(quality='ok', hit=False, height=2., scan_span=3., base=.3)
     rows = [dec.push(dict(r, start=i, stop=i+1)) for i, r in
             enumerate([normal, normal, split, split, single, normal, normal])]
-    assert [r['status'] for r in rows] == ['WARMUP', 'OK', 'WARMUP', 'NG', 'UNKNOWN', 'WARMUP', 'OK']
+    assert [r['status'] for r in rows] == ['WARMUP', 'OK', 'WARMUP', 'NG', 'WARMUP', 'WARMUP', 'OK']
     assert rows[5]['status'] == 'WARMUP' and 'drop_v' not in rows[5]
 
 
@@ -87,9 +88,9 @@ def test_partial_edges_require_gate_and_both_sides_repeated():
     assert check([fragment(-1, False), fragment(1, False)] * 4)['hit'] is None
 
 
-def legacy_pipe():
+def legacy_pipe(shift=.27):
     axes = []
-    for offset in [-.27, .27] * 96:
+    for offset in [-shift, shift] * 96:
         x, y, _ = sweep(offset, legacy.BLOCK)
         axes.append(np.column_stack((x, y)))
     samples = np.rint(np.concatenate(axes) / STEP).astype('f4') * STEP
@@ -133,3 +134,69 @@ def test_missing_index_does_not_guess_on_other_formats_or_continuous_data():
     assert not legacy.matches_grid(np.zeros_like(x), np.ones_like(x))
     short = np.tile(np.rint(np.linspace(-90, 90, legacy.BLOCK // 2)) * STEP, (96, 2))
     assert not legacy.matches_grid(short, short)
+
+
+def test_confirm_stable_sides_without_learning_a_reference():
+    dec = Decisions(CFG)
+    stable = check([sweep()] * 24)
+    moved = check([sweep(.32)] * 24)
+    few = check([sweep()] * 12)
+    split = check([sweep(-.24), sweep(.24)] * 12)
+    drifting = check([sweep(x) for x in np.linspace(-.3, .3, 32)])
+    windows = [stable, stable, moved, moved, few, stable, split, split, stable, stable, drifting]
+    results = [dec.push(dict(r, start=i, stop=i+1)) for i, r in enumerate(windows)]
+    assert [r['status'] for r in results] == [
+        'WARMUP', 'OK', 'WARMUP', 'OK', 'UNKNOWN', 'WARMUP', 'WARMUP', 'NG', 'WARMUP', 'OK', 'UNKNOWN'
+    ]
+    assert results[1]['phase'] == 'sides_ok' and results[1]['hit'] is False
+    assert dec.cycle.ref is None and dec.tracker.anchor is None
+    assert dec.push(dict(stable, start=11, stop=12))['status'] == 'WARMUP'
+    assert dec.push(dict(stable, start=13, stop=14))['status'] == 'WARMUP'
+
+
+def test_legacy_ok_is_scoped_and_repeated_frames_do_not_vote():
+    pipe = legacy_pipe(0.)
+    stream = SampleStream(CFG)
+
+    def one(start, end):
+        data = dict(algorithms={})
+        stream.apply(data, pipe, dict(start_index=start, samples=end-start, triggers=None), False)
+        return data
+
+    assert one(0, legacy.GROUP)['status'] == 'WARMUP'
+    assert one(legacy.GROUP, legacy.GROUP + 5)['status'] == 'WARMUP'
+    ok = one(legacy.GROUP + 5, pipe.hi)
+    assert ok['status'] == 'OK' and ok['reason'] == 'RAW_SIDES_OK'
+    assert ok['raw_check']['quality'] == 'top_clipped' and ok['raw_check']['inferred_blocks']
+    assert ok['triggered_algorithms'] == []
+    assert one(legacy.GROUP, pipe.hi)['status'] == 'WARMUP'
+
+
+def test_legacy_sides_continue_below_rail_threshold_and_reject_wrong_gain():
+    pipe = legacy_pipe(0.)
+    for block in pipe.blocks(legacy.GROUP, pipe.hi):
+        block[:, 1] = np.minimum(block[:, 1], 118 * STEP)
+    stream = SampleStream(CFG)
+    result = stream.feed(pipe, dict(start_index=0, samples=pipe.hi, triggers=None))
+    assert [r['quality'] for r in stream.finished] == ['top_clipped', 'legacy_sides']
+    assert result['status'] == 'OK' and result['phase'] == 'sides_ok'
+    for block in pipe.blocks(legacy.GROUP, pipe.hi):
+        block[:, 1] = np.floor(block[:, 1] / (2 * STEP)) * (2 * STEP)
+    rejected = stream.feed(pipe, dict(start_index=0, samples=pipe.hi, triggers=None))
+    assert rejected['quality'] == 'missing_index' and rejected['status'] == 'UNKNOWN'
+
+
+def test_only_confirmed_sides_close_alarm_as_recovered():
+    outcomes = []
+    store = SimpleNamespace(enabled=True, worker=True, finish=None,
+                            submit_followup=lambda fn, uid, reason, *_: outcomes.append(reason))
+    capture = IncidentCapture(store)
+    capture.active, capture.in_ng = 'example', True
+    dec = Decisions(CFG)
+    stable = check([sweep()] * 20)
+    for i in range(2):
+        raw = dec.push(dict(stable, start=i, stop=i + 1, mode='decide'))
+        result = dict(time_s=i + 1, status=raw['status'], raw_check=raw)
+        capture.observe(None, None, None, result, None, False)
+        assert capture.in_ng == (i == 0)
+    assert outcomes == ['recovered']

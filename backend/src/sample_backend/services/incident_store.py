@@ -40,7 +40,7 @@ def snapshot(detector, result):
     if result.get('raw_check',{}).get('mode') == 'decide':
         for rule in rules.values():
             rule['mode'] = 'observe'
-        rules['raw_check'] = dict(title='原始波形',mode='decide',version='3')
+        rules['raw_check'] = dict(title='原始波形',mode='decide',version='4')
     profile = dict(layout=asdict(detector.layout) if detector.layout else None, settings=settings, rules=rules)
     hits = [rules[key]['title'] for key in result['triggered_algorithms'] if key in rules]
     if not settings['role_detection']:

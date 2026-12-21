@@ -1,7 +1,8 @@
-"""无索引的旧 HT6004BX 录制。仅在块边界与 ADC 码值均吻合时复核削顶侧边。"""
+"""无索引的旧 HT6004BX 录制。仅在块边界与 ADC 码值均吻合时复核侧边。"""
 
 import numpy as np
 
+from .clipped import confirm_sides, side_features
 from .metrics import evaluate
 
 BLOCK = 4096
@@ -35,7 +36,11 @@ def matches_grid(x, y):
         return False
     for values in (x, y):
         code = values / STEP
-        if not np.all((code >= -128.001) & (code <= 127.001) & (np.abs(code - np.rint(code)) < 0.001)):
+        rounded = np.rint(code)
+        if not np.all((code >= -128.001) & (code <= 127.001) & (np.abs(code - rounded) < 0.001)):
+            return False
+        # 只有偶数码可能来自更大的量程，不能认作 500 mV/格。
+        if not np.any(rounded.astype(np.int16) & 1):
             return False
     return True
 
@@ -43,10 +48,16 @@ def matches_grid(x, y):
 def review(pipe, first, cfg):
     pieces = [pipe.gated(b) for b in pipe.blocks(first - pipe.base, first + GROUP - pipe.base)]
     x, y, gate = (np.concatenate(p).reshape(-1, BLOCK) for p in zip(*pieces))
-    if not matches_grid(x, y) or np.count_nonzero(gate & (y >= 126.5 * STEP)) < 0.01 * gate.sum():
+    if not matches_grid(x, y):
         return MISSING.copy()
-    row = evaluate(list(zip(x, y, gate)), (STEP, STEP), cfg)
-    if row['quality'] != 'top_clipped':
+    blocks = list(zip(x, y, gate))
+    row = evaluate(blocks, (STEP, STEP), cfg)
+    if row['quality'] == 'ok' and row['hit'] is False:
+        # 同一旧录制的峰高可上下移动。触轨不足 1% 且常规检查通过时，仍按侧边复核。
+        lo, hi = np.percentile(x[gate], [1, 99])
+        row = side_features([b for b in blocks if b[2].any()], (STEP, STEP), row, lo, hi,
+                            quality='legacy_sides')
+    elif row['quality'] != 'top_clipped':
         return MISSING.copy()
     return dict(row, inferred_blocks=True)
 
@@ -57,11 +68,5 @@ def completed(pipe, origin, first, end, cfg, previous):
     start = aligned + max(0, (first - aligned) // GROUP) * GROUP
     for pos in range(start, end - GROUP + 1, GROUP):
         row = dict(review(pipe, pos, cfg), first_sample=pos, end_sample=pos + GROUP)
-        if row.get('hit'):
-            confirmed = previous and previous.get('hit') and previous.get('end_sample') == pos
-            row.update(status='NG' if confirmed else 'WARMUP',
-                       phase='measuring' if confirmed else 'confirming')
-        else:
-            row.update(status='UNKNOWN', phase='invalid')
-        previous = row
-        yield row
+        previous = confirm_sides(row, previous)
+        yield previous

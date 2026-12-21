@@ -174,7 +174,7 @@ Vue 组件
 
 V5 默认由 `settings.raw_check.mode = "decide"` 决定总状态和异常事件。启用的七区规则在结果中标为 observe，保存的七区设置留作手动切换。旧 V1–V4 本地配置和 ZIP 会一次性升级为原始主判定。新导出的 ZIP 使用 `waveform-profile-v5.json`，导入仍兼容 V1–V4。
 
-原始规则 v3 在 `raw_check` 和 `raw_check.windows[]` 上补充可选的削顶证据，详见[原始波形检测](raw-window-detection.md)。`quality=top_clipped` 表示侧边可复核，`hit` 仅取 true 或 null。旧录制 `inferred_blocks=true` 时通过 `first_sample` 和 `end_sample` 定位，省略主机秒 `start` 和 `stop`，不显示持续时长。缺索引且不符合复核条件时仍为 UNKNOWN。接口路径、权限和配置版本不变。
+原始规则 v4 在 `raw_check` 和 `raw_check.windows[]` 上补充可选的削顶证据，详见[原始波形检测](raw-window-detection.md)。`quality=top_clipped` 和 `quality=legacy_sides` 表示仅复核侧边。证据充足时 `side_bounds` 含三个截面的左右交点中位数。单窗 `hit` 取 true、false 或 null。两窗稳定时 `status=OK`、`phase=sides_ok`，原始主判定返回 `reason=RAW_SIDES_OK`，主屏注明「仅判断侧边」。旧录制 `inferred_blocks=true` 时通过 `first_sample` 和 `end_sample` 定位，省略主机秒 `start` 和 `stop`，不显示持续时长。缺索引且不符合复核条件时仍为 UNKNOWN。接口路径、权限和配置版本不变。
 
 ## 波形自动标定
 
