@@ -46,12 +46,20 @@ test('simulated sources show sample limits without hardware or playback instruct
   }
 })
 
+function renderTiming(props) {
+  return renderToString(h({...Detection, setup(input,ctx){
+    const state=Detection.setup(input,ctx)
+    state.page.value=state.pages.indexOf('算法与时序')
+    return state
+  }},props))
+}
+
 test('observation hints remain on the controls and UNKNOWN only appears without a decision rule', async () => {
-  const render = mode => renderToString(h(Detection, {
+  const render = mode => renderTiming({
     settings: { algorithm_modes: { example: mode }, ng_hold_s: 1, recover_hold_s: 1 },
     algorithms: [{ key: 'example', title: '测试算法', decision_allowed: true }],
     csv: false, unverified: false, canPreset: false,
-  }))
+  })
   const active = await render('decide')
   assert.match(active, /title="只显示结果，不影响总判定"/)
   assert.doesNotMatch(active, /无判定算法|仅观察的算法会显示结果/)
@@ -121,10 +129,10 @@ test('only developers see diagnostics when the monitor has signal and observatio
 })
 
 test('raw decision settings show effective region modes without competing verdict controls', async () => {
-  const html = await renderToString(h(Detection, {
+  const html = await renderTiming({
     settings: {raw_check:{mode:'decide'}, algorithm_modes:{contour:'decide'},ng_hold_s:1,recover_hold_s:1},
     algorithms: [{key:'contour',title:'轮廓',decision_allowed:true}], csv: true, unverified: true, canPreset:false
-  }))
+  })
   assert.match(html,/主判定/)
   assert.match(html,/七区只展示/)
   assert.match(html,/七区观察/)
@@ -263,20 +271,63 @@ test('clipped verdict exposes its scope without masking pending or abnormal wind
   assert.equal(sideLabel({...c,status:'NG',phase:'measuring',hit:true,center_hit:true}),'削顶 · 轮廓中心分散')
 })
 
-test('raw checks expose independent modes and section presets without changing the master', async ()=>{
-  const path='/src/renderer/src/components/settings/'
-  const Checks=(await vite.ssrLoadModule(path+'SampleChecks.vue')).default
-  const {sectionPresets,detectorProblem}=await vite.ssrLoadModule(path+'validation.ts')
+const rules=[{key:'inner_cross',title:'内部波形交叉',group:'内部轮廓',default:'observe',extra:[['cross_share','交叉轨迹占比']]}]
+const sample=()=>({mode:'decide',inner_cross:1.5,cross_share:15,timeout_s:5,sections:[30,50,70],check_modes:{inner_cross:'observe'}})
+const settingsModule=name=>vite.ssrLoadModule('/src/renderer/src/components/settings/'+name)
+
+test('detection opens on raw thresholds and sections, without item switches', async ()=>{
+  const {sectionPresets,detectorProblem}=await settingsModule('validation.ts')
   assert.deepEqual(sectionPresets.map(p=>p.values.length),[3,7,13])
-  const rules=[{key:'inner_cross',title:'内部波形交叉',group:'内部轮廓',extra:[['cross_share','交叉轨迹占比']]}]
-  const raw={mode:'decide',inner_cross:1.5,cross_share:15,timeout_s:5,sections:[30,50,70],check_modes:{inner_cross:'observe'}}
-  const html=await renderToString(h(Checks,{settings:raw,defaults:{sample_rules:rules}}))
+  const raw=sample()
+  const html=await renderToString(h(Detection,{
+    settings:{raw_check:raw},defaults:{sample_rules:rules},algorithms:[],csv:true,unverified:false,canPreset:false
+  }))
+  assert.match(html,/aria-pressed="true"[^>]*>原始波形<.*算法与时序.*七区阈值.*波形提取/s)
   assert.match(html,/检测截面 · 精简 · 3 层/)
-  assert.match(html,/未启用判定项/)
-  assert.match(html,/aria-pressed="true"[^>]*>观察/)
   assert.match(html,/内部波形交叉阈值/)
+  assert.doesNotMatch(html,/>观察<|>关闭<|>开启<|未启用判定项/)
   assert.match(detectorProblem({raw_check:{...raw,sections:[25,35]}}),/截面/)
   assert.match(detectorProblem({raw_check:{...raw,cross_share:0}}),/阈值/)
+})
+
+test('switches have their own navigation, pending state, and save action', async ()=>{
+  const Monitor=(await settingsModule('MonitorSettings.vue')).default
+  const raw=sample()
+  const profile={settings:{raw_check:raw}}
+  let state, submitted
+  const html=await renderToString(h({...Monitor,setup(props,ctx){
+    state=Monitor.setup(props,ctx)
+    state.navigate('checks')
+    return state
+  }},{source:defaults,sourceLabel:'SCAN/BEAM',profile,rules,file:null,info:null,previewError:'',
+    preset:false,token:'test',liveSession:false,message:'',busy:false,onChecksSave:value=>{submitted=value}}))
+  assert.match(html,/aria-current="page"[^>]*>.*检测项/s)
+  assert.match(html,/保存检测项/)
+  assert.match(html,/未启用判定项/)
+  assert.match(html,/aria-pressed="true"[^>]*>观察/)
+  assert.doesNotMatch(html,/检测截面|内部波形交叉阈值|type="number"/)
+  state.checkModes.value={inner_cross:'decide'}
+  assert.equal(state.dirty.value.checks,true)
+  assert.equal(state.dirty.value.detector,false)
+  state.navigate('detector')
+  state.navigate('checks')
+  state.save()
+  assert.deepEqual(submitted,{inner_cross:'decide'})
+  assert.deepEqual(raw,sample())
+})
+
+test('switch changes and threshold defaults preserve other settings', async ()=>{
+  const {withCheckModes,resetThresholds}=await settingsModule('sample-rules.ts')
+  const raw={...sample(),mode:'observe',inner_cross:7,sections:[25,45,65]}
+  const saved={version:5,layout:null,settings:{raw_check:raw,grid_size:4}}
+  const next=withCheckModes(saved,{inner_cross:'off'})
+  assert.deepEqual(next.settings.raw_check,{...raw,check_modes:{inner_cross:'off'}})
+  assert.equal(saved.settings.raw_check.check_modes.inner_cross,'observe')
+  const original=sample()
+  resetThresholds(next.settings.raw_check,original)
+  assert.deepEqual(next.settings.raw_check,{...original,mode:'observe',check_modes:{inner_cross:'off'}})
+  assert.notEqual(next.settings.raw_check.sections,original.sections)
+  assert.equal(saved.settings.raw_check.inner_cross,7)
 })
 
 test('raw vector separates left and right and excludes observations from alarm labels', async ()=>{

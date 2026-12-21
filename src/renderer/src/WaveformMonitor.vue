@@ -6,6 +6,7 @@ import { shallowRef } from 'vue'
 import type { XYDisplay } from './services/scope-data'
 import MonitorSettings from './components/settings/MonitorSettings.vue'
 import SourceSettings from './components/settings/SourceSettings.vue'
+import { withCheckModes } from './components/settings/sample-rules'
 import DetectionSettings from './components/settings/DetectionSettings.vue'
 import { recordings } from './services/recordings'
 import RecordingTools from './components/RecordingTools.vue'
@@ -662,14 +663,14 @@ function useNormalSamples(){
 function samePreprocessing(a:WaveSettings,b:WaveSettings){
   return (['grid_size','hue_min','hue_max','saturation_min','value_min','green_margin'] as const).every(k=>a[k]===b[k])
 }
-async function applyDetector(){
+async function applyDetector(modes?:WaveSettings['raw_check']['check_modes']){
   if(!token.value||!draft.value||busy.value)return
   const t=currentTime.value,detect=isDetecting.value,resume=resumeModal,opened=hasSession.value
   busy.value=true
   try{
     if(!await confirmSessionChange())return
-    const next=copy(draft.value)
-    if(usingDefaults.value&&defaults.value){
+    const next=modes?withCheckModes(await loadWaveProfile(),modes):copy(draft.value)
+    if(!modes&&usingDefaults.value&&defaults.value){
       // 使用当前已批准的 CSV，仅更新预设要求的显示参数；不顺带保存来源页的其它草稿。
       const current=await adminVideoSource(token.value)
       if(current.kind!=='csv'||current.raw_collector||current.raw_id!==sourceDraft.value.raw_id)
@@ -679,13 +680,13 @@ async function applyDetector(){
       d.invalidate();resumeModal=false
     }
     const referenceSettings=usingDefaults.value?defaults.value?.profile.settings:profile.value?.settings
-    const changed=referenceSettings&&!samePreprocessing(next.settings,referenceSettings)
+    const changed=!modes&&referenceSettings&&!samePreprocessing(next.settings,referenceSettings)
     // Entropy references from a different mask/grid definition are not comparable.
     if(changed){next.settings.entropy_ranges=[];next.settings.role_reference=[]}
     profile.value=await saveWaveProfile(next,token.value)
     closeModal(false);d.invalidate()
     if(opened&&(profile.value.layout||(detect&&autoOnStart.value)))await d.open(sourceIsLive.value?0:t,resume,detect)
-    message.value=changed&&next.settings.raw_check.mode!=='decide'?'提取参数已保存，请重新建立正常参考':'检测参数已保存'
+    message.value=modes?'检测项已保存':changed&&next.settings.raw_check.mode!=='decide'?'提取参数已保存，请重新建立正常参考':'检测参数已保存'
   }catch{message.value='参数无效或保存失败，请检查取值范围'}
   finally{busy.value=false}
 }
@@ -917,10 +918,10 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
       </section>
     </div>
     <MonitorSettings v-if="modal==='settings'&&isAdmin&&draft"
-      :source="sourceDraft" :source-label="sourceLabel" :profile="draft" :file="csvFile" :info="recordingInfo"
+      :source="sourceDraft" :source-label="sourceLabel" :profile="draft" :rules="defaults?.sample_rules??[]" :file="csvFile" :info="recordingInfo"
       :preview-error="previewError" :preset="usingDefaults" :token="token"
       :live-session="isWaveLive&&hasSession" :message="message" :busy="busy"
-      @close="closeModal()" @clear="message=''" @source-save="applySource" @detector-save="applyDetector"
+      @close="closeModal()" @clear="message=''" @source-save="applySource" @detector-save="applyDetector()" @checks-save="applyDetector"
       @archive="archive">
       <template #display>
         <div v-if="renderedFrame" ref="settingsStage" class="fit-preview"/>
