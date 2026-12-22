@@ -68,7 +68,7 @@ def test_live_delivery_gap_and_gate():
     assert packet['reset'] and not view.live(cap, 1.2)['batches']
     chunk.received = 1.25
     view.ingest(cap)
-    assert unpack(view.live(cap, 1.26)['batches'][0]['paths'][0])[1] == [1, 1]
+    assert unpack(view.live(cap, 1.26)['batches'][0]['paths'][0])[1] == [0, 1]
     cap.quality = 'ACQUISITION_GAP'
     view.ingest(cap)
     after_gap = view.live(cap, 1.3)
@@ -95,7 +95,7 @@ def test_retired_routes_and_old_source_settings(tmp_path):
 
 @pytest.mark.parametrize('mode', ['xy', 'crt'])
 @pytest.mark.parametrize('indexed', [False, True])
-def test_playback_joins_visible_points_across_turnaround_and_trigger(mode, indexed):
+def test_playback_preserves_turnaround_and_uses_timing_for_triggers(mode, indexed):
     from sample_backend.services.scope_render import render
 
     samples = np.array([[2, 1, 0], [-1, 2, 0], [5, 5, .2], [1, 4, 0], [0, 2, 0]], '<f4')
@@ -128,7 +128,7 @@ def test_fit_timing_retains_original_link_flags_and_marks_only_real_gaps():
 def test_fit_timing_across_slow_contiguous_batches_and_gated_points():
     x = np.arange(5)
     _, timing, _ = timed_path(x, x, x != 2, 10000, start=5, previous=4, join=True)
-    assert np.frombuffer(b64decode(timing), '<u2').tolist() == [1, 1, 0, 1]
+    assert np.frombuffer(b64decode(timing), '<u2').tolist() == [1, 1, 2, 1]
     _, timing, _ = timed_path(x, x, x >= 0, 1250000, positions=np.array([10, 11, 14, 30, 31]))
     assert np.frombuffer(b64decode(timing), '<u2').tolist() == [0, 1, 3, 0, 1]
 
@@ -145,3 +145,42 @@ def test_only_xy_playback_supplies_fit_timing_for_independent_triggers():
     archived = render(window, req, evidence={'unit': 'V'})['display']['batches'][0]
     assert archived['paths'] == batch['paths']
     assert 'steps' not in archived
+
+
+def test_steep_edges_get_measured_samples_within_budget():
+    x = np.arange(121) / 1000
+    y = np.clip((np.arange(121) - 50) / 10, 0, 1)
+    valid = np.arange(121) != 55
+    path, timing, _ = timed_path(x, y, valid, 1250000, budget=13, bounds=(0, 1, 0, 1))
+    xy, _ = unpack(path)
+    indices = np.rint(xy[:, 0]*1000).astype(int)
+    assert len(indices) == 13 and indices[0] == 0 and indices[-1] == 120
+    assert np.all(np.diff(indices) > 0) and 55 not in indices
+    assert np.any((indices > 50) & (indices < 60))
+    np.testing.assert_allclose(xy[:, 1], y[indices])
+    np.testing.assert_array_equal(np.frombuffer(b64decode(timing), '<u2')[1:], np.diff(indices))
+
+
+def test_legacy_boundaries_cut_at_absolute_indices_even_with_gating_and_thinning():
+    x = np.arange(30)
+    _, timing, _ = timed_path(x, x, x != 6, 1_250_000, start=4090,
+                              stride=4096, budget=5, join=True, previous=4089)
+    assert np.frombuffer(b64decode(timing), '<u2').tolist() == [1, 0, 7, 7, 7]
+    _, timing, _ = timed_path(x, x, x >= 0, 1_250_000, start=4096,
+                              stride=4096, join=True, previous=4095)
+    assert np.frombuffer(b64decode(timing), '<u2')[0] == 0
+
+
+def test_legacy_stride_requires_manifest_and_adc_evidence():
+    from sample_backend.services.display_sampling import legacy_stride
+    from sample_backend.services.sample_check import legacy
+    values = np.zeros((32, legacy.BLOCK, 2), dtype=float)
+    values[1::2, :, :] = 31*legacy.STEP
+    rec = SimpleNamespace(metadata={}, frames=32*legacy.BLOCK, start_index=0, channels=['X1','Y1'],
+                          blocks=lambda a,b: [SimpleNamespace(samples=values.reshape(-1,2)[a:b])])
+    assert legacy_stride(rec) == 0
+    rec.metadata.update(format='zwraw-v1', source='hantek_sdk_direct_normal', total_frames=legacy.GROUP,
+                        continuity='UNVERIFIED_vendor_normal_trigger_windows_may_have_gaps')
+    assert legacy_stride(rec) == 4096
+    values[:, legacy.BLOCK//2, 0] += 29*legacy.STEP
+    assert legacy_stride(rec) == 0

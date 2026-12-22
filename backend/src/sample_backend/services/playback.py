@@ -14,6 +14,7 @@ import numpy as np
 from .collector_csv import CHANNELS
 from .recording_metadata import _json, inspect_recording
 from .recording_session import RecordingSession
+from .display_sampling import legacy_stride
 from .recording_writer import check_space
 from .video_source import VideoSourceSettings
 
@@ -171,7 +172,7 @@ class PlaybackLibrary:
                 return bounds
             return None
 
-    def read(self, handle, start, count):
+    def read(self, handle, start, count, *, xy=False):
         with self.lock:
             if handle not in self.opened:
                 raise ValueError('请重新打开录制')
@@ -203,7 +204,11 @@ class PlaybackLibrary:
                 raise ValueError('录制断点无效')
             demo = rec.metadata.get('source') == 'live_demo'
             cuts = [n - first for n in gaps if first < n < first + len(samples)]
-            # 触发索引用于复核与导出，绘图只在实际采集中断处断开。
+            # 推断的旧录制边界只作用于 XY 画笔，绝不写入触发索引或导出。
+            if xy and triggers is None:
+                stride = legacy_stride(rec)
+                if stride:
+                    cuts.extend(range(stride - first % stride, len(samples), stride))
             return (
                 samples,
                 rec.channels,

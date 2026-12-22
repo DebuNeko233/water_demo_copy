@@ -230,7 +230,7 @@ test('cuts on raw jumps and trigger boundaries precede fitting, short runs keep 
   assert.deepEqual(line.xy,line.raw.xy)
   scope.setFit(0)
   assert.equal(line.link[10],0)
-  assert.equal(line.link[20],1)
+  assert.equal(line.link[20],0)
 })
 
 test('untimed paths fall back to measured points and time-domain views ignore fit changes',()=>{
@@ -245,4 +245,77 @@ test('untimed paths fall back to measured points and time-domain views ignore fi
   time.repaint=()=>assert.fail('unexpected time-domain redraw')
   time.setFit(3)
   time.setFit(0)
+})
+
+test('recover only supported short gaps, never a turnaround, reset or large jump',()=>{
+  const scope=smallScope()
+  const render=(gap,tail=.07,allowed=true,x=.5)=>{
+    const y=[.015,.085,.155,.225,.675,.675+tail,.675+2*tail,.675+3*tail]
+    const paths=[path(y.flatMap((v,i)=>[i<4?.5:x,v]),[0,1,1,1,+allowed,1,1,1])]
+    const steps=[Buffer.from(new Uint16Array([0,1,1,1,gap,1,1,1]).buffer).toString('base64')]
+    scope.update({...voltage,sample_rate:10000,batches:[{stop:1,paths,steps}]})
+    return scope.history[0].link[4]
+  }
+  for (const level of [0,1,3]) {
+    scope.setFit(level)
+    assert.equal(render(6),1)
+    assert.ok(scope.history[0].bridges.has(4))
+    assert.equal(render(6,-.07),0)
+    assert.equal(render(6,.07,false),0)
+    assert.equal(render(6,.07,true,.7),0)
+    assert.equal(render(0),0)
+    assert.equal(render(7),0)
+  }
+})
+
+test('expired ink fades in source time without changing active samples and clears on reset or motion',()=>{
+  const scope=smallScope()
+  const batch=y=>({stop:.03,paths:[path(Array.from({length:32},(_,i)=>[.3+i*.01,y]).flat(),
+    Array.from({length:32},(_,i)=>+(i>0)))]})
+  const packet={...voltage,trail_span:.15,batches:[batch(.3)]}
+  scope.update(packet)
+  const index=scope.sum.indexOf(Math.max(...scope.sum))
+  const green=()=>scope.frame.data[4*index+1]
+  const active=green()
+  const next=(begin,batches=[])=>scope.update({...packet,reset:false,begin,batches})
+  next(.04)
+  const early=green()
+  assert.ok(scope.sum.every(x=>!x) && early>24 && early<active)
+  next(.09)
+  assert.ok(green()<early && green()>24)
+  next(.181)
+  assert.equal(green(),24)
+  scope.update(packet)
+  next(.04,[{...batch(.8),stop:.08}])
+  assert.equal(green(),24)
+  scope.update(packet)
+  next(.04)
+  scope.update({...packet,batches:[]})
+  assert.equal(green(),24)
+})
+
+test('time gaps caused by reducing a slow continuous trace are not dropped samples',()=>{
+  const scope=smallScope()
+  const paths=[path([.1,.2,.11,.21,.12,.22],[0,1,1])]
+  const steps=[Buffer.from(new Uint16Array([0,10,10]).buffer).toString('base64')]
+  for (const thinned of [true,false]) {
+    scope.update({...voltage,sample_rate:10000,batches:[{stop:1,paths,steps,thinned:[thinned]}]})
+    assert.deepEqual([...scope.history[0].link],[0,+thinned,+thinned])
+  }
+})
+
+test('a short gap at a packet seam needs four supporting points on each side',()=>{
+  const packet=(ys,ticks,stop)=>({
+    stop, paths:[path(ys.flatMap(y=>[.5,y]),ticks.map(t=>+!!t))],
+    steps:[Buffer.from(Uint16Array.from(ticks).buffer).toString('base64')]
+  })
+  for(const first of [0,1]){
+    const scope=smallScope()
+    const data={...voltage,sample_rate:1e6}
+    scope.update({...data,batches:[packet([.015,.085,.155,.225],[0,first,1,1],1)]})
+    scope.update({...data,reset:false,batches:[packet([.675,.745,.815,.885],[6,1,1,1],2)]})
+    assert.equal(scope.history[1].link[0],first)
+    scope.update({...data,reset:false,begin:2,batches:[]})
+    assert.ok(scope.sum.every(v=>v===0))
+  }
 })

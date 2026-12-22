@@ -123,7 +123,8 @@ def open_recording(req: Open, request: Request):
 def view(req: View, request: Request):
     with authorized(req, request, heavy=True) as app:
         bounds = app.playback.display_bounds(req.handle, req.x, req.y) if req.recorded_scale else None
-        return render(app.playback.read(req.handle, req.start, req.count), req, bounds=bounds)
+        window = app.playback.read(req.handle, req.start, req.count, xy=req.mode in ('xy', 'crt'))
+        return render(window, req, bounds=bounds)
 
 
 @router.post('/export')

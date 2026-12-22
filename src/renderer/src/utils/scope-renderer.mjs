@@ -1,3 +1,5 @@
+import { Trail, extent, moved } from './scope-trail.mjs'
+import { traceLinks, checkFitted } from './scope-links.mjs'
 import { smoothPath } from './smoothing-spline.mjs'
 
 // Each path carries interleaved little-endian voltage pairs followed by one link byte per point.
@@ -22,28 +24,12 @@ for(let k=0;k<4096;k++){
  colorRamp[4*k+2]=36+Math.round(126*(1-Math.exp(-s*.72))+61*(1-Math.exp(-s*.045)));
  colorRamp[k*4+3]=255;
 }
+// 同一字节序下整像素复制，避免陡边反复逐通道写入。
+const palette=new Uint32Array(colorRamp.buffer)
 // Harmonic mean of consecutive sample differences. At an extremum the tangent
 // is zero. Each coordinate stays within the two measured endpoint values.
 function tangent(a,b) {
   return a*b>0 ? 2*a*b/(a+b) : 0
-}
-
-// Use display ranges rather than canvas pixels so resizing cannot change a cut.
-// BEAM can move much faster than SCAN on the steep sides of a normal sweep.
-const maxScanStep=.12, maxBeamStep=.40
-function cutLongSteps({xy,link},previous,[left,right,low,high]) {
-  const sx=1/((right-left)*maxScanStep), sy=1/((high-low)*maxBeamStep)
-  let x=previous?.xy.at(-2), y=previous?.xy.at(-1)
-  if (!previous) link[0]=0
-  for (let j=0;j<link.length;j++) {
-    const nextX=xy[2*j], nextY=xy[2*j+1]
-    if (link[j]) {
-      const dx=(nextX-x)*sx, dy=(nextY-y)*sy
-      if (dx*dx+dy*dy>1) link[j]=0
-    }
-    x=nextX
-    y=nextY
-  }
 }
 
 export class Scope {
@@ -85,9 +71,9 @@ export class Scope {
   const weights=this.weights[(Math.floor(y*8)&7)*8+(Math.floor(x*8)&7)];
   for(let i=0;i<weights.length;i+=2){
    const idx=p+weights[i];
-   this.sum[idx]+=direction*weights[i+1];
-   const u=Math.min(4095,this.sum[idx])*4,v=idx*4,rgba=this.frame.data;
-   rgba[v]=colorRamp[u];rgba[v+1]=colorRamp[u+1];rgba[v+2]=colorRamp[u+2];
+   const total=this.sum[idx]+=direction*weights[i+1]
+   if(!total && this.retiring) this.trail.keep(idx,weights[i+1])
+   this.pixels[idx]=palette[Math.min(4095,total)]
   }
  }
  project(path) {
@@ -118,13 +104,18 @@ export class Scope {
    const a=k ? k-1 : (before?.link.length??0)-1
    const b=after===end ? j+1 : 0
    let ax=dx, ay=dy, bx=dx, by=dy
+   // Scale neighbouring slopes to the duration of a recovered gap before
+   // applying the monotone Hermite limiter.
+   const ticks=end.bridges?.has(j) ? end.steps[j] : 0
    if (before && start.link[k]) {
-     ax=tangent(x-before.points[2*a],dx)
-     ay=tangent(y-before.points[2*a+1],dy)
+     const r=ticks && start.steps?.[k] ? ticks/start.steps[k] : 1
+     ax=tangent((x-before.points[2*a])*r,dx)
+     ay=tangent((y-before.points[2*a+1])*r,dy)
    }
    if (after?.link[b]) {
-     bx=tangent(dx,after.points[2*b]-X)
-     by=tangent(dy,after.points[2*b+1]-Y)
+     const r=ticks && after.steps?.[b] ? ticks/after.steps[b] : 1
+     bx=tangent(dx,(after.points[2*b]-X)*r)
+     by=tangent(dy,(after.points[2*b+1]-Y)*r)
    }
    // Cubic Hermite interpolation in sample order (X can reverse direction).
    // Use the same spacing and brightness for straight and curved segments.
@@ -154,9 +145,10 @@ export class Scope {
    path.link=path.raw.link.slice()
    path.xy=path.raw.xy
    // Decide discontinuities on the original voltages, before smoothing.
-   cutLongSteps(path,previous?.raw,this.data.bounds)
+   path.bridges=undefined
+   traceLinks(path,previous,this.data)
    path.xy=smoothPath(path.xy,path.link,path.steps,this.data.sample_rate,this.fitLevel)
-   if (path.xy!==path.raw.xy) cutLongSteps(path,previous,this.data.bounds)
+   if (path.xy!==path.raw.xy) checkFitted(path,previous,this.data.bounds)
  }
  append(path) {
    const last=this.history.length-1
@@ -184,11 +176,13 @@ export class Scope {
    if (connected && this.history[i-1]) this.edge(i-1,i===2?0:1,1)
  }
  clear() {
+   this.trail=null
+   this.lastExtent=null
+   this.noGlowThrough=-Infinity
    this.sum.fill(0)
-   const rgba=this.frame.data
-   for(let i=0;i<rgba.length;i+=4) {
-     rgba[i]=7; rgba[i+1]=24; rgba[i+2]=36; rgba[i+3]=255
-   }
+   const {buffer,byteOffset}=this.frame.data
+   this.pixels=new Uint32Array(buffer,byteOffset,this.sum.length)
+   this.pixels.fill(palette[0])
  }
  repaint() {
    if (!this.data || !this.w) return
@@ -209,23 +203,41 @@ export class Scope {
  }
  update(data) {
    const reset=data.reset || !this.data || this.data.format!==data.format ||
-     this.data.sample_rate!==data.sample_rate ||
+     this.data.sample_rate!==data.sample_rate || this.data.trail_span!==data.trail_span ||
      String(this.data.bounds)!==String(data.bounds) || data.begin<this.data.begin
    this.data=data
    if (reset || data.format==='time-f32le-v1') this.history=[]
    if (data.format==='time-f32le-v1') return this.repaint()
    if (reset && this.w) this.clear()
+   const glow=this.w && data.trail_span>0
    while(this.history.length && this.history[0].stop<=data.begin) {
+     const stop=this.history[0].stop
+     this.retiring=glow && stop>this.noGlowThrough && stop+data.trail_span>data.begin
+     if(this.retiring){
+       this.trail??=new Trail(this.sum.length,data.begin,data.trail_span)
+       this.trail.deadline=this.trail.time(stop)+1
+     }
      this.expire()
+     this.retiring=false
    }
+   const first=this.history.length
    for (const b of data.batches) {
      for (const [i,encoded] of b.paths.entries()) {
        if (!encoded) continue
        const raw=decode(encoded)
        const ticks=b.steps?.[i] ? bytes(b.steps[i]) : null
        const steps=ticks?.length===2*raw.link.length ? new Uint16Array(ticks.buffer,ticks.byteOffset,raw.link.length) : null
-       this.append({stop:b.stop,raw,steps})
+       this.append({stop:b.stop,raw,steps,thinned:b.thinned?.[i]})
      }
+   }
+   if(glow){
+     const current=extent(this.history.slice(first))
+     const jump=moved(current,this.lastExtent,data.bounds)
+     if(jump && first) this.noGlowThrough=this.history[first-1].stop
+     if(this.trail){
+       this.trail.fade(jump?Infinity:this.trail.time(data.begin),this.sum,this.frame.data,colorRamp)
+     }
+     if(current) this.lastExtent=current
    }
    if (this.w) this.paint()
  }
