@@ -1,3 +1,4 @@
+import { floatingFragments } from './scope-fragments.mjs'
 import { drawArcs } from './scope-arcs.mjs'
 import { Trail, extent, moved } from './scope-trail.mjs'
 import { traceLinks, checkFitted } from './scope-links.mjs'
@@ -91,7 +92,7 @@ export class Scope {
  // at most one connected neighbour on each side, even across packet seams.
  edge(i,j,dir) {
    const end=this.history[i]
-   if (!end.link[j] || (!i && !j)) return
+   if (!end.link[j] || (!i && !j) || end.hidden?.has(j)) return
    const startIndex=j ? i : i-1
    const start=this.history[startIndex]
    const k=j ? j-1 : start.link.length-1
@@ -128,10 +129,27 @@ export class Scope {
    }
  }
  apply(i,dir) {
-   const {points,link}=this.history[i]
+   const {points,link,hidden}=this.history[i]
    for(let j=0;j<link.length;j++) {
+     if(hidden?.has(j))continue
      this.edge(i,j,dir)
      this.stamp(points[2*j],points[2*j+1],dir)
+   }
+ }
+ // 仅更新显隐发生变化的点和对应边。只改画笔累加值，不改采样、链接或拟合结果。
+ filterFragments() {
+   if(!this.w || !this.data.sample_rate)return
+   const masks=floatingFragments(this.history,this.data.bounds)
+   for(let i=0;i<this.history.length;i++){
+     const p=this.history[i],next=masks.get(p),prior=p.hidden
+     if(!prior && !next)continue
+     const toggle=(j,dir)=>{
+       this.edge(i,j,dir)
+       this.stamp(p.points[2*j],p.points[2*j+1],dir)
+     }
+     if(next)for(const j of next)if(!prior?.has(j))toggle(j,-1)
+     p.hidden=next
+     if(prior)for(const j of prior)if(!next?.has(j))toggle(j,1)
    }
  }
  setFit(level) {
@@ -189,8 +207,9 @@ export class Scope {
    if (!this.data || !this.w) return
    if (this.data.format==='time-f32le-v1') return drawTime(this.ctx,this.data,this.w,this.h)
    this.clear()
-   for (const path of this.history) this.project(path)
+   for (const path of this.history) {path.hidden=undefined;this.project(path)}
    for (let i=0;i<this.history.length;i++) this.apply(i,1)
+   this.filterFragments()
    this.paint()
  }
  paint() {
@@ -233,6 +252,7 @@ export class Scope {
        this.append({stop:b.stop,raw,steps,seams:b.seams?.[i],thinned:b.thinned?.[i]})
      }
    }
+   this.filterFragments()
    if(glow){
      const current=extent(this.history.slice(first))
      const jump=moved(current,this.lastExtent,data.bounds)

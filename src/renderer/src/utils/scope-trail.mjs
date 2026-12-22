@@ -1,19 +1,24 @@
 // Retain only expired ink. It never enters the active sample sum or geometry.
 export class Trail {
+  /** @param {number} size @param {number} origin @param {number} span */
   constructor(size,origin,span) {
     this.origin=origin
     this.span=span
+    this.deadline=0
     this.ids=new Uint32Array(size)
     this.until=new Float32Array(size)
     this.ink=new Uint8Array(size)
     this.count=0
   }
+  /** @param {number} t */
   time(t) { return (t-this.origin)/this.span }
+  /** @param {number} i @param {number} weight */
   keep(i,weight) {
     if (!this.ink[i]) this.ids[this.count++]=i
     this.ink[i]=weight
     this.until[i]=this.deadline
   }
+  /** @param {number} now @param {Int32Array} sum @param {Uint8ClampedArray} rgba @param {Uint8Array} ramp */
   fade(now,sum,rgba,ramp) {
     let count=0
     for(let j=0;j<this.count;j++){
@@ -30,6 +35,7 @@ export class Trail {
 }
 
 // Robust bounds of newly arrived measured points. Ignore isolated outliers.
+/** @param {{raw:{xy:Float32Array}}[]} paths @returns {number[] | null} */
 export function extent(paths) {
   const x=[],y=[]
   for (const {raw:{xy}} of paths) {
@@ -39,9 +45,11 @@ export function extent(paths) {
   if(x.length<16) return null
   x.sort((a,b)=>a-b); y.sort((a,b)=>a-b)
   const k=Math.floor(.04*x.length)
-  return [x[k],x.at(-1-k),y[k],y.at(-1-k)]
+  const last=x.length-1-k
+  return [x[k],x[last],y[k],y[last]]
 }
 
+/** @param {number[] | null} a @param {number[] | null} b @param {number[]} bounds */
 export function moved(a,b,bounds) {
   return a && b && a.some((v,i)=>Math.abs(v-b[i])>.25*(i<2?bounds[1]-bounds[0]:bounds[3]-bounds[2]))
 }

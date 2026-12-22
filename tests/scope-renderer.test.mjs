@@ -319,3 +319,73 @@ test('a short gap at a packet seam needs four supporting points on each side',()
     assert.ok(scope.sum.every(v=>v===0))
   }
 })
+
+function xyBatch(stop,points,links){
+  return {stop,paths:[path(points.flat(),links)],steps:[Buffer.from(Uint16Array.from(links).buffer).toString('base64')]}
+}
+function backdrop(stop){
+  const dots=Array.from({length:64},(_,i)=>[i%2?.1:.9,i%4<2?.1:.9])
+  return xyBatch(stop,dots,dots.map(()=>0))
+}
+
+test('sparse or uncertain baseline leaves the measured fragment visible',()=>{
+  const scope=smallScope()
+  const run=xyBatch(2,[[.48,.5],[.51,.54],[.8,.5]],[0,1,0])
+  const dots=Array.from({length:64},(_,i)=>[i%2?.1:.9,i<4?.1:.9])
+  for(const batches of [[run],[xyBatch(1,dots,dots.map(()=>0)),run]]){
+    scope.update({...voltage,sample_rate:5e6,batches})
+    assert.equal(scope.history.at(-1).hidden,undefined)
+  }
+})
+
+test('hide only short isolated XY fragments, without altering measured data or connected flanks',()=>{
+  const scope=smallScope()
+  scope.setFit(0)
+  const points=[
+    [.48,.50],[.51,.54], // isolated
+    [.18,.53],[.19,.54], // left
+    [.80,.55],[.81,.56], // right
+    [.47,.12],[.50,.15], // baseline
+    [.49,.86],[.50,.85], // top
+    [.49,.32],[.50,.45],[.50,.59], // long
+    [.30,.51],[.40,.52],[.50,.53], // connected to a side
+    [.45,.10],[.48,.22],[.52,.10] // small arch
+  ]
+  const links=[0,1,0,1,0,1,0,1,0,1,0,1,1,0,1,1,0,1,1]
+  const batch=xyBatch(1,points,links)
+  scope.update({...voltage,sample_rate:5e6,batches:[backdrop(1),batch]})
+  const p=scope.history[1]
+  assert.deepEqual([...p.hidden],[0,1])
+  assert.deepEqual(p.raw,decode(batch.paths[0]))
+  assert.deepEqual([...p.link],links)
+  const expected=smallScope()
+  expected.setFit(0)
+  expected.update({...voltage,sample_rate:5e6,batches:[backdrop(1),xyBatch(1,points.slice(2),links.slice(2))]})
+  assert.deepEqual(scope.sum,expected.sum)
+  const sums=scope.sum.slice()
+  scope.repaint()
+  assert.deepEqual(scope.sum,sums)
+  scope.update({...voltage,reset:false,begin:1,sample_rate:5e6,batches:[]})
+  assert.ok(scope.sum.every(v=>v===0))
+})
+
+test('an open tail can still join a side, and an isolated run can span two batches',()=>{
+  const data={...voltage,sample_rate:5e6,trail_span:.15}
+  for(const continues of [false,true]){
+    const scope=smallScope()
+    scope.setFit(0)
+    const first=xyBatch(2,[[.47,.5],[.49,.52]],[0,1])
+    scope.update({...data,batches:[backdrop(1),first]})
+    assert.equal(scope.history[1].hidden,undefined)
+    const next=xyBatch(3,[[.51,.53],[.60,.52],[.70,.51],[.8,.51]],[1,+continues,1,1])
+    scope.update({...data,reset:false,batches:[next]})
+    assert.deepEqual([...(scope.history[1].hidden??[])],continues?[]:[0,1])
+    assert.deepEqual([...(scope.history[2].hidden??[])],continues?[]:[0])
+    for(const begin of [0,1,2,3]){
+      scope.update({...data,reset:false,begin,batches:[]})
+      const sum=scope.sum.slice()
+      scope.repaint()
+      assert.deepEqual(scope.sum,sum)
+    }
+  }
+})
