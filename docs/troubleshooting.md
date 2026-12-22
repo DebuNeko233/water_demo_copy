@@ -83,6 +83,14 @@ pnpm python:info
 
 它会重建整个 `backend/.venv`，但不清理用户数据、模型文件或全局 uv 缓存。
 
+## 构建提示清单缺失
+
+若旧日志包含 `Bundled Python manifest missing`，更新当前分支后重新运行 `pnpm build`。普通对照版使用 `pnpm build:plain`。两种构建和 `pnpm clean` 在同一项目目录内互斥。
+
+- 构建脚本在编译与符号清理之后，才根据已验证的解释器和 DLL 路径生成 `build/backend/manifest.json`，随后立即回读。打包前如果这份临时清单消失，脚本可以重新生成。
+- 若仍失败，保留日志中的完整文件路径和系统错误码。`ENOENT` 表示路径不存在，`EACCES`、`EPERM` 或 `EBUSY` 提示检查文件权限或占用。
+- 已打包的 `resources/backend/manifest.json` 必须与本次生成的清单一致。缺失或不一致时构建失败，请勿从旧版本拷贝清单。
+
 ## 绿色版无法启动后端
 
 首先确认复制的是**整个** `dist/win-unpacked/`，而非只有 `SampleApp.exe`。

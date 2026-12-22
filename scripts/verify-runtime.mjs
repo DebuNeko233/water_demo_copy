@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
+import { readManifest } from './lib/runtime-manifest.mjs'
 import { parseRuntimeVersion } from './lib/runtime-version.mjs'
 import { containedRelative, loadedDllPython } from './lib/runtime-copy.mjs'
 
@@ -16,9 +17,7 @@ if (process.platform !== 'win32') {
 }
 
 const root = path.resolve(process.argv[2] ?? 'build/backend')
-const manifestPath = path.join(root, 'manifest.json')
-assert.ok(fs.existsSync(manifestPath), 'Bundled Python manifest missing: ' + manifestPath)
-const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+const manifest = JSON.parse(await readManifest(root))
 assert.equal(typeof manifest.python, 'string')
 const executable = path.resolve(root, manifest.python)
 const relative = path.relative(root, executable)

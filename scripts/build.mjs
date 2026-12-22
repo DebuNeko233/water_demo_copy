@@ -4,6 +4,8 @@
  */
 
 import { createHash } from 'node:crypto'
+import { acquireBuildLock } from './lib/build-lock.mjs'
+import { runtimeManifest, stageManifest, checkManifest } from './lib/runtime-manifest.mjs'
 import { protectEntrypoints } from './lib/protect-electron.mjs'
 import { auditElectron, checkTree } from './lib/release-audit.mjs'
 import { spawnSync } from 'node:child_process'
@@ -140,6 +142,8 @@ if (process.platform !== 'win32' || process.arch !== 'x64') {
 // 正式运行时使用独立副本，避免依赖和开发机 uv 缓存之间的硬链接。
 const env = { ...process.env, UV_LINK_MODE: 'copy' }
 
+// 必须在清理之前取得锁。竞争失败的进程也不能进入 catch 清理已有输出。
+const release = await acquireBuildLock(root)
 try {
   fs.rmSync(output, cleanup)
   if (!hardened) console.warn('[build] Plain comparison build contains source. Do not distribute.')
@@ -183,15 +187,6 @@ try {
   // 隔离模式验证发行环境可以独立导入，避免开发机路径掩盖缺包问题。
   run(python, ['-I', '-c', 'import fastapi, uvicorn, loguru, sample_backend; print("Backend import passed")'])
 
-  // The packaged manifest points only to the self-contained release copy.
-  const relativePython = path.relative(finalBackend, python).replaceAll('\\', '/')
-  fs.writeFileSync(path.join(finalBackend, 'manifest.json'), JSON.stringify({
-    python: relativePython,
-    python_version: pythonVersion,
-    python_dll: path.relative(finalBackend, path.join(runtime, source.dllRelative)).replaceAll('\\', '/'),
-    backend_package: 'sample_backend',
-  }, null, 2) + '\n')
-
   const site = path.join(runtime, 'Lib', 'site-packages')
   if (hardened) {
     fs.rmSync(requirements)
@@ -202,7 +197,10 @@ try {
     }
   }
   // 不移动已执行过的 Python 目录，避免 Windows EPERM。
-  ensureRuntimeDll(source, runtime, 'final backend')
+  const dll = ensureRuntimeDll(source, runtime, 'final backend')
+  // 编译、临时工具和符号清理全部结束后，才生成发行清单并立即回读。
+  const manifest = runtimeManifest(finalBackend, python, dll, pythonVersion)
+  await stageManifest(finalBackend, manifest)
   // Before Electron copies resources, validate all interpreter components,
   // native dependencies and real MP4/AVI decoding in an isolated process.
   run(process.execPath, ['scripts/verify-runtime.mjs', finalBackend])
@@ -215,8 +213,10 @@ try {
   const viteEnv = { ...process.env, ZEBO_HARDEN_BUILD: hardened ? '1' : '0' }
   run(packageManager, [...prefix, 'electron-vite', 'build'], { env: viteEnv })
   const hashes = hardened ? protectEntrypoints(root) : null
+  await stageManifest(finalBackend, manifest)
   run(packageManager, [...prefix, 'electron-builder', '--win', '--dir', '--x64',
     '--config', hardened ? 'scripts/hardened.yml' : 'scripts/plain.yml'])
+  await checkManifest(releaseBackend, manifest)
   const bundled = path.join(releaseBackend, 'runtime')
   const packagedSite = path.join(bundled, 'Lib', 'site-packages')
   const executable = path.join(bundled, 'python.exe')
@@ -238,4 +238,6 @@ try {
   console.error('[build] Failed:', error)
   process.exitCode = 1
   fs.rmSync(output, cleanup)
+} finally {
+  release()
 }
