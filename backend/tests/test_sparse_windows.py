@@ -28,7 +28,6 @@ def test_live_sparse_alarm_archived_once(tmp_path, interval_ms):
     cap = LiveWaveCapture(src, start=False)
     cap.trace_enabled = False
     video._source_kind = 'hantek'
-    video._live_started = time.monotonic()
     video._cap = cap
     video._detector = WaveformDetector(LAYOUT, cfg)
     video._sample_stream = stream.SampleStream(cfg.raw_check)

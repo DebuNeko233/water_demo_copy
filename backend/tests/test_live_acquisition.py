@@ -325,3 +325,71 @@ def test_triggered_start_waits_for_window_then_locks_baseline(monkeypatch, tmp_p
             result = post('video/next', session_id=sid)['result']
         assert 385 < result['active_layout']['baseline']['y'] < 400
         assert c.get('/api/waveform/profile').json()['layout'] is None
+
+
+@pytest.mark.parametrize('kind', ['hantek', 'live_demo'])
+def test_same_tick_frames_keep_order_and_sample_time(monkeypatch, kind):
+    """同刻度的独立触发不能丢帧；模拟采样时长不受主机时钟影响。"""
+    from types import SimpleNamespace
+    from sample_backend.services import video_stream
+    from sample_backend.services.waveform_detection import WaveSettings
+    from test_monitor_phase_one import LAYOUT
+
+    tick = 1024.
+    coarse = time.monotonic()
+    monkeypatch.setattr(video_stream, 'time', SimpleNamespace(
+        perf_counter=lambda: tick, monotonic=lambda: coarse))
+    stream = video_stream.PythonVideoStream()
+    # 手动送入固定顺序的数据，避免线程调度和本机时钟精度影响用例。
+    monkeypatch.setattr(stream, '_live_loop', lambda sid: None)
+    source = VideoSourceSettings(kind=kind, raw_window_s=.04)
+
+    def start():
+        cap = LiveWaveCapture(source, start=False)
+        monkeypatch.setattr(cap.reader, 'take', lambda: (signal(0), cap.reader.stats()))
+        session = stream._open_capture(video_stream.WaveVideoOpenInput(detecting=True),
+                                       source, LAYOUT, WaveSettings(), cap)
+        return cap, session['frame']
+
+    try:
+        cap, first = start()
+        times = [first['time_s']]
+        assert times == [0.]
+        for i in range(1, 9):
+            if i == 4:
+                tick += .125
+            cap.accept(signal(i), cap.reader.stats())
+            packet = stream._next_locked(with_preview=False, received=True)
+            result = packet['result']
+            t = packet['time_s']
+            assert packet['frame_index'] == i
+            assert t > times[-1]
+            assert t == result['time_s'] == result['history'][-1]['time_s']
+            assert stream._detector.last_time == (t if kind == 'hantek' else (i+1)*400/10000)
+            assert result['acquisition']['host_ms'] == 42
+            times.append(t)
+        assert 0 < times[3] < 1e-9
+        assert times[4] == .125
+        assert times[-1] - .125 < 1e-9
+        stream.close()
+        _, reopened = start()
+        assert reopened['time_s'] == 0 and reopened['frame_index'] == 0
+    finally:
+        stream.close()
+
+
+def test_live_clock_does_not_count_burst_as_alarm_duration(monkeypatch):
+    from types import SimpleNamespace
+    from sample_backend.services import video_stream
+
+    monkeypatch.setattr(video_stream, 'time', SimpleNamespace(perf_counter=lambda: 10.))
+    stream = video_stream.PythonVideoStream()
+    previous = stream._live_frame_time(10.25)
+    for _ in range(10000):
+        current = stream._live_frame_time(10.25)
+        assert current > previous
+        previous = current
+    assert previous - .25 < 1e-9
+    with pytest.raises(InvalidFrame):
+        stream._live_frame_time(10.125)
+    assert stream._live_frame_time(11.) == 1.

@@ -1,6 +1,7 @@
 """波形会话负责按序分析采样窗，界面只接收数值轨迹和同窗结果。"""
 from __future__ import annotations
 
+import math
 import threading
 import time
 from collections import deque
@@ -66,7 +67,7 @@ class PythonVideoStream:
         self._source_kind = ''
         self._history = deque(maxlen=1500)
         self._sample_stream = None
-        self._live_started = 0.0
+        self._reset_live_clock()
         self._detecting = True
         self._calibration_pending = False
         self._calibration_since = None
@@ -194,7 +195,7 @@ class PythonVideoStream:
                 self._duration = getattr(cap, 'duration_s', frame_count / fps) if frame_count and not live else 0.0
                 self._frame_count = frame_count if not live else 0
                 self._source_kind = settings.kind
-                self._live_started = time.monotonic()
+                self._reset_live_clock()
                 self._detect_after = 0.
                 self._live_stop = False
                 self._live_error = ''
@@ -442,6 +443,23 @@ class PythonVideoStream:
         self._live_overlay_result = None
         self._history.clear()
 
+    def _reset_live_clock(self) -> None:
+        # 会话起点与解码完成时刻使用同一个高精度时钟。采集接收、超时仍用 monotonic。
+        self._live_started = self._last_live_tick = time.perf_counter()
+        self._last_live_time = -1.0
+
+    def _live_frame_time(self, tick: float) -> float:
+        if tick < self._last_live_tick:
+            raise InvalidFrame('实时会话时钟回退')
+        elapsed = tick - self._live_started
+        # Windows 上同一时钟刻度可能处理多帧。只移动到下一个可表示的秒值，
+        # 不按帧率虚增报警时长；下一刻度仍相对原始会话起点计时。
+        if elapsed <= self._last_live_time:
+            elapsed = math.nextafter(self._last_live_time, math.inf)
+        self._last_live_tick = tick
+        self._last_live_time = elapsed
+        return elapsed
+
     def _next_locked(self, with_preview: bool = True, *, received=False) -> dict:
         started = time.perf_counter()
         cap = self._cap
@@ -457,7 +475,7 @@ class PythonVideoStream:
         decoded_at = time.perf_counter()
         index = self._next_index
         self._next_index += 1
-        t = time.monotonic() - self._live_started if self._source_kind in LIVE_WAVES else index/self._fps
+        t = self._live_frame_time(decoded_at) if self._source_kind in LIVE_WAVES else index/self._fps
         data = None
         summary = getattr(self._cap, 'summary', None)
         realtime = isinstance(self._cap, LiveWaveCapture)

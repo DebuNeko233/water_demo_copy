@@ -112,3 +112,15 @@ def test_region_fill_is_fixed_and_does_not_modify_analysis_frame():
     assert tuple(b[y0,x0]) == (40,50,230)
     np.testing.assert_array_equal(raw, before)
     np.testing.assert_array_equal(a[0,0], before[0,0])
+
+
+def test_duplicate_or_reversed_detector_time_still_requires_reset():
+    detector = WaveformDetector(layout())
+    image = frame()
+    detector.process(image, .5)
+    for invalid in (.5, .25, -1., float('nan'), float('inf')):
+        with pytest.raises(ValueError, match='timestamp'):
+            detector.process(image, invalid)
+        assert detector.last_time == .5
+    detector.reset()
+    assert detector.process(image, 0.)['time_s'] == 0.

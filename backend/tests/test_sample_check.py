@@ -306,7 +306,6 @@ def test_hardware_confirmed_window_archives_once_and_gap_resets(tmp_path):
                                              beam_channel='X1', ttlb_channel='X2'), start=False)
     cap.trace_enabled = False
     stream._source_kind = 'hantek'
-    stream._live_started = time.monotonic()
     stream._cap = cap
     stream._detector = WaveformDetector(LAYOUT, cfg)
     stream._sample_stream = SampleStream(cfg.raw_check)

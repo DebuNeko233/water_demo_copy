@@ -31,6 +31,8 @@ SCAN/BEAM 通过原有源设置、标定、播放和检测接口接入；扩展�
 | POST /api/waveform/open | 开启检测用 detecting=true、start_time_s=0。三个角色均可启动检测。只预览或指定非零起点需开发者 admin_token |
 | POST /api/video/next、/api/video/seek、/api/video/detection/start、/api/video/detection/stop | 波形 session_id 以 wave- 开头。登录后各角色均可读取数值窗口和启停检测，跳转和关闭会话需开发者。更换来源或配置后重新打开 |
 
+实时会话的 `time_s` 表示帧处理时相对会话起点的秒数。帧、检测结果和对应历史条目共用时间戳。同一高精度时钟刻度内按处理顺序取下一个可表示的秒值，下一刻度仍从原点计算。重新打开会话会重置计时，启停检测不会重置。该值不替代硬件触发时间 `host_ms`，也不用于证明连续采样。连续模拟流的检测计时仍取采样位置，文件回放仍用帧号与帧率。
+
 检测结果 algorithms 以 ID 索引 mode、hits、invalid、scores、triggered 和 reason。triggered_algorithms 只含主判据的当帧命中，最终状态仍由质量检查与连续确认决定。可用原因包括 INPUT_UNAVAILABLE、ALGORITHM_ERROR 和 NO_DECISION_RULE。signal.trace_state 增加 disabled、error，这两种情况下其余 trace 字段可以缺省。原 CSV 列顺序保留。[使用及测试](phase-one-validation.md)
 
 ## 一张总览图
