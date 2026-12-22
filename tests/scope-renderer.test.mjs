@@ -389,3 +389,79 @@ test('an open tail can still join a side, and an isolated run can span two batch
     }
   }
 })
+
+function supportArches(){
+  const points=[[.18,.1],[.22,.33],[.25,.1],[.75,.1],[.78,.33],[.82,.1]]
+  return xyBatch(1,points,[0,1,1,0,1,1])
+}
+
+test('trim both directions only at confirmed breaks, protect turns, outer sides and the baseline',()=>{
+  const scope=smallScope()
+  scope.setFit(0)
+  const data={...voltage,sample_rate:5e6}
+  const points=[
+    [.33,.1],[.37,.30],[.43,.52], // left suffix
+    [.57,.52],[.63,.30],[.67,.1], // right prefix
+    [.34,.1],[.38,.30],[.46,.40],[.54,.38], // through center
+    [.30,.1],[.35,.30],[.40,.54],[.43,.40], // turns back
+    [.29,.1],[.30,.32],[.32,.51], // outer
+    [.33,.1],[.39,.35],[.42,.59],[.44,.90], // top
+    [.32,.1],[.37,.25],[.43,.41] // still open
+  ]
+  const links=[0,1,1,0,1,1,0,1,1,1,0,1,1,1,0,1,1,0,1,1,1,0,1,1]
+  const tail=xyBatch(2,points,links)
+  const batches=[backdrop(1),supportArches(),tail]
+  scope.update({...data,batches})
+  const p=scope.history.at(-1)
+  assert.deepEqual([...p.hidden],[1,2,3,4])
+  assert.deepEqual(p.raw,decode(tail.paths[0]))
+  assert.deepEqual([...p.link],links)
+  const initial=scope.sum.slice()
+  scope.setFit(1)
+  scope.setFit(0)
+  assert.deepEqual(scope.sum,initial)
+  scope.update({...data,begin:1,reset:false,batches:[]})
+  assert.equal(p.hidden,undefined)
+  const fresh=smallScope()
+  fresh.setFit(0)
+  fresh.update({...data,begin:1,batches:[tail]})
+  assert.deepEqual(scope.sum,fresh.sum)
+  scope.update({...data,batches})
+  assert.deepEqual(scope.sum,initial)
+})
+
+test('a distance-only split never removes the two halves of a measured arch',()=>{
+  const scope=smallScope()
+  const points=[[.33,.1],[.37,.3],[.43,.52],[.57,.52],[.63,.3],[.67,.1]]
+  for(const gap of [1,0]){
+    const batch=xyBatch(2,points,[0,1,1,1,1,1])
+    batch.steps=[Buffer.from(Uint16Array.from([0,1,1,gap,1,1]).buffer).toString('base64')]
+    scope.update({...voltage,sample_rate:5e6,batches:[backdrop(1),supportArches(),batch]})
+    const p=scope.history.at(-1)
+    assert.equal(p.link[3],0)
+    assert.deepEqual([...(p.hidden??[])],gap?[]:[1,2,3,4])
+  }
+})
+
+test('trim to a measured junction across packets without losing the outgoing visible edge',()=>{
+  const data={...voltage,sample_rate:5e6}
+  const scope=smallScope()
+  const side=xyBatch(1,[[.57,.52],[.62,.38]],[0,1])
+  const carry=xyBatch(2,[[.66,.26],[.71,.1]],[1,1])
+  const arch=xyBatch(1,[[.58,.10],[.66,.26],[.73,.10]],[0,1,1])
+  const base=[backdrop(1),supportArches(),arch]
+  scope.update({...data,batches:[...base,side]})
+  assert.equal(scope.history.at(-1).hidden,undefined)
+  scope.update({...data,reset:false,batches:[carry]})
+  assert.deepEqual([...scope.history.at(-2).hidden],[0,1])
+  assert.equal(scope.history.at(-1).hidden,undefined)
+  const sum=scope.sum.slice()
+  scope.repaint()
+  assert.deepEqual(scope.sum,sum)
+  scope.update({...data,reset:false,begin:1,batches:[]})
+  const remaining=scope.sum.slice()
+  scope.repaint()
+  assert.deepEqual(scope.sum,remaining)
+  scope.update({...data,reset:false,begin:2,batches:[]})
+  assert.ok(scope.sum.every(x=>x===0))
+})

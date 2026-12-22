@@ -1,9 +1,10 @@
-// 仅筛掉两端都已断开的中心短残段。整段判定，不能剪短连到侧边或基线的轨迹。
+// 先处理两端已断开的中央短残段，再检查单端断线。
+import { hideTails } from './scope-tails.mjs'
 import { extent } from './scope-trail.mjs'
 
 /** @typedef {{xy: Float32Array, link: Uint8Array, raw: {xy: Float32Array, link: Uint8Array}}} Trace */
 /** @param {Trace[]} paths @param {number[]} bounds */
-export function floatingFragments(paths,bounds) {
+export function floatingFragments(paths,bounds,trimTails=true) {
   /** @type {Map<Trace, Set<number>>} */
   const hidden=new Map()
   const range=extent(paths)
@@ -43,5 +44,6 @@ export function floatingFragments(paths,bounds) {
   }
   // 最后一个未闭合的段可能延续到下一批，不能提前隐藏。
   if(low<.12*count)hidden.clear()
+  else if(trimTails)hideTails(paths,range,hidden)
   return hidden
 }

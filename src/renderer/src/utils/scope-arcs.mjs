@@ -243,9 +243,9 @@ function disjoint(result) {
 
 // 根据当前缩放检查最终像素，防止已有平滑线在两个采样点之间凸入候选弧线。
 // 余辉不参与匹配。只在 putImageData 之后绘制，不向亮度累加器写入推算值。
-export function drawArcs(scope) {
+export function drawArcs(scope,arcs) {
   if(!scope.fitLevel || !(scope.data.sample_rate>0)) return []
-  const arcs=matchArcs(scope.history)
+  arcs??=matchArcs(scope.history)
   if(!arcs.length) return []
   const {ctx,w,h,radius,sum}=scope
   const [left,right,low,high]=scope.data.bounds

@@ -1,5 +1,5 @@
 import { floatingFragments } from './scope-fragments.mjs'
-import { drawArcs } from './scope-arcs.mjs'
+import { drawArcs, matchArcs } from './scope-arcs.mjs'
 import { Trail, extent, moved } from './scope-trail.mjs'
 import { traceLinks, checkFitted } from './scope-links.mjs'
 import { smoothPath } from './smoothing-spline.mjs'
@@ -96,6 +96,7 @@ export class Scope {
    const startIndex=j ? i : i-1
    const start=this.history[startIndex]
    const k=j ? j-1 : start.link.length-1
+   if(start.hidden?.has(k))return
    const x=start.points[2*k], y=start.points[2*k+1]
    const X=end.points[2*j], Y=end.points[2*j+1]
    const dx=X-x, dy=Y-y
@@ -136,21 +137,34 @@ export class Scope {
      this.stamp(points[2*j],points[2*j+1],dir)
    }
  }
- // 仅更新显隐发生变化的点和对应边。只改画笔累加值，不改采样、链接或拟合结果。
- filterFragments() {
-   if(!this.w || !this.data.sample_rate)return
-   const masks=floatingFragments(this.history,this.data.bounds)
+ // 增量隐藏或恢复时，段首的入边和段尾的出边都要更新。两端一起变化的边只处理一次。
+ changeInk(masks,dir) {
    for(let i=0;i<this.history.length;i++){
-     const p=this.history[i],next=masks.get(p),prior=p.hidden
-     if(!prior && !next)continue
-     const toggle=(j,dir)=>{
-       this.edge(i,j,dir)
+     const p=this.history[i],indices=masks.get(p)
+     if(!indices)continue
+     for(const j of indices){
+       if(p.hidden?.has(j))continue
        this.stamp(p.points[2*j],p.points[2*j+1],dir)
+       this.edge(i,j,dir)
+       const k=j+1<p.link.length?i:i+1
+       const t=k===i?j+1:0
+       if(k<this.history.length && !masks.get(this.history[k])?.has(t))this.edge(k,t,dir)
      }
-     if(next)for(const j of next)if(!prior?.has(j))toggle(j,-1)
-     p.hidden=next
-     if(prior)for(const j of prior)if(!next?.has(j))toggle(j,1)
    }
+ }
+ filterFragments() {
+   if(!this.w || !this.data.sample_rate)return []
+   // 先匹配，候选帧保留原来的全部侧边和像素遮挡检查。
+   const arcs=this.fitLevel?matchArcs(this.history):[]
+   const masks=floatingFragments(this.history,this.data.bounds,!arcs.length)
+   const previous=new Map()
+   this.changeInk(masks,-1)
+   for(const p of this.history){
+     if(p.hidden)previous.set(p,p.hidden)
+     p.hidden=masks.get(p)
+   }
+   this.changeInk(previous,1)
+   return arcs
  }
  setFit(level) {
    if (this.fitLevel===level) return
@@ -209,12 +223,11 @@ export class Scope {
    this.clear()
    for (const path of this.history) {path.hidden=undefined;this.project(path)}
    for (let i=0;i<this.history.length;i++) this.apply(i,1)
-   this.filterFragments()
-   this.paint()
+   this.paint(this.filterFragments())
  }
- paint() {
+ paint(arcs) {
    this.ctx.putImageData(this.frame,0,0)
-   this.arcs=drawArcs(this)
+   this.arcs=drawArcs(this,arcs)
    if (this.data.mode) {
      const [x0,x1,y0,y1]=this.data.bounds
      this.ctx.fillStyle='#adc7da'
@@ -252,7 +265,7 @@ export class Scope {
        this.append({stop:b.stop,raw,steps,seams:b.seams?.[i],thinned:b.thinned?.[i]})
      }
    }
-   this.filterFragments()
+   const arcs=this.filterFragments()
    if(glow){
      const current=extent(this.history.slice(first))
      const jump=moved(current,this.lastExtent,data.bounds)
@@ -262,7 +275,7 @@ export class Scope {
      }
      if(current) this.lastExtent=current
    }
-   if (this.w) this.paint()
+   if (this.w) this.paint(arcs)
  }
 }
 
