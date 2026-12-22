@@ -12,7 +12,7 @@ import { setTimeout as pause } from 'node:timers/promises'
 import WebSocket from 'ws'
 import { waitForJsonFile, killWindowsPid } from './helpers.mjs'
 
-const release = path.resolve('dist/win-unpacked/resources/backend')
+const release = path.resolve(process.argv[2] ?? 'dist/win-unpacked/resources/backend')
 const manifest = JSON.parse(fs.readFileSync(path.join(release, 'manifest.json'), 'utf8'))
 const executable = path.join(release, manifest.python)
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'sample-backend-smoke-'))
@@ -88,6 +88,34 @@ async function test() {
   })
   if ((await echo.json()).message !== 'offline release') {
     throw new Error('Packaged HTTP echo failed')
+  }
+  // 在临时工位核对编译后的路由、角色及会话撤销，不访问现场账号。
+  const request = async (route, expected, body, account) => {
+    const response = await fetch(base + '/api/' + route, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'x-session-token': token, 'content-type': 'application/json',
+        ...(account ? { 'x-account-token': account } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    })
+    if (response.status !== expected) throw new Error(route + ' returned ' + response.status)
+    return response.json()
+  }
+  await request('waveform/profile', 403)
+  const password = randomBytes(18).toString('hex')
+  const { admin_token } = await request('users/setup', 200, { password })
+  await request('users/dev-login', 404, {}, admin_token)
+  await request('waveform/profile/defaults', 200, undefined, admin_token)
+  for (const role of ['operator', 'supervisor']) {
+    await request('users/accounts/create', 200, { admin_token, username: role, role, password }, admin_token)
+  }
+  for (const role of ['operator', 'supervisor']) {
+    const session = await request('users/login', 200, { username: role, password })
+    const key = session.admin_token
+    if (session.role !== role) throw new Error('Unexpected account role')
+    await request('users/accounts', 403, { admin_token: key }, key)
+    await request('incidents/list', role === 'operator' ? 403 : 200, { admin_token: key }, key)
+    await request('users/logout', 200, { admin_token: key }, key)
+    await request('waveform/profile', 403, undefined, key)
   }
   await checkWebSocket(base.replace('http:', 'ws:') + '/ws/events')
 

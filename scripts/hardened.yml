@@ -1,0 +1,14 @@
+extends: ./electron-builder.yml
+extraMetadata:
+  main: ./out/main/index.cjs
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+files:
+  - '!**/*.{map,pdb,py,pyc,pyo,pyi,ts,tsx,vue}'
+  # Vue and Element Plus are already bundled by Vite. Only ws is external to the main process.
+  - '!node_modules/**'
+  - 'node_modules/ws/**'

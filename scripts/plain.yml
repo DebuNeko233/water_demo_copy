@@ -1,0 +1,3 @@
+extends: ./electron-builder.yml
+directories:
+  output: dist/plain

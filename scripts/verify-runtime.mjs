@@ -44,6 +44,7 @@ for (const item of [
 
 const verification = loadedDllPython + `
 import os, sys, json, importlib, pathlib, tempfile
+sys.dont_write_bytecode = True
 expected = tuple(int(part) for part in sys.argv[1].split('.'))
 actual = tuple(sys.version_info[:len(expected)])
 assert actual == expected, (

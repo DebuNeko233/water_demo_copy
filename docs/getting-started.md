@@ -19,7 +19,7 @@
 
 ## 1. 开发机首次运行
 
-当前重点平台：Windows x64。安装 **Node.js 22+、pnpm** 即可，**uv 无需手工安装**：首次需要 Python 时自动执行 `uv self version` 检测系统 uv；系统没有 uv 才下载官方二进制到项目 `.tools/uv/`。首次下载需联网，且会校验官方 SHA-256。
+当前重点平台：Windows x64。安装 **Node.js 22.12+、pnpm** 即可，**uv 无需手工安装**：首次需要 Python 时自动执行 `uv self version` 检测系统 uv；系统没有 uv 才下载官方二进制到项目 `.tools/uv/`。首次下载需联网，且会校验官方 SHA-256。
 在 PowerShell 的项目根目录执行：
 
 ~~~powershell
@@ -83,17 +83,29 @@ pnpm typecheck
 pnpm test:scripts
 ~~~
 
-需要打包绿色目录时，在 **Windows x64** 执行：
+在 **Windows x64** 构建正式版前，请安装 Visual Studio Build Tools 的“使用 C++ 的桌面开发”工作负载（含 MSVC x64 和 Windows SDK），再执行以下命令。
 
 ~~~powershell
 pnpm build
 ~~~
 
-成功产物在 `dist/win-unpacked/`。
-必须复制整个文件夹，不能只复制 `SampleApp.exe`。
+正式版只交付构建成功后的完整 `dist/win-unpacked/` 目录，入口为 `ZeboVision.exe`。开发方式和工位启动命令保持不变。构建机经过 uv 安装隔离的 Nuitka 4.4.4，工位无需安装 Python、编译器或 Node.js。首次构建需联网，测试会启动隐藏的 Electron 窗口。
 
-打包过程复制 uv 缓存中已经安装的 Python 解释器，缺少对应版本时才下载；
-构建使用独立运行时，不依赖最终用户安装 Python、Node.js 或 uv。下载 uv 只发生在开发/构建机，**不会进入绿色软件**。
+| 命令 | 输出 | 用途 |
+| --- | --- | --- |
+| `pnpm build` | `dist/win-unpacked/` | 正式版，编译、校验或启动失败即中止，不会退回源码打包 |
+| `pnpm build:plain` | `dist/plain/win-unpacked/` | 仅供内部定位兼容性问题，包含业务源码，禁止交付 |
+
+两条命令共用 `build/backend` 和 `out`，应依次运行。请勿单独运行 electron-builder 代替完整构建。
+
+### 正式版校验
+
+1. 在发行副本内核对已安装模块和仓库源文件。将后端生产模块编译为一个随 CPython 版本匹配的 `.pyd`，不编入开发登录模块。保留两个由构建生成的固定启动文件，兼容 `python -I -m sample_backend`。标准库和第三方库仍可含 Python 源文件。
+2. 压缩渲染资源，离线混淆主进程与预加载入口，保留预加载沙箱。从最终 EXE 回读五项开关，禁用 RunAsNode、Node 环境参数和命令行调试，启用 ASAR 完整性校验和仅加载 app.asar。
+3. 检查 EXE 内嵌的 ASAR 摘要、逐文件及分块摘要、入口和原生扩展复制前后的摘要。拒绝业务源码、开发入口、非预期采集组件、源映射和调试符号。新增算法模块会自动纳入覆盖检查，新增非代码资源需要同步维护 `scripts/lib/compile-backend.py` 内的清单。
+4. 对比编译前、编译后及最终包的模拟波形逐窗结果。验证角色权限、HTTP、WebSocket、未登录主界面、日志和进程退出。测试使用临时工位，不要求接入示波器。硬件采集仍需现场验收。
+
+这些措施提高了分析和修改发行包的成本。ASAR 校验范围不包含外部 Python 运行时和厂商 DLL，构建时的摘要核对也不能代替数字签名或工位访问控制。
 
 可在 [GitHub Actions](../.github/workflows/quality.yml) 查看自动化验证：
 Python 测试、TypeScript、构建、打包的 Python 通信测试、打包的 Electron

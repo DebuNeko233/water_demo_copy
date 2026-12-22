@@ -22,7 +22,7 @@ const reportPath = path.join(folder, 'report.json')
 
 function launch() {
   return new Promise((resolve, reject) => {
-    const child = spawn(executable, ['--smoke-test'], {
+    const child = spawn(executable, ['--smoke-test', '--user-data-dir=' + path.join(folder, 'profile')], {
       windowsHide: true,
       stdio: 'ignore',
       env: { ...process.env, APP_SMOKE_REPORT: reportPath },
@@ -58,5 +58,5 @@ try {
   assert.equal(isWindowsPidAlive(report.pythonPid), false, 'A managed Python process was left running')
   console.log('Packaged Electron smoke passed: launched Python, HTTP API, clean process exit')
 } finally {
-  fs.rmSync(folder, { force: true, recursive: true })
+  fs.rmSync(folder, { force: true, recursive: true, maxRetries: 5, retryDelay: 200 })
 }

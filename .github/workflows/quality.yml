@@ -5,12 +5,14 @@ permissions:
 
 on:
   push:
-    branches: [main]
+    branches: [main, refactor/waveform-data-pipeline]
   pull_request:
 
 jobs:
   # Windows 验证真实绿色包、Electron 进程所有权和 Python 退出清理。
   test-windows:
+    # 重构分支只在显式要求构建验证时运行，不发布测试包。
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || contains(github.event.head_commit.message, '[build-check]')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -51,13 +53,6 @@ jobs:
         run: node scripts/smoke/electron.mjs
       - name: Check Python watchdog after forced Electron termination
         run: node scripts/smoke/parent-exit.mjs
-      - name: Upload portable Windows application
-        uses: actions/upload-artifact@v4
-        with:
-          name: ZeboVision-windows-x64
-          path: dist/win-unpacked/
-          if-no-files-found: error
-          compression-level: 3
       - name: Verify bundled Python
         shell: pwsh
         run: |
@@ -66,11 +61,25 @@ jobs:
           $config = Get-Content $manifest -Raw | ConvertFrom-Json
           $python = Join-Path "dist/win-unpacked/resources/backend" $config.python
           if (!(Test-Path $python)) { throw "Bundled Python missing: $python" }
-          & $python -I -c "import sample_backend, fastapi, uvicorn, loguru; print('Bundled runtime OK')"
+          & $python -IB -c "import sample_backend, fastapi, uvicorn, loguru; print('Bundled runtime OK')"
           if ($LASTEXITCODE -ne 0) { throw "Bundled Python failed" }
+          # 其他启动测试会缓存两个固定入口，上传前清理并复核后端。
+          $site = Join-Path (Split-Path $python) 'Lib/site-packages'
+          Remove-Item -LiteralPath (Join-Path $site 'sample_backend/__pycache__') -Recurse -Force -ErrorAction SilentlyContinue
+          & $python -IB scripts/lib/compile-backend.py audit $site
+          if ($LASTEXITCODE -ne 0) { throw "Unexpected files in compiled backend" }
+      - name: Upload portable Windows application
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZeboVision-windows-x64
+          path: dist/win-unpacked/
+          if-no-files-found: error
+          compression-level: 3
 
   # Linux 只校验跨平台源码、Node 辅助工具和 Python 单测；不打 Windows 包。
   test-linux:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

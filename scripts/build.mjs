@@ -3,6 +3,9 @@
  * 不复制开发 .venv，用户只需完整的 win-unpacked 目录。
  */
 
+import { createHash } from 'node:crypto'
+import { protectEntrypoints } from './lib/protect-electron.mjs'
+import { auditElectron, checkTree } from './lib/release-audit.mjs'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -94,7 +97,43 @@ function preparePythonRuntime() {
   return { python: packagedPython, source }
 }
 
-if (process.platform !== 'win32') {
+const args = process.argv.slice(2)
+if (args.length && (args.length !== 1 || args[0] !== '--plain')) {
+  throw new Error('Usage: node scripts/build.mjs [--plain]')
+}
+const hardened = args.length === 0
+const releaseBackend = hardened
+  ? path.join(root, 'dist', 'win-unpacked', 'resources', 'backend')
+  : path.join(root, 'dist', 'plain', 'win-unpacked', 'resources', 'backend')
+const output = path.resolve(releaseBackend, '../..')
+const cleanup = { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }
+const reference = path.join(buildRoot, 'waveform-reference.json')
+
+function compileBackend(python, site) {
+  run(python, ['-IB', '-m', 'unittest', 'discover', '-s', 'scripts/tests', '-p', 'test_*.py'])
+  run(python, ['-IB', 'scripts/lib/check-backend.py', 'reference', site, reference])
+  // 编译器和临时 C 文件只在 build/ 下使用，不能安装到发行解释器。
+  const tools = fs.mkdtempSync(path.join(buildRoot, 'nuitka-'))
+  const compiler = path.join(tools, 'Scripts', 'python.exe')
+  const env = { ...basePythonEnvironment(), UV_LINK_MODE: 'copy' }
+  try {
+    run('uv', ['venv', '--python', python, tools], { env })
+    run('uv', ['pip', 'install', '--python', compiler, 'Nuitka==4.4.4'], { env })
+    run(compiler, ['-IB', 'scripts/lib/compile-backend.py', 'compile', site], { env })
+  } finally {
+    fs.rmSync(tools, cleanup)
+  }
+}
+
+function verifyNative(python, site) {
+  run(python, ['-IB', 'scripts/lib/compile-backend.py', 'audit', site])
+  run(python, ['-IB', 'scripts/lib/check-backend.py', 'compare', site, reference])
+  const binary = fs.readdirSync(site).find(name => /^sample_backend(?:\..+)?\.pyd$/i.test(name))
+  if (!binary) throw new Error('Missing Windows native backend')
+  return createHash('sha256').update(fs.readFileSync(path.join(site, binary))).digest('hex')
+}
+
+if (process.platform !== 'win32' || process.arch !== 'x64') {
   throw new Error('The initial release builder targets Windows x64. Build on Windows.')
 }
 
@@ -102,6 +141,8 @@ if (process.platform !== 'win32') {
 const env = { ...process.env, UV_LINK_MODE: 'copy' }
 
 try {
+  fs.rmSync(output, cleanup)
+  if (!hardened) console.warn('[build] Plain comparison build contains source. Do not distribute.')
   // Electron 42+ no longer downloads itself at pnpm install time.
   ensureElectron()
   uv = await ensureUv()
@@ -151,6 +192,15 @@ try {
     backend_package: 'sample_backend',
   }, null, 2) + '\n')
 
+  const site = path.join(runtime, 'Lib', 'site-packages')
+  if (hardened) {
+    fs.rmSync(requirements)
+    compileBackend(python, site)
+    // 独立解释器和第三方 wheel 偶尔附带调试符号，仅清理 build 内的副本。
+    for (const file of fs.readdirSync(runtime, { recursive: true })) {
+      if (/\.(?:pdb|ilk|obj|map)$/i.test(file)) fs.rmSync(path.join(runtime, file))
+    }
+  }
   // 不移动已执行过的 Python 目录，避免 Windows EPERM。
   ensureRuntimeDll(source, runtime, 'final backend')
   // Before Electron copies resources, validate all interpreter components,
@@ -161,17 +211,31 @@ try {
   const packageManager = isPnpm ? 'pnpm' : 'npm'
   const prefix = isPnpm ? ['exec'] : ['exec', '--']
   run(packageManager, ['run', 'typecheck'])
-  run(packageManager, [...prefix, 'electron-vite', 'build'])
-  // Never allow previous dist contents to make an incomplete new build look
-  // complete. The only supported release is the entire win-unpacked folder.
-  fs.rmSync(path.join(root, 'dist', 'win-unpacked'), { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
-  run(packageManager, [...prefix, 'electron-builder', '--win', '--dir', '--x64'])
-  // Verify the actual files copied into the published Windows folder, not
-  // only the prepared build/backend resource directory.
-  run(process.execPath, ['scripts/verify-runtime.mjs',
-    path.join(root, 'dist', 'win-unpacked', 'resources', 'backend')])
-  console.log('Portable Windows directory: dist/win-unpacked')
+  const digest = hardened ? verifyNative(python, site) : null
+  const viteEnv = { ...process.env, ZEBO_HARDEN_BUILD: hardened ? '1' : '0' }
+  run(packageManager, [...prefix, 'electron-vite', 'build'], { env: viteEnv })
+  const hashes = hardened ? protectEntrypoints(root) : null
+  run(packageManager, [...prefix, 'electron-builder', '--win', '--dir', '--x64',
+    '--config', hardened ? 'scripts/hardened.yml' : 'scripts/plain.yml'])
+  const bundled = path.join(releaseBackend, 'runtime')
+  const packagedSite = path.join(bundled, 'Lib', 'site-packages')
+  const executable = path.join(bundled, 'python.exe')
+  if (hardened) {
+    checkTree(output)
+    await auditElectron(output, hashes)
+    if (verifyNative(executable, packagedSite) !== digest) throw new Error('Backend changed during packaging')
+  }
+  run(process.execPath, ['scripts/verify-runtime.mjs', releaseBackend])
+  if (hardened) {
+    run(process.execPath, ['scripts/smoke/backend.mjs', releaseBackend])
+    run(process.execPath, ['scripts/smoke/electron.mjs'])
+    // 真实 Electron 按原命令启动 Python，会缓存两个入口。发布前清除并复核。
+    fs.rmSync(path.join(packagedSite, 'sample_backend', '__pycache__'), cleanup)
+    run(executable, ['-IB', 'scripts/lib/compile-backend.py', 'audit', packagedSite])
+  }
+  console.log(hardened ? 'Portable Windows directory:' : 'Plain test directory:', output)
 } catch (error) {
   console.error('[build] Failed:', error)
   process.exitCode = 1
+  fs.rmSync(output, cleanup)
 }
