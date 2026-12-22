@@ -373,11 +373,14 @@ test('raw vector separates left and right and excludes observations from alarm l
   assert.equal(rawHitLabel(raw),'基线下移')
 })
 
-test('only real-time hardware shows the 250 ms capture window beside the sample rate', async () => {
+test('real-time and imported sources have separate 250 ms capture windows', async () => {
   const html = await source('hantek')
   assert.match(html,/采样档位.*采集窗口 \(ms\)\s*<input[^>]*value="250"/s)
   assert.doesNotMatch(html,/形态统计窗口/)
-  for (const kind of ['csv','demo','live_demo']) {
+  const file = await source('csv')
+  assert.match(file,/采集窗口 \(ms\)\s*<input[^>]*value="250"/)
+  assert.match(file,/形态统计窗口/)
+  for (const kind of ['demo','live_demo']) {
     const other = await source(kind)
     assert.doesNotMatch(other,/采集窗口/)
     assert.match(other,/形态统计窗口/)

@@ -100,7 +100,8 @@ def snapshot_data(cap):
                                         positions=indices, previous=previous, hardware=True, seams=seams)
             batches.append(dict(start=int(indices[0]), stop=int(indices[-1])+1, paths=[path], steps=[steps], seams=seams))
         return packet(cap.source, batches, reset=True, rate=cap.pipeline.rate, begin=batches[0]['start'], end=batches[-1]['stop'])
-    return DisplayWindow().offline(cap)
+    # 标定和异常证据必须保留判定时的形态窗。
+    return DisplayWindow().offline(cap, analysis=True)
 
 
 class DisplayWindow:
@@ -152,9 +153,15 @@ class DisplayWindow:
                 self.join = False
         return paths, steps, thinned, seams
 
-    def offline(self, cap):
+    def offline(self, cap, *, analysis=False):
         pipe = cap.pipeline
-        lo, hi = pipe.previous.geometry
+        if cap.source.kind == 'csv' and not analysis:
+            # advance 后 index 指向下一帧。形态窗在尾部可能已冻结，不能用它推算播放位置。
+            # 窗口短于一帧时，最后一帧仍需显示到选区末点。
+            t = pipe.duration if cap.index == pipe.count else (cap.index - 1) / pipe.fps
+            lo, hi = pipe.sample_span(t, cap.source.import_window_ms / 1000)
+        else:
+            lo, hi = pipe.previous.geometry
         reset = self.last is None or not lo <= self.last <= hi
         if reset:
             self.last_point = None

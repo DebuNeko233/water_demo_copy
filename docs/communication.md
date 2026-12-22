@@ -33,6 +33,8 @@ SCAN/BEAM 通过原有源设置、标定、播放和检测接口接入；扩展�
 
 开发者通过 `POST /api/video/source/config` 读取 `capture_window_ms`，通过 `POST /api/video/source/save` 提交完整来源配置。例如 `{"admin_token":"<token>","source":{"kind":"hantek","capture_window_ms":250}}` 使用其余字段的默认值。该字段只接受 20 至 2000 的整数，旧配置缺省为 250。它只控制 HT6004BX 主画面的显示时长，单独调整不会使参考失效。
 
+同一配置的 `import_window_ms` 独立控制 `kind="csv"` 的主画面，适用于 CSV 和 ZWRAW（含 metadata.json）。同样只接受 20 至 2000 的整数，缺省为 250。修改已导入数据的窗口时，沿用 config 返回的完整 source 和 raw_id，无需重新提交文件。该值不参与参考失效判断，标定快照和异常证据仍使用 `raw_window_s` 对应的形态窗。
+
 实时会话的 `time_s` 表示帧处理时相对会话起点的秒数。帧、检测结果和对应历史条目共用时间戳。同一高精度时钟刻度内按处理顺序取下一个可表示的秒值，下一刻度仍从原点计算。重新打开会话会重置计时，启停检测不会重置。该值不替代硬件触发时间 `host_ms`，也不用于证明连续采样。连续模拟流的检测计时仍取采样位置，文件回放仍用帧号与帧率。
 
 检测结果 algorithms 以 ID 索引 mode、hits、invalid、scores、triggered 和 reason。triggered_algorithms 只含主判据的当帧命中，最终状态仍由质量检查与连续确认决定。可用原因包括 INPUT_UNAVAILABLE、ALGORITHM_ERROR 和 NO_DECISION_RULE。signal.trace_state 增加 disabled、error，这两种情况下其余 trace 字段可以缺省。原 CSV 列顺序保留。[使用及测试](phase-one-validation.md)

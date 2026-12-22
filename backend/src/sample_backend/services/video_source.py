@@ -22,8 +22,9 @@ LIVE_SOURCES = LIVE_WAVES
 class VideoSourceSettings(BaseModel):
     kind: Literal['demo', 'csv', 'live_demo', 'hantek'] = 'csv'
     device_rate: Literal[50000, 125000, 250000, 500000, 1250000, 2500000, 5000000, 12500000] = 1250000
-    # 仅控制实机主画面的轨迹叠加，旧配置不从模拟或文件的 raw_window_s 继承。
+    # 实机与导入分别记住主画面叠加时长，均不改变检测用的 raw_window_s。
     capture_window_ms: int = Field(default=250, ge=20, le=2000, strict=True)
+    import_window_ms: int = Field(default=250, ge=20, le=2000, strict=True)
     device_ranges: tuple[int, int, int, int] = (8, 8, 8, 8)
     demo_case: str = 'normal'
     demo_seed: int = Field(default=42, ge=0, le=2147483647)

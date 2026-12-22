@@ -234,3 +234,27 @@ def test_change_range_without_reimport_and_invalid_save_rollback(tmp_path, monke
         assert opened['duration_s'] == .5
         packet = client.post('/api/video/seek', json={'admin_token':token,'session_id': opened['session_id'], 'time_s': .2}).json()
         assert packet['time_s'] == .2 and packet['display']['batches']
+
+
+def test_import_window_respects_recording_selection(tmp_path, monkeypatch):
+    monkeypatch.setenv('APP_DATA_DIR', str(tmp_path / 'app'))
+    path = tmp_path / 'record.zwraw'
+    recording(path)
+    with TestClient(create_app()) as client:
+        token = client.post('/api/users/setup', json={'password': 'CollectorRaw123'}).json()['admin_token']
+        source = dict(kind='csv', recording_start_s=.4, recording_duration_s=.6, raw_window_s=.04)
+        req = dict(admin_token=token, source=source, csv_path=str(path))
+        saved = client.post('/api/video/source/save', json=req).json()['source']
+        assert saved['import_window_ms'] == 250
+        profile = {'layout': asdict(WaveLayout(640, 480, 320, 72, 192, 360, 256, 220, 140))}
+        assert client.post('/api/waveform/profile/save', json={'admin_token': token, 'profile': profile}).status_code == 200
+        for ms, stop in [(250, 13000), (75, 9500), (2000, 20000)]:
+            req = dict(admin_token=token, source={**saved, 'import_window_ms': ms})
+            updated = client.post('/api/video/source/save', json=req).json()
+            assert not updated['reference_invalidated'] and updated['source']['raw_id'] == saved['raw_id']
+            session = client.post('/api/waveform/open', json={'admin_token': token, 'detecting': False}).json()
+            display = session['frame']['display']
+            assert (display['begin'], display['end']) == (8000, stop)
+            seek = dict(admin_token=token, session_id=session['session_id'], time_s=.59)
+            end = client.post('/api/video/seek', json=seek).json()['display']
+            assert (end['begin'], end['end']) == (max(8000, 20000-ms*20), 20000)

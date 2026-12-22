@@ -67,14 +67,17 @@ class WaveformPipeline:
             return min(self.hi, self.lo + math.ceil(seconds * self.rate - 1e-7))
         return int(self.data[:, 0].searchsorted(seconds))
 
+    def sample_span(self, t, width):
+        """离线前向窗口。到达选区末尾后保持最后一个完整窗口。"""
+        start = min(t, max(0., self.duration-width))
+        right = self.hi if t >= self.duration-width else self._position(start+width)
+        return self._position(start), right
+
     def window(self, i):
         t = i / self.fps
         end = self.duration if i+1 == self.count else (i+1) / self.fps
-        width = self.source.raw_window_s
-        # 保留已有离线标定的前向视野。尾部可冻结形态，新增数据仍只计一次。
-        start = min(t, max(0., self.duration-width))
-        right = self.hi if t >= self.duration-width else self._position(start+width)
-        return AnalysisWindow(self._position(t), self._position(end), self._position(start), right)
+        return AnalysisWindow(self._position(t), self._position(end),
+                              *self.sample_span(t, self.source.raw_window_s))
 
     def blocks(self, first, stop):
         if self.recording:

@@ -12,7 +12,7 @@ export function sourceForSave(saved: VideoSourceSettings, edit: VideoSourceSetti
   switch (edit.kind) {
     case 'live_demo':
     case 'demo': take('demo_case', 'demo_duration', 'demo_sample_rate', 'demo_seed'); break
-    case 'csv': take('recording_start_s', 'recording_duration_s'); break
+    case 'csv': take('recording_start_s', 'recording_duration_s', 'import_window_ms'); break
     case 'hantek': take('device_rate', 'device_ranges', 'capture_window_ms'); break
   }
   if (['csv','hantek'].includes(edit.kind)) take('scan_channel','beam_channel','ttlb_channel')
@@ -39,9 +39,9 @@ export function sourceProblem(s: VideoSourceSettings, saved: VideoSourceSettings
       if (!range(s.recording_start_s,0,86400) || !range(s.recording_duration_s,0,86400)) return '起点和时长应在 0 至 86,400 秒之间'
       if (info && s.recording_start_s >= info.duration_s) return '起点已超出所选录制的范围'
     }
+    const ms = s.kind === 'csv' ? s.import_window_ms : s.capture_window_ms
+    if (!Number.isInteger(ms) || !range(ms,20,2000)) return '采集窗口应为 20 至 2000 ms 的整数'
   }
-  if (s.kind === 'hantek' && (!Number.isInteger(s.capture_window_ms) || !range(s.capture_window_ms,20,2000)))
-    return '采集窗口应为 20 至 2000 ms 的整数'
   if (s.kind !== 'hantek' && !range(s.raw_window_s,.02,2)) return '显示范围中的统计窗口应在 0.02 至 2 秒之间'
   for (const axis of ['scan','beam'] as const) {
     const low = s[`${axis}_min`], high = s[`${axis}_max`]

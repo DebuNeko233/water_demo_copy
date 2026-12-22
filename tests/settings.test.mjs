@@ -74,3 +74,18 @@ test('hardware capture window uses whole milliseconds and stays independent acro
   assert.equal(demo.capture_window_ms,375)
   assert.equal(demo.raw_window_s,.04)
 })
+
+test('imported data keeps its own capture window when switching sources', () => {
+  assert.equal(saved.import_window_ms,250)
+  const base = {...saved, raw_id:'a'.repeat(32), capture_window_ms:375}
+  const csv = {...base, import_window_ms:125, capture_window_ms:'', raw_window_s:.04}
+  const value = sourceForSave(base,csv)
+  assert.equal(value.import_window_ms,125)
+  assert.equal(value.capture_window_ms,375)
+  assert.equal(value.raw_window_s,.04)
+  for (const n of [20,125,250,2000]) assert.equal(problem({...csv,import_window_ms:n}),'')
+  for (const n of [19,2001,250.1,'',null]) assert.match(problem({...csv,import_window_ms:n}),/采集窗口/)
+  for (const kind of ['hantek','demo','live_demo']) {
+    assert.equal(sourceForSave(value,{...value,kind,import_window_ms:''}).import_window_ms,125)
+  }
+})

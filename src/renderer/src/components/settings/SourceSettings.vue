@@ -90,13 +90,16 @@ const rates = [50000,125000,250000,500000,1250000,2500000,5000000,12500000]
       </div>
       <p v-else-if="info">{{info.rate_hz.toLocaleString()}} Sa/s · {{info.duration_s.toFixed(4)}} s · {{!info.mapping?'请核对通道':manual?'已手动修改通道':'通道已匹配'}}</p>
     </template>
-    <div class="form-grid">
+    <div class="form-grid" :class="{four:kind==='csv'}">
       <label v-for="[key,title] in axes" :key="key">{{title}}
         <select v-model="source[key]" :aria-label="title">
           <option v-if="key==='ttlb_channel'" value="">不使用</option>
           <option v-for="(ch,i) in channels" :key="ch" :value="ch"
             :disabled="kind==='csv' && !!info && (!info.channels.includes(ch) || (key==='ttlb_channel'&&info.channels.length===2))">CH{{i+1}} · {{ch}}</option>
         </select>
+      </label>
+      <label v-if="kind==='csv'" title="导入数据在主画面叠加轨迹的时长">采集窗口 (ms)
+        <input v-model.number="source.import_window_ms" type="number" min="20" max="2000" step="1"/>
       </label>
     </div>
     <template v-if="kind==='hantek'">

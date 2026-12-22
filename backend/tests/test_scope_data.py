@@ -268,3 +268,50 @@ def test_capture_window_only_crops_live_hardware_display(kind, window_ms, span, 
     assert packet['trail_span'] == .15
     assert packet['sample_rate'] == 1250000
     assert source.raw_window_s == .04
+
+
+def test_csv_display_uses_playhead_when_analysis_freezes(tmp_path, monkeypatch):
+    monkeypatch.setenv('APP_DATA_DIR', str(tmp_path))
+    path = tmp_path / 'wave.csv'
+    t = np.arange(10000) / 10000
+    np.savetxt(path, np.column_stack((t, t, t)), delimiter=',', header='time_s,scan,beam', comments='')
+    store = VideoSourceStore()
+    source = store.save(VideoSourceSettings(kind='csv', raw_window_s=.5, capture_window_ms=375),
+                        csv_path=str(path))
+    assert source.import_window_ms == 250
+    summaries = []
+    for ms in (20, 250, 2000):
+        store.save(source.model_copy(update={'import_window_ms': ms}))
+        restored = VideoSourceStore().current()
+        assert restored.import_window_ms == ms and restored.capture_window_ms == 375
+        cap = RawWaveCapture(restored)
+        cap.trace_enabled = False
+        view = DisplayWindow()
+        try:
+            assert cap.advance()
+            first = view.offline(cap)
+            assert (first['begin'], first['end']) == (0, min(ms*10, 10000))
+            assert cap.advance()
+            second = view.offline(cap)
+            if ms == 250:
+                assert not second['reset'] and second['batches'][0]['start'] == first['end']
+            assert cap.seek(18) and cap.advance()
+            assert cap.advance() and not cap.summary['geometry_updated']
+            current = view.offline(cap)
+            assert current['begin'] == min(6334, max(0, 10000-ms*10))
+            assert current['end'] == min(10000, 6334+ms*10)
+            evidence = snapshot_data(cap)
+            assert (evidence['begin'], evidence['end']) == (5000, 10000)
+            summaries.append(cap.summary)
+            assert cap.seek(29) and cap.advance()
+            tail = view.offline(cap)
+            assert (tail['begin'], tail['end']) == (max(0, 10000-ms*10), 10000)
+        finally:
+            cap.release()
+    assert summaries[0] == summaries[1] == summaries[2]
+
+
+@pytest.mark.parametrize('value', [19, 2001, 250.5, True, '250', None])
+def test_import_window_rejects_invalid_values(value):
+    with pytest.raises(ValidationError):
+        VideoSourceSettings(kind='csv', import_window_ms=value)
