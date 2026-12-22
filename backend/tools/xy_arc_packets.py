@@ -18,9 +18,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('manifest', type=Path)
     parser.add_argument('--ttl', default='', help='三通道录制传 X2，两通道省略')
+    parser.add_argument('--window-ms', type=int, default=40, help='回放窗口长度（毫秒）')
     args = parser.parse_args()
+    if args.window_ms <= 0:
+        parser.error('--window-ms 必须大于 0')
     path = args.manifest.resolve()
-    source = VideoSourceSettings(kind='csv', raw_window_s=.04, ttlb_channel=args.ttl)
+    source = VideoSourceSettings(kind='csv', raw_window_s=args.window_ms / 1000, ttlb_channel=args.ttl)
     with closing(RecordingSession(path, source, manifest=path, external=True)) as recording:
         pipe = WaveformPipeline(source, recording.frames / recording.rate, recording=recording,
                                 hi=recording.frames, unverified=True)

@@ -72,3 +72,59 @@ test('arcs span packets, never feed the glow and disappear on fit off, expiry or
   s.update({...d,batches:[]})
   assert.equal(draws,0)
 })
+
+function timedArch() {
+  const p=arch()
+  for(let k=1;k<=33;k++) p.steps[34-k]=p.steps[34+k]=4+k%2
+  return p
+}
+
+test('recover a unique pair near a short fragment only with supporting intervals on both sides',()=>{
+  const fragment=trace([[-.2,1.25],[-.16,1.30],[.16,.2]],[2])
+  const p=timedArch(),copy=structuredClone(p)
+  assert.equal(matchArcs([envelope,arch(),fragment]).length,0)
+  assert.equal(matchArcs([envelope,p,fragment]).length,1)
+  assert.deepEqual(p,copy)
+  const close=trace([[-.16,1.39],[.16,.2]],[1])
+  assert.equal(matchArcs([envelope,p,close]).length,0)
+  assert.equal(matchArcs([envelope,p,timedArch()]).length,0)
+  assert.equal(matchArcs([envelope,p,fragment,trace([[-.2,1.49],[.2,1.49]])]).length,0)
+  const sparse=timedArch()
+  sparse.steps[48]=0
+  assert.equal(matchArcs([envelope,sparse,fragment]).length,0)
+})
+
+test('reject conflicting interval distributions even when the end tangents agree',()=>{
+  const p=timedArch()
+  p.steps.fill(12,41)
+  assert.equal(matchArcs([envelope,p]).length,0)
+})
+
+test('similar average intervals do not override inconsistent local scan speeds',()=>{
+  const fragment=trace([[-.16,1.30],[.16,.2]],[1])
+  const p=timedArch()
+  // 保持两侧斜率和步长分布一致，仅缩小右端前五步的水平位移。
+  for(let i=35;i<=39;i++) {
+    p.xy[2*i]=.16+(i-34)*.015
+    p.xy[2*i+1]=1.4-2*(i-34)*.015
+  }
+  assert.equal(matchArcs([envelope,p,fragment]).length,0)
+})
+
+test('recheck the nearest intervals when the two longer cadence distributions agree',()=>{
+  const p=timedArch()
+  const fragment=trace([[-.16,1.30],[.16,.2]],[1])
+  p.steps.set([5,5,5,5,5,4,4,4,4,4],35)
+  p.steps.set([4,4,4,4,4,5,5,5,5,5],24)
+  assert.equal(matchArcs([envelope,p,fragment]).length,1)
+  p.steps.set([4,4,4,4,4,5,5,5,5,5],35)
+  assert.equal(matchArcs([envelope,p,fragment]).length,0)
+})
+
+test('a shallow, unstable tip cannot use the wider recovery tolerances',()=>{
+  const p=timedArch(),fragment=trace([[-.16,1.30],[.16,.2]],[1])
+  for(const [i,drop] of [.002,.012,.065,.10,.16].entries()) {
+    p.xy[2*(32-i)+1]=p.xy[2*(35+i)+1]=1.4-drop
+  }
+  assert.equal(matchArcs([envelope,p,fragment]).length,0)
+})

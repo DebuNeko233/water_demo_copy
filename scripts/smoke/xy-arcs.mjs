@@ -3,6 +3,8 @@ import { createInterface } from 'node:readline'
 import {Scope} from '../../src/renderer/src/utils/scope-renderer.mjs'
 import {matchArcs,arcY} from '../../src/renderer/src/utils/scope-arcs.mjs'
 import {extent} from '../../src/renderer/src/utils/scope-trail.mjs'
+// 可额外按峰高挑选困难反例，默认保持原来的配对顺序。
+const closest=process.argv.includes('--closest')
 globalThis.window={devicePixelRatio:1}
 const ctx={createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),putImageData(){},beginPath(){},moveTo(){},bezierCurveTo(){},stroke(){}}
 const canvas={getBoundingClientRect:()=>({width:960,height:720}),getContext:()=>ctx}
@@ -74,6 +76,7 @@ function experiment(paths,truth,negative,stats){
  if(!displayed)return
  stats[key+'Draw']++
  if(!negative){
+  stats.matchedFrames.push(frame)
   const xy=z.p.xy
   let err=0
   for(let j=z.l+1;j<z.r;j++)err+=Math.abs(arcY(arc,xy[2*j])-xy[2*j+1])
@@ -82,7 +85,7 @@ function experiment(paths,truth,negative,stats){
  if(negative) stats.falseFrames.push(frame)
 }
 
-const cases=[.045,.03].map(width=>({width,pos:0,neg:0,posFit:0,negFit:0,posDraw:0,negDraw:0,totalError:0,falseFrames:[]}))
+const cases=[.045,.03].map(width=>({width,pos:0,neg:0,posFit:0,negFit:0,posDraw:0,negDraw:0,totalError:0,matchedFrames:[],falseFrames:[]}))
 const scope=new Scope(canvas)
 let frame=-1
 const accepted=[]
@@ -110,7 +113,10 @@ for await(const line of createInterface({input:process.stdin,crlfDelay:Infinity}
     experiment(paths,[target],false,stats)
     if(truth.length){
       stats.neg++
-      experiment(paths,[target,shorter?truth.at(-1):truth[0]],true,stats)
+      const other=closest
+        ? truth.reduce((a,b)=>Math.abs(a.level-target.level)<=Math.abs(b.level-target.level)?a:b)
+        : shorter?truth.at(-1):truth[0]
+      experiment(paths,[target,other],true,stats)
     }
   }
 }

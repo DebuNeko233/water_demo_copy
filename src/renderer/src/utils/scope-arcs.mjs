@@ -6,16 +6,22 @@ export function arcY(arc,x) {
   return arc.y+t*(arc.a+t*(arc.b+t*arc.c))
 }
 
-// 在一侧连续的四点上估计方向和速度。反向扫描、近垂直回扫和不稳定的切线不外推。
-function tip(path,i,side,range,seam) {
-  if(!path?.steps || i+3*side<0 || i+3*side>=path.link.length) return
+// 优先沿用短切线。只有左右采样间隔和速度相符才接受较宽的几何容差。
+// 先用六点抵抗端点抖动，再用四点复核曲率较大的侧边。
+const primary={count:3,minLevel:.35,maxScore:.145,maxSkew:.52,clearance:.08,confirm:false}
+const longer={count:5,minLevel:.30,maxScore:.21,maxSkew:.78,clearance:.025,confirm:true}
+const shorter={...longer,count:3}
+
+// 反向扫描、近垂直回扫和不稳定的切线不外推。
+function tip(path,i,side,range,seam,{count,minLevel}) {
+  if(!path?.steps || i+count*side<0 || i+count*side>=path.link.length) return
   const {xy,steps,link}=path
   const x=xy[2*i], y=xy[2*i+1]
   const offset=side*(x-range.cx)/range.w
   const level=(y-range.lo)/range.h
-  if(offset<.012 || offset>.115 || level<.35 || level>.93) return
+  if(offset<.012 || offset>.115 || level<minLevel || level>.93) return
   let ticks=0,xx=0,xySum=0,xxSum=0
-  for(let k=1;k<=3;k++){
+  for(let k=1;k<=count;k++){
     const j=i+side*k, edge=side>0?j:j+1
     if(!link[edge] || !steps[edge]) return
     const dx=side*(xy[2*j]-x), dy=y-xy[2*j+1]
@@ -28,12 +34,12 @@ function tip(path,i,side,range,seam) {
   const slope=xySum/xxSum
   if(xx<.004*range.w || xx>.10*range.w || slope*range.w/range.h<.65) return
   let error=0
-  for(let k=1;k<=3;k++){
+  for(let k=1;k<=count;k++){
     const j=i+side*k
     error=Math.max(error,Math.abs(y-xy[2*j+1]-slope*side*(xy[2*j]-x)))
   }
-  if(error>.055*range.h) return
-  return {path,i,seam,x,y,slope,speed:xx/ticks,error,best:Infinity,next:Infinity}
+  if(error>.045*range.h) return
+  return {path,i,seam,x,y,slope,speed:xx/ticks,error,drop:xx*slope,best:Infinity,next:Infinity}
 }
 
 // 在缺口下方多处比较左右实测侧边。不同高度的中点大幅漂移时拒绝配对。
@@ -61,7 +67,36 @@ function alignedSides({l,r},range) {
   return high-low<.014*range.w && Math.abs((low+high)/2-range.cx)<.025*range.w
 }
 
-function candidate(l,r,range) {
+// 比较局部步长分布。已抽稀的间隔只能提供旁证，不代表两个触发间的耗时。
+function cadence(tip,side) {
+  const {link,steps}=tip.path
+  let n=0,total=0,squares=0,near=0
+  for(let i=tip.i+Number(side>0);n<32 && link[i] && steps[i];i+=side) {
+    total+=steps[i]
+    squares+=steps[i]**2
+    n++
+    if(n===5) near=total
+  }
+  return {n,near,mean:total/n,cv:Math.sqrt(Math.max(0,n*squares/total**2-1))}
+}
+
+function consistent({l,r},confirm) {
+  const a=cadence(l,-1), b=cadence(r,1)
+  const n=Math.min(a.n,b.n)
+  const ratio=Math.max(a.mean,b.mean)/Math.min(a.mean,b.mean)
+  const diff=Math.abs(a.cv-b.cv)
+  // 常规路径只排除显著冲突。点数太少或间隔恒定，均不足以支持放宽几何容差。
+  if(!confirm) return n<8 || (ratio<=1.6 && diff<=.16)
+  // 平缓的侧边即使绝对残差很小，若偏差相对局部落差过大也不能向外推算。
+  if(l.error>.25*l.drop || r.error>.25*r.drop) return false
+  // 整段均值相似仍可能来自不同扫描，单独复核紧贴断口的五个间隔。
+  return n>=16 && ratio<=1.03 && diff<=.07 &&
+    Math.max(a.near,b.near)<=1.2*Math.min(a.near,b.near) &&
+    Math.min(a.cv,b.cv)>=.04 && Math.max(a.cv,b.cv)<=.6 &&
+    Math.max(l.speed,r.speed)<=1.25*Math.min(l.speed,r.speed)
+}
+
+function candidate(l,r,range,{maxScore,maxSkew}) {
   const width=r.x-l.x, dy=r.y-l.y
   const speed=Math.abs(Math.log(l.speed/r.speed))
   if(width>.18*range.w || Math.abs(dy)>.105*range.h || speed>.6) return
@@ -74,7 +109,7 @@ function candidate(l,r,range) {
   const shift=Math.abs(l.x+width*t-range.cx)/width
   if(shift>.23 || peak>range.top || peak-Math.max(l.y,r.y)>.28*range.h) return
   const score=(Math.abs(dy)+l.error+r.error)/range.h+.18*shift+.06*speed+.03*Math.abs(Math.log(a/end))
-  if(score>.145 || Math.abs(Math.log(a/end))>.52) return
+  if(score>maxScore || Math.abs(Math.log(a/end))>maxSkew) return
   return {x:l.x,y:l.y,width,a,b,c,l,r,score}
 }
 
@@ -146,40 +181,53 @@ export function matchArcs(paths) {
   const [left,right,lo,top]=bounds
   const range={cx:(left+right)/2,w:right-left,h:top-lo,lo,top}
   if(!(range.w>0 && range.h>0)) return []
-  const ends=[],starts=[],neighbors=[]
-  let seam=0
+  const seams=[]
   for(let k=0;k<paths.length;k++){
     const p=paths[k]
     for(const i of p.seams??[]){
       if(!Number.isInteger(i) || i<0 || i>=p.link.length || p.link[i] || p.steps?.[i]!==0) continue
       const prev=i?p:paths[k-1]
       if(!prev) continue
-      // 即便旁边的残段不够长，仍可能是另一条近邻轨迹，不能忽略。
-      neighbors.push({seam,p:prev,i:i?i-1:prev.link.length-1},{seam,p,i})
-      const l=tip(prev,i?i-1:prev.link.length-1,-1,range,seam)
-      const r=tip(p,i,1,range,seam)
-      if(l) ends.push(l)
-      if(r) starts.push(r)
-      seam++
+      seams.push({prev,j:i?i-1:prev.link.length-1,p,i})
     }
   }
+  for(const pass of [primary,longer,shorter]){
+    const arcs=select(paths,range,seams,pass)
+    if(arcs.length) return arcs
+  }
+  return []
+}
+
+// 邻近残段即使不够长、估不出切线，也能否决过近的配对。
+function crowded({l,r},seams,range,clearance) {
+  function near({xy},i) {
+    const x=xy[2*i], y=xy[2*i+1]
+    const end=x<range.cx?l:r
+    return Math.abs(end.x-x)<.052*range.w && Math.abs(end.y-y)<clearance*range.h
+  }
+  return seams.some(s=>s!==l.seam && (near(s.prev,s.j) || near(s.p,s.i)))
+}
+
+function select(paths,range,seams,pass) {
+  const ends=[],starts=[]
+  for(const seam of seams) {
+    const l=tip(seam.prev,seam.j,-1,range,seam,pass)
+    const r=tip(seam.p,seam.i,1,range,seam,pass)
+    if(l) ends.push(l)
+    if(r) starts.push(r)
+  }
   // 密集窗口限时。同窗相似端点只用于否决，不隔着其他扫描拼接。
-  if(ends.length*starts.length>4096) return []
+  if(!ends.length || !starts.length || ends.length*starts.length>4096) return []
   for(const l of ends) for(const r of starts){
-    const arc=candidate(l,r,range)
+    const arc=candidate(l,r,range,pass)
     if(arc){ consider(l,arc); consider(r,arc) }
   }
   const result=[]
   for(const l of ends){
     const arc=l.choice
     if(!arc || arc.r.choice!==arc || arc.r.seam!==l.seam) continue
-    if(Math.min(l.next,arc.r.next)-arc.score<.025 || !alignedSides(arc,range) || crosses(arc,paths)) continue
-    if(neighbors.some(({seam,p,i})=>{
-      if(seam===l.seam) return false
-      const x=p.xy[2*i],y=p.xy[2*i+1]
-      const t=x<range.cx?l:arc.r
-      return Math.abs(t.x-x)<.052*range.w && Math.abs(t.y-y)<.08*range.h
-    })) continue
+    if(Math.min(l.next,arc.r.next)-arc.score<.025 || crowded(arc,seams,range,pass.clearance)) continue
+    if(!consistent(arc,pass.confirm) || !alignedSides(arc,range) || crosses(arc,paths)) continue
     result.push(arc)
   }
   return result.filter(arc=>!result.some(other=>other!==arc && overlap(arc,other)))
