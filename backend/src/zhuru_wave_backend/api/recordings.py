@@ -7,9 +7,9 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from sample_backend.services.scope_render import render
-from sample_backend.services.user_access import AccessDenied
-from sample_backend.services.wave_errors import SessionExpired
+from zhuru_wave_backend.services.scope_render import render
+from zhuru_wave_backend.services.user_access import AccessDenied
+from zhuru_wave_backend.services.wave_errors import SessionExpired
 
 router = APIRouter(prefix='/api/recordings')
 Channel = Literal['X1', 'Y1', 'X2', 'Y2']

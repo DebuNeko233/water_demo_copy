@@ -2,7 +2,7 @@
 
 from fastapi.testclient import TestClient
 from account_client import sign_in
-from sample_backend.main import app
+from zhuru_wave_backend.main import app
 
 
 def test_health():

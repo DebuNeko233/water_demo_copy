@@ -34,7 +34,7 @@ test('permission grants are exact, role-specific and bound to the current develo
 
 test('both native workers and their four SDK libraries are x64 PE files',()=>{
   for(const name of ['zw_acq.exe','zv_capture.exe','HTDisplayDll.dll','HTHardDll.dll','HTSoftDll.dll','MeasDll.dll']){
-    const buf=readFileSync(new URL('../backend/src/sample_backend/services/hantek/'+name,import.meta.url))
+    const buf=readFileSync(new URL('../backend/src/zhuru_wave_backend/services/hantek/'+name,import.meta.url))
     assert.equal(buf.toString('ascii',0,2),'MZ')
     const offset=buf.readUInt32LE(60)
     assert.equal(buf.readUInt32LE(offset),0x4550)
@@ -70,7 +70,7 @@ import { fileURLToPath } from 'node:url'
 import { EventEmitter, once } from 'node:events'
 
 const root=fileURLToPath(new URL('..',import.meta.url))
-const executable=path.join(root,'backend/src/sample_backend/services/hantek',process.platform==='win32'?'zw_acq.exe':'zw_acq')
+const executable=path.join(root,'backend/src/zhuru_wave_backend/services/hantek',process.platform==='win32'?'zw_acq.exe':'zw_acq')
 
 test('developer IPC uses the native mock, blocks a second device owner and can replay or export the result',
   {skip: !existsSync(executable),timeout:30000}, async t=>{

@@ -8,12 +8,12 @@ from time import perf_counter
 
 import numpy as np
 
-from sample_backend.services.collector_recording import HEADER
-from sample_backend.services.video_source import VideoSourceSettings, VideoSourceStore
-from sample_backend.services.raw_wave_capture import RawWaveCapture
-from sample_backend.services.waveform_alignment import suggest_calibration
-from sample_backend.services.waveform_detection import extract_trace, WaveSettings, WaveformDetector
-from sample_backend.services.waveform_profile import WaveProfile
+from zhuru_wave_backend.services.collector_recording import HEADER
+from zhuru_wave_backend.services.video_source import VideoSourceSettings, VideoSourceStore
+from zhuru_wave_backend.services.raw_wave_capture import RawWaveCapture
+from zhuru_wave_backend.services.waveform_alignment import suggest_calibration
+from zhuru_wave_backend.services.waveform_detection import extract_trace, WaveSettings, WaveformDetector
+from zhuru_wave_backend.services.waveform_profile import WaveProfile
 
 
 def verify(path, single=False):

@@ -8,38 +8,38 @@ import tempfile
 
 
 def check_package(site, compiled):
-    spec = find_spec('sample_backend')
+    spec = find_spec('zhuru_wave_backend')
     if not spec or not Path(spec.origin).resolve().is_relative_to(site):
         raise RuntimeError('Wrong backend location')
-    import sample_backend
-    if hasattr(sample_backend, '__compiled__') != compiled:
+    import zhuru_wave_backend
+    if hasattr(zhuru_wave_backend, '__compiled__') != compiled:
         raise RuntimeError('Unexpected backend loader')
-    from sample_backend.main import create_app
-    from sample_backend.services.acquisition import DRIVER
-    from sample_backend.services.waveform_defaults import simulation_defaults
-    from sample_backend.services import user_access, video_stream
-    from sample_backend.services.sample_check import stream, cycle, metrics
+    from zhuru_wave_backend.main import create_app
+    from zhuru_wave_backend.services.acquisition import DRIVER
+    from zhuru_wave_backend.services.waveform_defaults import simulation_defaults
+    from zhuru_wave_backend.services import user_access, video_stream
+    from zhuru_wave_backend.services.sample_check import stream, cycle, metrics
     if compiled:
-        if find_spec('sample_backend.development') is not None:
+        if find_spec('zhuru_wave_backend.development') is not None:
             raise RuntimeError('Development login included')
-        binary = Path(sample_backend.__compiled__.extension_filename).resolve()
+        binary = Path(zhuru_wave_backend.__compiled__.extension_filename).resolve()
         if binary.parent != site:
             raise RuntimeError('Native backend outside the bundled site-packages')
         for module in (user_access, video_stream, stream, cycle, metrics):
             if Path(module.__compiled__.extension_filename).resolve() != binary:
                 raise RuntimeError('Expected native application module: ' + module.__name__)
-    if DRIVER != site / 'sample_backend/services/hantek/zv_capture.exe' or not DRIVER.is_file():
+    if DRIVER != site / 'zhuru_wave_backend/services/hantek/zv_capture.exe' or not DRIVER.is_file():
         raise RuntimeError('Capture driver not found at the expected path')
     if not simulation_defaults()['profile'] or '/api/users/dev-login' in create_app().openapi()['paths']:
         raise RuntimeError('Unexpected production defaults or routes')
 
 
 def snapshots():
-    from sample_backend.services.raw_signal_simulation import SCENARIOS, generate
-    from sample_backend.services.sample_check.settings import CATALOG, SampleSettings
-    from sample_backend.services.sample_check.stream import SampleStream
-    from sample_backend.services.video_source import VideoSourceSettings
-    from sample_backend.services.waveform_pipeline import WaveformPipeline
+    from zhuru_wave_backend.services.raw_signal_simulation import SCENARIOS, generate
+    from zhuru_wave_backend.services.sample_check.settings import CATALOG, SampleSettings
+    from zhuru_wave_backend.services.sample_check.stream import SampleStream
+    from zhuru_wave_backend.services.video_source import VideoSourceSettings
+    from zhuru_wave_backend.services.waveform_pipeline import WaveformPipeline
 
     output = {}
     for key in CATALOG:

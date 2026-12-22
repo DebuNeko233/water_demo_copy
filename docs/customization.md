@@ -18,7 +18,7 @@
 当前 Electron 应用名取自 `package.json` 的 `name`，由打包启动测试核对。Windows 发行版默认数据目录为 `%APPDATA%\zhuru-wave\data`。旧目录不会被迁移或删除。
 不要把持久业务数据放到 `dist/win-unpacked` 中。
 
-**谨慎修改 Python 包名** `sample_backend`：目前 `backend/pyproject.toml`、
+**谨慎修改 Python 包名** `zhuru_wave_backend`：目前 `backend/pyproject.toml`、
 `__main__.py` 的 uvicorn 入口、`src/main/backend-manager.ts` 的启动参数、
 smoke 测试都依赖这个模块名。业务项目通常无须修改内部模块名，
 更改软件显示名称就够了。

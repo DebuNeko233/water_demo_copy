@@ -10,7 +10,7 @@ source = root / 'project.cpp'
 windows = os.name == 'nt'
 output = (
     root.parent
-    / 'src/sample_backend/services'
+    / 'src/zhuru_wave_backend/services'
     / ('zv_project.dll' if windows else 'zv_project.so')
 )
 with tempfile.TemporaryDirectory() as tmp:

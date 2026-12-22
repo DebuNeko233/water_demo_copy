@@ -11,14 +11,14 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-from sample_backend.main import create_app
-from sample_backend.services import recording_writer as writer
-from sample_backend.services.acquisition import Acquisition, Chunk
-from sample_backend.services.playback import PlaybackLibrary
-from sample_backend.services.recording_hub import RecordingHub
-from sample_backend.services.recording_metadata import inspect_recording
-from sample_backend.services.scope_render import render
-from sample_backend.services.video_source import VideoSourceSettings
+from zhuru_wave_backend.main import create_app
+from zhuru_wave_backend.services import recording_writer as writer
+from zhuru_wave_backend.services.acquisition import Acquisition, Chunk
+from zhuru_wave_backend.services.playback import PlaybackLibrary
+from zhuru_wave_backend.services.recording_hub import RecordingHub
+from zhuru_wave_backend.services.recording_metadata import inspect_recording
+from zhuru_wave_backend.services.scope_render import render
+from zhuru_wave_backend.services.video_source import VideoSourceSettings
 from test_live_acquisition import configure
 
 
@@ -474,7 +474,7 @@ def test_shared_preview_is_non_consuming_and_does_not_replay_offline_blocks(tmp_
 
 
 def test_collector_single_channel_time_review_keeps_detector_strict(tmp_path):
-    from sample_backend.services.collector_recording import HEADER, CollectorRecording
+    from zhuru_wave_backend.services.collector_recording import HEADER, CollectorRecording
     path = tmp_path / 'part_0001.zwraw'
     samples = np.arange(1000, dtype='<f4')
     path.write_bytes(HEADER.pack(b'ZWRAW01\0', 1, 8, 1, 1, 20000, 0, len(samples), 42, b'') + samples.tobytes())

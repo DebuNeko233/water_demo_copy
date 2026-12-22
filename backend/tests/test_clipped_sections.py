@@ -5,13 +5,13 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from sample_backend.services.incident_capture import IncidentCapture
-from sample_backend.services.sample_check import legacy
-from sample_backend.services.sample_check.clipped import side_levels
-from sample_backend.services.sample_check.cycle import Decisions
-from sample_backend.services.sample_check.metrics import evaluate
-from sample_backend.services.sample_check.settings import SampleSettings
-from sample_backend.services.sample_check.stream import SampleStream
+from zhuru_wave_backend.services.incident_capture import IncidentCapture
+from zhuru_wave_backend.services.sample_check import legacy
+from zhuru_wave_backend.services.sample_check.clipped import side_levels
+from zhuru_wave_backend.services.sample_check.cycle import Decisions
+from zhuru_wave_backend.services.sample_check.metrics import evaluate
+from zhuru_wave_backend.services.sample_check.settings import SampleSettings
+from zhuru_wave_backend.services.sample_check.stream import SampleStream
 
 CFG = SampleSettings()
 STEP = legacy.STEP

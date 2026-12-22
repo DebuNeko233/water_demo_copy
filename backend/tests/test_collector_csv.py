@@ -4,8 +4,8 @@ import pytest
 from fastapi.testclient import TestClient
 from account_client import sign_in
 
-from sample_backend.main import create_app
-from sample_backend.services.collector_csv import read_signal_csv
+from zhuru_wave_backend.main import create_app
+from zhuru_wave_backend.services.collector_csv import read_signal_csv
 
 
 def collector_text(unit='mV', rate=1250000, count=2000):

@@ -11,7 +11,7 @@ import tempfile
 from xml.etree import ElementTree
 
 BUILD = Path(__file__).resolve().parents[2] / 'build'
-PACKAGE = 'sample_backend'
+PACKAGE = 'zhuru_wave_backend'
 
 
 # CPython -m 先查找包，再取 __main__ 的代码对象。单独的 pyd 不提供 get_code。
@@ -71,7 +71,7 @@ def audit_package(site):
     binary, = [f for f in binaries if f.is_file()]
     if package.resolve() != package or binary.resolve() != binary:
         raise RuntimeError('Application package must not be linked')
-    if set(site.glob('sample_backend*')) != {package, binary} or binary.stat().st_size == 0:
+    if set(site.glob(PACKAGE + '*')) != {package, binary} or binary.stat().st_size == 0:
         raise RuntimeError('Unexpected application package or binary')
     entries = {'__init__.py': bootstrap(binary.name), '__main__.py': LAUNCHER}
     for name, content in entries.items():
@@ -224,7 +224,7 @@ def compile_backend(site, uv='uv', *, force=False):
             file.unlink()
     for cache in list(package.rglob('__pycache__')):
         shutil.rmtree(cache)
-    for info in site.glob('sample_backend-*.dist-info'):
+    for info in site.glob(PACKAGE + '-*.dist-info'):
         shutil.rmtree(info)
     (package / '__init__.py').write_bytes(bootstrap(binary_name))
     (package / '__main__.py').write_bytes(LAUNCHER)

@@ -3,7 +3,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from sample_backend.services.user_access import AccessDenied
+from zhuru_wave_backend.services.user_access import AccessDenied
 
 router = APIRouter(prefix='/api/users')
 

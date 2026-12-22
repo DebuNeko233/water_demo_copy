@@ -73,7 +73,7 @@ async def lifespan(app: FastAPI):
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="Sample Backend", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="zhuru-wave-backend", version="0.1.0", lifespan=lifespan)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):

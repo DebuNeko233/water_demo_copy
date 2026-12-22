@@ -36,5 +36,5 @@ test('unrecognized failures do not expose raw backend stack traces or RTSP crede
 
 test('waveform calibration reports incompatible coordinates', () => {
   assert.match(read('src/renderer/src/composables/useWaveformVideoStream.ts'), /describeVideoOpenError\(reason\)/)
-  assert.match(read('backend/src/sample_backend/api/waveform.py'), /CALIBRATION_RESOLUTION_MISMATCH/)
+  assert.match(read('backend/src/zhuru_wave_backend/api/waveform.py'), /CALIBRATION_RESOLUTION_MISMATCH/)
 })

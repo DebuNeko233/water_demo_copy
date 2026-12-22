@@ -25,14 +25,14 @@
 | --- | --- |
 | 修改菜单、页面 | `src/renderer/src/WaveformMonitor.vue`、`components/` |
 | 前端 HTTP 接口 | `src/renderer/src/services/waveform-video.ts`，对应的 Python `api/` 与 `services/` |
-| Python 算法、后台任务 | `backend/src/sample_backend/services/`，并在 `api/` 暴露接口 |
+| Python 算法、后台任务 | `backend/src/zhuru_wave_backend/services/`，并在 `api/` 暴露接口 |
 | WebSocket 事件 | `services/event_hub.py`、Python 业务 Service、前端 `composables/` |
 | 新桌面权限 | `src/main/index.ts`、`src/preload/index.ts`、`src/shared/bridge.ts` |
 | uv 自动引导 / 校验 | `scripts/uv-bootstrap.mjs`、`scripts/tests/uv-bootstrap.test.mjs`；见 [引导指南](docs/uv-bootstrap.md) |
 | 改 Python 版本或依赖 | `backend/.python-version`、`backend/pyproject.toml`（本地 `backend/uv.lock` 不提交） |
 | 打包路径、便携目录 | `scripts/build.mjs`、`electron-builder.yml`、`src/main/backend-manager.ts` |
-| 前端/后端日志 | `src/renderer/src/services/logger.ts`、`src/main/logging.ts`、`backend/src/sample_backend/core/logging.py`；完整规范见 [日志指南](docs/logging.md) |
-| Python 启动与退出 | `src/main/backend-manager.ts`、`backend/src/sample_backend/__main__.py` |
+| 前端/后端日志 | `src/renderer/src/services/logger.ts`、`src/main/logging.ts`、`backend/src/zhuru_wave_backend/core/logging.py`；完整规范见 [日志指南](docs/logging.md) |
+| Python 启动与退出 | `src/main/backend-manager.ts`、`backend/src/zhuru_wave_backend/__main__.py` |
 
 ## 不可破坏的契约
 

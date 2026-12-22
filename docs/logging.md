@@ -113,11 +113,11 @@ def process_frame(frame_id: int) -> None:
 - 使用 Loguru 的 `{}` 占位符，不要为日志调用拼接大型字符串。
 
 真实代码示例：
-`backend/src/sample_backend/api/routes.py` 记录回显内容**长度，不记录用户输入**；
+`backend/src/zhuru_wave_backend/api/routes.py` 记录回显内容**长度，不记录用户输入**；
 `services/demo_jobs.py` 记录任务 ID 和开始、完成、取消事件。
 
 Python 日志在 FastAPI 的 `lifespan` 中由
-`backend/src/sample_backend/core/logging.py` 配置：
+`backend/src/zhuru_wave_backend/core/logging.py` 配置：
 - 文件：`backend.log`，级别从 `INFO` 起。
 - 按约 10 MB 轮转，保留 7 天。
 - 文件使用 UTF-8 编码、异步队列写入（`enqueue=True`）。

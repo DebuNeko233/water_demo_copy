@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from sample_backend.services.waveform_projection import accumulate, native_kernel
+from zhuru_wave_backend.services.waveform_projection import accumulate, native_kernel
 
 
 @pytest.mark.parametrize('cols', [2, 3, 4])

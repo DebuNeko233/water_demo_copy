@@ -2,13 +2,13 @@
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from sample_backend.services.scope_data import snapshot_data
-from sample_backend.services.wave_errors import InvalidFrame, SessionExpired
-from sample_backend.services.user_access import AccessDenied
-from sample_backend.services.video_stream import (
+from zhuru_wave_backend.services.scope_data import snapshot_data
+from zhuru_wave_backend.services.wave_errors import InvalidFrame, SessionExpired
+from zhuru_wave_backend.services.user_access import AccessDenied
+from zhuru_wave_backend.services.video_stream import (
     VideoNextInput, VideoSeekInput, VideoStopInput,
 )
-from sample_backend.services.video_source import VideoSourceSettings, open_capture, LIVE_SOURCES, LIVE_WAVES
+from zhuru_wave_backend.services.video_source import VideoSourceSettings, open_capture, LIVE_SOURCES, LIVE_WAVES
 
 router = APIRouter(prefix='/api/video')
 
@@ -108,7 +108,7 @@ def admin_video_source(req: VideoSourceAdminInput, request: Request) -> dict:
 
 @router.post('/source/recording-info')
 def recording_info(req: RecordingInfoInput, request: Request) -> dict:
-    from sample_backend.services.recording_metadata import inspect_recording
+    from zhuru_wave_backend.services.recording_metadata import inspect_recording
     try:
         request.app.state.user_access.require_admin(req.admin_token)
         _, info = inspect_recording(req.path, req.part, manual=req.manual_channels)

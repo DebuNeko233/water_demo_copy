@@ -10,7 +10,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-from sample_backend.core.config import data_directory
+from zhuru_wave_backend.core.config import data_directory
 from .wave_errors import InvalidFrame
 from .recording_session import RecordingSession, save_recording, discard_recording
 

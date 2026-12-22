@@ -8,9 +8,9 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from sample_backend.services.dual_trace import batches, classify, contours, diagnose
-from sample_backend.services.raw_wave_capture import RawWaveCapture
-from sample_backend.services.video_source import VideoSourceSettings, VideoSourceStore
+from zhuru_wave_backend.services.dual_trace import batches, classify, contours, diagnose
+from zhuru_wave_backend.services.raw_wave_capture import RawWaveCapture
+from zhuru_wave_backend.services.video_source import VideoSourceSettings, VideoSourceStore
 
 
 def shifted(pipeline, tick, shift):

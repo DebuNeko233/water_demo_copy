@@ -7,13 +7,13 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from sample_backend.main import create_app
-from sample_backend.services.collector_recording import HEADER
-from sample_backend.services.dual_trace import classify, contours, diagnose
-from sample_backend.services.raw_signal_simulation import SCENARIOS
-from sample_backend.services.raw_wave_capture import RawWaveCapture
-from sample_backend.services.video_source import VideoSourceSettings
-from sample_backend.services.waveform_detection import WaveLayout
+from zhuru_wave_backend.main import create_app
+from zhuru_wave_backend.services.collector_recording import HEADER
+from zhuru_wave_backend.services.dual_trace import classify, contours, diagnose
+from zhuru_wave_backend.services.raw_signal_simulation import SCENARIOS
+from zhuru_wave_backend.services.raw_wave_capture import RawWaveCapture
+from zhuru_wave_backend.services.video_source import VideoSourceSettings
+from zhuru_wave_backend.services.waveform_detection import WaveLayout
 
 
 @pytest.mark.parametrize('rate', [10000, 20000, 40000])

@@ -4,9 +4,9 @@ import sqlite3
 
 from fastapi.testclient import TestClient
 import pytest
-from sample_backend.development import development_app
-from sample_backend.main import create_app
-from sample_backend.services.user_access import LocalUserAccess
+from zhuru_wave_backend.development import development_app
+from zhuru_wave_backend.main import create_app
+from zhuru_wave_backend.services.user_access import LocalUserAccess
 
 
 from account_client import sign_in

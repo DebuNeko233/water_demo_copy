@@ -6,10 +6,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import numpy as np
-from sample_backend.services.acquisition import Acquisition, Chunk
-from sample_backend.services.playback import PlaybackLibrary
-from sample_backend.services.recording_hub import RecordingHub
-from sample_backend.services.video_source import VideoSourceSettings
+from zhuru_wave_backend.services.acquisition import Acquisition, Chunk
+from zhuru_wave_backend.services.playback import PlaybackLibrary
+from zhuru_wave_backend.services.recording_hub import RecordingHub
+from zhuru_wave_backend.services.video_source import VideoSourceSettings
 
 
 def measure(rate, seconds):

@@ -1,6 +1,6 @@
 # 分别手动启动前端与后端（Windows PowerShell）
 
-本页演示如何**自己分别启动、调试和停止** Electron + Vue 前端与 Python FastAPI 后端；不使用一键 `pnpm dev`。所有命令都对应本仓库现有的 `package.json` 和 `sample_backend/__main__.py`。
+本页演示如何**自己分别启动、调试和停止** Electron + Vue 前端与 Python FastAPI 后端；不使用一键 `pnpm dev`。所有命令都对应本仓库现有的 `package.json` 和 `zhuru_wave_backend/__main__.py`。
 
 用 `pnpm dev:backend` 启动后端，再用 `pnpm dev:frontend` 启动桌面，自动以 `admin` 进入监控。也可直接运行 `pnpm dev` 或 `pnpm dev:combined`。开发后端通过 `--dev` 启动，每次重载更新本机临时凭据。请使用项目的 `backend/.venv`，勿将开发环境指向生产数据目录。打包版启动进入未登录的主监控页，点击右上角“登录”完成首次初始化或登录。
 
@@ -27,7 +27,7 @@ pnpm dev:backend
 这实际调用 `scripts/python.mjs`，最终运行：
 
 ~~~powershell
-uv run python -m sample_backend --dev
+uv run python -m zhuru_wave_backend --dev
 ~~~
 
 区别是 `pnpm dev:backend` 负责**自动寻找/下载 uv**；而直接输入 `uv ...` 要求系统 PATH 已能找到 uv。
@@ -63,28 +63,28 @@ pnpm dev:frontend
 
 ~~~powershell
 cd backend
-uv run python -m sample_backend --dev
+uv run python -m zhuru_wave_backend --dev
 ~~~
 
 也可以直接使用 Uvicorn 入口，效果相当：
 
 ~~~powershell
 cd backend
-uv run uvicorn sample_backend.main:app --host 127.0.0.1 --port 8765 --reload
+uv run uvicorn zhuru_wave_backend.main:app --host 127.0.0.1 --port 8765 --reload
 ~~~
 
 上面两组命令**二选一**，不要同时运行（它们都使用 8765 端口）。
 
-如果你当前已经在 `backend/src/sample_backend/`：
+如果你当前已经在 `backend/src/zhuru_wave_backend/`：
 
 ~~~powershell
 cd ..\..
-uv run python -m sample_backend --dev
+uv run python -m zhuru_wave_backend --dev
 ~~~
 
-> **不要运行 `uv run .\main.py` 或 `python main.py`。** `main.py` 通过 `from .api... import ...` 使用包内相对导入，必须让 Python 以 `sample_backend` 包的方式加载，否则就会报 `ImportError: attempted relative import with no known parent package`。
+> **不要运行 `uv run .\main.py` 或 `python main.py`。** `main.py` 通过 `from .api... import ...` 使用包内相对导入，必须让 Python 以 `zhuru_wave_backend` 包的方式加载，否则就会报 `ImportError: attempted relative import with no known parent package`。
 >
-> 另外，`uv run python -m sample_backend` **不带 `--dev`** 时，会进入给打包版使用的托管模式（动态端口），不是开发时的 8765 端口，因此自己手动调试要带 `--dev`。
+> 另外，`uv run python -m zhuru_wave_backend` **不带 `--dev`** 时，会进入给打包版使用的托管模式（动态端口），不是开发时的 8765 端口，因此自己手动调试要带 `--dev`。
 
 如果你没有安装全局 uv、只是使用了本项目自动下载的 uv，直接输入 `uv` 不一定能找到程序；此时使用上面的 `pnpm dev:backend` 即可，它会自动选择本地缓存中的 uv，不必修改系统 PATH。
 
@@ -103,7 +103,7 @@ pnpm exec electron-vite dev
 
 | 现象 | 处理 |
 | --- | --- |
-| `ImportError: attempted relative import with no known parent package` | 回到 `backend/`，用 `uv run python -m sample_backend --dev`，不要直接执行 `main.py` |
+| `ImportError: attempted relative import with no known parent package` | 回到 `backend/`，用 `uv run python -m zhuru_wave_backend --dev`，不要直接执行 `main.py` |
 | `uv` 不是内部或外部命令 | 从根目录运行 `pnpm dev:backend`，自动检查/下载项目本地 uv |
 | Electron 报 `Electron uninstall` | 从根目录运行 `pnpm electron:setup`，或直接用 `pnpm dev:frontend` |
 | 前端显示 `Python offline` | 确认后端在 `127.0.0.1:8765` 运行，然后点“重新连接” |

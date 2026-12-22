@@ -19,7 +19,7 @@ class IncrementalTests(unittest.TestCase):
         self.site = self.build / 'backend/site-packages'
         self.cache = self.build / 'native-cache'
         self.pending = self.build / 'native-cache.next'
-        self.checkout = root / 'backend/src/sample_backend'
+        self.checkout = root / 'backend/src/zhuru_wave_backend'
         self.checkout.mkdir(parents=True)
         for file in ['__main__.py', '__init__.py', 'development.py']:
             (self.checkout / file).touch()
@@ -36,13 +36,13 @@ class IncrementalTests(unittest.TestCase):
         self.compiler = {'CL': '/O2'}
         self.compile.__globals__.update(BUILD=self.build, run_nuitka=self.fake_nuitka,
                                         toolchain=lambda: self.compiler)
-        self.binary = 'sample_backend' + EXTENSION_SUFFIXES[0]
+        self.binary = 'zhuru_wave_backend' + EXTENSION_SUFFIXES[0]
 
     def fake_nuitka(self, work, uv):
         self.calls += 1
         report = ('<report completion="yes" mode="package">'
-                  '<module name="sample_backend" kind="CompiledPythonPackage"/>'
-                  '<module name="sample_backend._entry" kind="CompiledPythonModule"/></report>')
+                  '<module name="zhuru_wave_backend" kind="CompiledPythonPackage"/>'
+                  '<module name="zhuru_wave_backend._entry" kind="CompiledPythonModule"/></report>')
         (work / 'report.xml').write_text(report)
         binary = work / 'out' / self.binary
         binary.parent.mkdir()
@@ -51,7 +51,7 @@ class IncrementalTests(unittest.TestCase):
 
     def install(self):
         shutil.rmtree(self.site)
-        package = self.site / 'sample_backend'
+        package = self.site / 'zhuru_wave_backend'
         shutil.copytree(self.checkout, package)
         driver = package / 'services/hantek'
         driver.mkdir(parents=True)
@@ -69,7 +69,7 @@ class IncrementalTests(unittest.TestCase):
             if self.cache.exists():
                 shutil.rmtree(self.cache)
             self.pending.rename(self.cache)
-        self.assertFalse((self.site / 'sample_backend/development.py').exists())
+        self.assertFalse((self.site / 'zhuru_wave_backend/development.py').exists())
         return (self.site / self.binary).read_bytes()
 
     def test_reuse_invalidation_and_force(self):
@@ -101,7 +101,7 @@ class IncrementalTests(unittest.TestCase):
     def test_stale_install_and_failed_build_do_not_poison_cache(self):
         original = self.build_once()
         self.install()
-        (self.site / 'sample_backend/__main__.py').write_text('stale')
+        (self.site / 'zhuru_wave_backend/__main__.py').write_text('stale')
         with self.assertRaisesRegex(RuntimeError, 'Stale application'):
             self.compile(self.site)
         with patch.dict(self.compile.__globals__, run_nuitka=lambda *a: self.fail('compiler failed')):

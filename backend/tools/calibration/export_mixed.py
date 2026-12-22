@@ -9,9 +9,9 @@ import numpy as np
 
 from rising_merge import generate
 from calibrate import capture
-from sample_backend.services.waveform_detection import WaveformDetector
-from sample_backend.services.waveform_defaults import simulation_defaults
-from sample_backend.services.waveform_profile import export_wave_profile
+from zhuru_wave_backend.services.waveform_detection import WaveformDetector
+from zhuru_wave_backend.services.waveform_defaults import simulation_defaults
+from zhuru_wave_backend.services.waveform_profile import export_wave_profile
 
 EVENTS = [
     ('asymmetry', 2., 4., .18), ('scan_gain', 5., 7., .12),
@@ -75,7 +75,7 @@ def main():
             y[top] += amount*x[top]*np.clip((y[top]-1.4)/.2, 0, 1)
     np.savetxt(target, data, delimiter=',', header='time_s,scan,beam', comments='', fmt='%.10g')
     # 以写出后的十进制 CSV 回读，逐帧验证交付给用户的确切数值。
-    from sample_backend.services.raw_signal_file import read_signal_file
+    from zhuru_wave_backend.services.raw_signal_file import read_signal_file
     saved, metadata = read_signal_file(str(target.resolve()))
     assert saved.shape == (6000000, 3) and metadata is None
     np.testing.assert_allclose(saved, data, rtol=0, atol=6e-9)

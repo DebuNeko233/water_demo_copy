@@ -50,14 +50,14 @@ pnpm test:scripts
 
 ## 直接运行 main.py 时 ImportError
 
-不要在 `backend/src/sample_backend/` 执行 `uv run .\main.py`。这是包内模块，带有 `from .api...` 相对导入；请回到 `backend/` 后运行：
+不要在 `backend/src/zhuru_wave_backend/` 执行 `uv run .\main.py`。这是包内模块，带有 `from .api...` 相对导入；请回到 `backend/` 后运行：
 
 ~~~powershell
 cd backend
-uv run python -m sample_backend --dev
+uv run python -m zhuru_wave_backend --dev
 ~~~
 
-如果当前已经在 `backend/src/sample_backend/`，先运行 `cd ..\..`。若系统无法识别 `uv`，从**项目根目录**运行 `pnpm dev:backend`，由脚本使用已安装或自动下载的 uv。详见 [手动启动指南](manual-start.md)。
+如果当前已经在 `backend/src/zhuru_wave_backend/`，先运行 `cd ..\..`。若系统无法识别 `uv`，从**项目根目录**运行 `pnpm dev:backend`，由脚本使用已安装或自动下载的 uv。详见 [手动启动指南](manual-start.md)。
 
 ## Python offline
 

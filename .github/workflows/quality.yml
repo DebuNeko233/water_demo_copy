@@ -61,11 +61,11 @@ jobs:
           $config = Get-Content $manifest -Raw | ConvertFrom-Json
           $python = Join-Path "dist/win-unpacked/resources/backend" $config.python
           if (!(Test-Path $python)) { throw "Bundled Python missing: $python" }
-          & $python -IB -c "import sample_backend, fastapi, uvicorn, loguru; print('Bundled runtime OK')"
+          & $python -IB -c "import zhuru_wave_backend, fastapi, uvicorn, loguru; print('Bundled runtime OK')"
           if ($LASTEXITCODE -ne 0) { throw "Bundled Python failed" }
           # 其他启动测试会缓存两个固定入口，上传前清理并复核后端。
           $site = Join-Path (Split-Path $python) 'Lib/site-packages'
-          Remove-Item -LiteralPath (Join-Path $site 'sample_backend/__pycache__') -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item -LiteralPath (Join-Path $site 'zhuru_wave_backend/__pycache__') -Recurse -Force -ErrorAction SilentlyContinue
           & $python -IB scripts/lib/compile-backend.py audit $site
           if ($LASTEXITCODE -ne 0) { throw "Unexpected files in compiled backend" }
       # 先获得独立的打包验证结果；全部源码回归仍是上传的必要条件。

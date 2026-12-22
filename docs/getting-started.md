@@ -8,12 +8,12 @@
 
 - **Vue Renderer**：窗口里看到的页面，在 `src/renderer/src/`；不能直接访问 Node.js 和 Python。
 - **Electron Main + Preload**：启动桌面窗口、控制系统权限、代理 API、连接 WebSocket，代码在 `src/main/`、`src/preload/`。
-- **Python FastAPI**：执行真正的业务接口和任务，在 `backend/src/sample_backend/`。
+- **Python FastAPI**：执行真正的业务接口和任务，在 `backend/src/zhuru_wave_backend/`。
 
 读代码建议顺序：`src/renderer/src/App.vue` → `views/HomeView.vue` →
 `components/EchoDemo.vue` → `services/backend-api.ts` → `src/preload/index.ts` →
 `src/main/index.ts` → `src/main/backend-manager.ts` →
-`backend/src/sample_backend/main.py` → `api/routes.py`。
+`backend/src/zhuru_wave_backend/main.py` → `api/routes.py`。
 
 完整的调用路径见 [通信协议](communication.md)。
 
@@ -48,7 +48,7 @@ pnpm dev:frontend
 
 后端开发模式使用 `127.0.0.1:8765`；单独关闭 Electron **不会结束**后端进程，各终端可以用 `Ctrl+C` 结束。
 
-如果希望**完全独立使用 uv 命令**启动 Python，也可以从 `backend/` 目录执行 `uv run python -m sample_backend --dev`（不要直接运行 `main.py`）。
+如果希望**完全独立使用 uv 命令**启动 Python，也可以从 `backend/` 目录执行 `uv run python -m zhuru_wave_backend --dev`（不要直接运行 `main.py`）。
 工作目录区别、Uvicorn 入口、未预装 uv 时的用法和 `Electron uninstall` 处理方法详见 [分别手动启动前后端](manual-start.md)。
 
 ## 2. 不读源码也能执行的四个实验
@@ -64,7 +64,7 @@ pnpm dev:frontend
 
 ## 3. 第一次修改源码：沿已有示例学习
 
-可以先查看 `src/renderer/src/components/settings/AccountSettings.vue`，核对界面操作与 `backend/src/sample_backend/api/users.py` 的对应关系。
+可以先查看 `src/renderer/src/components/settings/AccountSettings.vue`，核对界面操作与 `backend/src/zhuru_wave_backend/api/users.py` 的对应关系。
 
 要新增一个自己的功能，请按 [业务扩展实战](extend-features.md)
 依次修改后端 Service、API、前端 Service、Vue 组件和测试，而不是修改打包器。
@@ -109,7 +109,7 @@ pnpm build
 
 ### 正式版校验
 
-1. 在发行副本内核对已安装模块和仓库源文件。将后端生产模块编译为一个随 CPython 版本匹配的 `.pyd`，不编入开发登录模块。保留两个由构建生成的固定启动文件，兼容 `python -I -m sample_backend`。标准库和第三方库仍可含 Python 源文件。
+1. 在发行副本内核对已安装模块和仓库源文件。将后端生产模块编译为一个随 CPython 版本匹配的 `.pyd`，不编入开发登录模块。保留两个由构建生成的固定启动文件，兼容 `python -I -m zhuru_wave_backend`。标准库和第三方库仍可含 Python 源文件。
 2. 压缩渲染资源，离线混淆主进程与预加载入口，保留预加载沙箱。从最终 EXE 回读五项开关，禁用 RunAsNode、Node 环境参数和命令行调试，启用 ASAR 完整性校验和仅加载 app.asar。
 3. 检查 EXE 内嵌的 ASAR 摘要、逐文件及分块摘要、入口和原生扩展复制前后的摘要。拒绝业务源码、开发入口、非预期采集组件、源映射和调试符号。新增算法模块会自动纳入覆盖检查，新增非代码资源需要同步维护 `scripts/lib/compile-backend.py` 内的清单。
 4. 对比编译前、编译后及最终包的模拟波形逐窗结果。验证角色权限、HTTP、WebSocket、未登录主界面、日志和进程退出。测试使用临时工位，不要求接入示波器。硬件采集仍需现场验收。

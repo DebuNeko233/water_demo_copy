@@ -3,10 +3,10 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from sample_backend.main import create_app
-from sample_backend.services.raw_signal_simulation import generate
-from sample_backend.services.sample_check.settings import CATALOG, HEIGHTS, SampleSettings
-from sample_backend.services.waveform_profile import WaveProfile, export_wave_profile, read_wave_profile
+from zhuru_wave_backend.main import create_app
+from zhuru_wave_backend.services.raw_signal_simulation import generate
+from zhuru_wave_backend.services.sample_check.settings import CATALOG, HEIGHTS, SampleSettings
+from zhuru_wave_backend.services.waveform_profile import WaveProfile, export_wave_profile, read_wave_profile
 from test_sample_check import analyze
 
 

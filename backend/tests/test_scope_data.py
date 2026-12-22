@@ -7,10 +7,10 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from sample_backend.main import create_app
-from sample_backend.services.scope_data import DisplayWindow, encode, snapshot_data, timed_path
-from sample_backend.services.raw_wave_capture import RawWaveCapture
-from sample_backend.services.video_source import VideoSourceSettings, VideoSourceStore
+from zhuru_wave_backend.main import create_app
+from zhuru_wave_backend.services.scope_data import DisplayWindow, encode, snapshot_data, timed_path
+from zhuru_wave_backend.services.raw_wave_capture import RawWaveCapture
+from zhuru_wave_backend.services.video_source import VideoSourceSettings, VideoSourceStore
 
 
 def unpack(path):
@@ -96,7 +96,7 @@ def test_retired_routes_and_old_source_settings(tmp_path):
 @pytest.mark.parametrize('mode', ['xy', 'crt'])
 @pytest.mark.parametrize('indexed', [False, True])
 def test_playback_preserves_turnaround_and_uses_timing_for_triggers(mode, indexed):
-    from sample_backend.services.scope_render import render
+    from zhuru_wave_backend.services.scope_render import render
 
     samples = np.array([[2, 1, 0], [-1, 2, 0], [5, 5, .2], [1, 4, 0], [0, 2, 0]], '<f4')
     triggers = np.array([[0, 3, 50], [3, 2, 100]]) if indexed else None
@@ -134,7 +134,7 @@ def test_fit_timing_across_slow_contiguous_batches_and_gated_points():
 
 
 def test_evidence_has_xy_fit_timing_and_crossing_protection_without_estimated_arcs():
-    from sample_backend.services.scope_render import render
+    from zhuru_wave_backend.services.scope_render import render
     samples = np.arange(20).reshape(10, 2)
     req = SimpleNamespace(mode='xy', x='X1', y='Y1', ttl=None, start=0)
     window = (samples, ['X1', 'Y1'], 1250000, np.array([[10, 5, 0], [15, 5, 2]]), 10, [], False)
@@ -175,8 +175,8 @@ def test_legacy_boundaries_cut_at_absolute_indices_even_with_gating_and_thinning
 
 
 def test_legacy_stride_requires_manifest_and_adc_evidence():
-    from sample_backend.services.display_sampling import legacy_stride
-    from sample_backend.services.sample_check import legacy
+    from zhuru_wave_backend.services.display_sampling import legacy_stride
+    from zhuru_wave_backend.services.sample_check import legacy
     values = np.zeros((32, legacy.BLOCK, 2), dtype=float)
     values[1::2, :, :] = 31*legacy.STEP
     rec = SimpleNamespace(metadata={}, frames=32*legacy.BLOCK, start_index=0, channels=['X1','Y1'],
@@ -206,7 +206,7 @@ def test_arc_seams_keep_zero_steps_and_exclude_gaps_and_long_blanking():
 
 
 def test_legacy_xy_playback_passes_candidates_but_evidence_and_time_views_do_not():
-    from sample_backend.services.scope_render import render
+    from zhuru_wave_backend.services.scope_render import render
     samples = np.arange(64).reshape(32, 2)
     req = SimpleNamespace(mode='xy', x='X1', y='Y1', ttl=None, start=0, channels=['X1'])
     window = (samples, ['X1', 'Y1'], 1250000, None, 12, [20], False)

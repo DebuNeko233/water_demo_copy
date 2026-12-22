@@ -1,7 +1,7 @@
 """账户持久化、会话与旧入口隔离。"""
 import pytest
 from fastapi.testclient import TestClient
-from sample_backend.main import create_app
+from zhuru_wave_backend.main import create_app
 
 
 @pytest.fixture

@@ -5,10 +5,10 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from sample_backend.main import create_app
-from sample_backend.services.collector_recording import HEADER
-from sample_backend.services.recording_metadata import inspect_recording
-from sample_backend.services.video_source import VideoSourceStore, open_capture
+from zhuru_wave_backend.main import create_app
+from zhuru_wave_backend.services.collector_recording import HEADER
+from zhuru_wave_backend.services.recording_metadata import inspect_recording
+from zhuru_wave_backend.services.video_source import VideoSourceStore, open_capture
 
 
 def recording(root, mask=7, names=('TTLB', 'Y', 'X', 'Y2'), **display):

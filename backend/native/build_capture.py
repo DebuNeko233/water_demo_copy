@@ -11,7 +11,7 @@ if os.name != 'nt':
 collector = Path(os.environ['ZEBO_COLLECTOR_ROOT']).resolve(strict=True)
 sdk = collector/'vendor/hantek'
 root = Path(__file__).resolve().parent
-target = (Path(sys.argv[1]) if len(sys.argv)>1 else root.parent/'src/sample_backend/services/hantek')
+target = (Path(sys.argv[1]) if len(sys.argv)>1 else root.parent/'src/zhuru_wave_backend/services/hantek')
 target.mkdir(parents=True, exist_ok=True)
 with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(['cl', '/nologo', '/std:c++20', '/EHsc', '/utf-8', '/MT', '/O2',

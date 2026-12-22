@@ -6,14 +6,14 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from sample_backend.main import create_app
-from sample_backend.services.collector_recording import HEADER, CollectorRecording
-from sample_backend.services.waveform_alignment import suggest_calibration
-from sample_backend.services.waveform_detection import (
+from zhuru_wave_backend.main import create_app
+from zhuru_wave_backend.services.collector_recording import HEADER, CollectorRecording
+from zhuru_wave_backend.services.waveform_alignment import suggest_calibration
+from zhuru_wave_backend.services.waveform_detection import (
     WaveSettings, WaveformDetector, extract_trace, render_waveform_frame,
 )
-from sample_backend.services.waveform_profile import WaveProfile, WaveProfileStore
-from sample_backend.services.waveform_roles import learn_role_reference
+from zhuru_wave_backend.services.waveform_profile import WaveProfile, WaveProfileStore
+from zhuru_wave_backend.services.waveform_roles import learn_role_reference
 
 
 def frame(top=104, base=384, extra_width=0, notch=0):

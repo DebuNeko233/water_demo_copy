@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from sample_backend.core.config import data_directory
+from zhuru_wave_backend.core.config import data_directory
 
 ROLES = ('operator','supervisor','developer')
 _ITERATIONS = 310_000

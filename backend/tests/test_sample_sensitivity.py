@@ -3,11 +3,11 @@
 import numpy as np
 import pytest
 
-from sample_backend.services.raw_signal_simulation import generate
-from sample_backend.services.sample_check.cycle import Confirmation, Decisions
-from sample_backend.services.sample_check.metrics import evaluate, fine_gap
-from sample_backend.services.sample_check.settings import SampleSettings
-from sample_backend.services.sample_check.stability import nesting
+from zhuru_wave_backend.services.raw_signal_simulation import generate
+from zhuru_wave_backend.services.sample_check.cycle import Confirmation, Decisions
+from zhuru_wave_backend.services.sample_check.metrics import evaluate, fine_gap
+from zhuru_wave_backend.services.sample_check.settings import SampleSettings
+from zhuru_wave_backend.services.sample_check.stability import nesting
 
 
 def windows(data, rate=10000):

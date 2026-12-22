@@ -126,7 +126,7 @@ function compileBackend(python, site) {
 function verifyNative(python, site) {
   run(python, ['-IB', 'scripts/lib/compile-backend.py', 'audit', site])
   run(python, ['-IB', 'scripts/lib/check-backend.py', 'compare', site, reference])
-  const binary = fs.readdirSync(site).find(name => /^sample_backend(?:\..+)?\.pyd$/i.test(name))
+  const binary = fs.readdirSync(site).find(name => /^zhuru_wave_backend(?:\..+)?\.pyd$/i.test(name))
   if (!binary) throw new Error('Missing Windows native backend')
   return createHash('sha256').update(fs.readFileSync(path.join(site, binary))).digest('hex')
 }
@@ -165,23 +165,23 @@ try {
   // This interpreter is a fresh, project-owned copy inside build/, never a system Python.
   // uv marks managed CPython externally managed, so explicit permission is required here.
   run('uv', ['pip', 'sync', '--python', python, '--system', '--break-system-packages', requirements], { env })
-  // 第三方依赖已同步，这一步只安装自己的 sample_backend 包。
+  // 第三方依赖已同步，这一步只安装自己的 zhuru_wave_backend 包。
   run('uv', ['pip', 'install', '--python', python, '--system', '--break-system-packages', '--no-deps', backend], { env })
   ensureRuntimeDll(source, runtime, 'after dependency install')
   if (process.env.ZEBO_COLLECTOR_ROOT) {
-    const driver = path.join(runtime, 'Lib', 'site-packages', 'sample_backend', 'services', 'hantek')
+    const driver = path.join(runtime, 'Lib', 'site-packages', 'zhuru_wave_backend', 'services', 'hantek')
     run(python, [path.join(backend, 'native', 'build_capture.py'), driver])
   }
   if (process.env.ZEBO_BUILD_NATIVE === '1') {
     run(python, [path.join(backend, 'native', 'build.py')])
-    const services = path.join('sample_backend', 'services', 'zv_project.dll')
+    const services = path.join('zhuru_wave_backend', 'services', 'zv_project.dll')
     fs.copyFileSync(path.join(backend, 'src', services), path.join(runtime, 'Lib', 'site-packages', services))
-    const writer = path.join('sample_backend', 'services', 'zv_writer.exe')
+    const writer = path.join('zhuru_wave_backend', 'services', 'zv_writer.exe')
     fs.copyFileSync(path.join(backend, 'src', writer), path.join(runtime, 'Lib', 'site-packages', writer))
-    run(python, ['-I', '-c', 'from sample_backend.services.waveform_projection import native_kernel; assert native_kernel() is not None'])
+    run(python, ['-I', '-c', 'from zhuru_wave_backend.services.waveform_projection import native_kernel; assert native_kernel() is not None'])
   }
   // 隔离模式验证发行环境可以独立导入，避免开发机路径掩盖缺包问题。
-  run(python, ['-I', '-c', 'import fastapi, uvicorn, loguru, sample_backend; print("Backend import passed")'])
+  run(python, ['-I', '-c', 'import fastapi, uvicorn, loguru, zhuru_wave_backend; print("Backend import passed")'])
 
   const site = path.join(runtime, 'Lib', 'site-packages')
   if (hardened) {
@@ -226,7 +226,7 @@ try {
     run(process.execPath, ['scripts/smoke/backend.mjs', releaseBackend])
     run(process.execPath, ['scripts/smoke/electron.mjs'])
     // 真实 Electron 按原命令启动 Python，会缓存两个入口。发布前清除并复核。
-    fs.rmSync(path.join(packagedSite, 'sample_backend', '__pycache__'), cleanup)
+    fs.rmSync(path.join(packagedSite, 'zhuru_wave_backend', '__pycache__'), cleanup)
     run(executable, ['-IB', 'scripts/lib/compile-backend.py', 'audit', packagedSite])
     // 仅发布已通过最终包验证的扩展；缓存失败不影响已验收的软件。
     if (fs.existsSync(candidate)) {

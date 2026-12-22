@@ -5,6 +5,8 @@
 
 ## Active task
 
+2026-12-22 后端发行包更名为 `zhuru-wave-backend`，Python 模块和 Nuitka 扩展名为 `zhuru_wave_backend`。开发与发行入口、运行时清单、采集驱动路径和编译校验已同步。更新后运行 `uv sync --project backend`，或直接使用 `pnpm dev`、`pnpm build`。新名称首次构建会重新生成原生扩展。应用数据目录和通信协议不变。
+
 2026-12-22 [增量编译](getting-started.md#增量编译)已接入正式版 `pnpm build`。未改后端时复用已验收的原生扩展并重新检查模块覆盖和波形结果。强制重编用 `pnpm build:full`，`build:plain` 保持独立。提交说明同时含 `[build-check]` 和 `[incremental-check]` 可在重构分支验证正式版、普通版、正式版连续构建。
 
 2026-12-22 Windows 发行版默认数据根目录改为 `%APPDATA%\zhuru-wave\data`，旧目录原样保留，不迁移。产品名和可执行文件名仍为 ZeboVision，开发模式的 Python 数据目录不变。
@@ -228,10 +230,10 @@ Linux 后端 296 项通过，其中 19 项录制专项。关闭原生组件后 2
 - `services/waveform_roles.py`：扩展、侧边/顶部包络特征、正常参考与职责判定。
 - `backend/tools/calibration/calibrate_roles.py`、`plot_region_layout.py`：分工标定和定框示意图；`export_mixed.py --roles`生成配套30秒异常数据。
 - `backend/tests/test_waveform_roles.py`、`docs/region-role-detection.md`：分区独立回归、框坐标和灵敏度边界。
-- `backend/src/sample_backend/resources/rising_merge_defaults.json`、`services/waveform_defaults.py`：带配套布局的模拟测试预设。
+- `backend/src/zhuru_wave_backend/resources/rising_merge_defaults.json`、`services/waveform_defaults.py`：带配套布局的模拟测试预设。
 - `backend/tests/test_waveform_defaults.py`：原 API 导入、默认值应用、NG/恢复、UNKNOWN、配置 ZIP、窗长变更失效和管理员权限。
 - `docs/simulation-thresholds.md`、`docs/validation/rising-merge-report.json`：实验设计、实际结果、遗漏和复现命令。
-- `backend/src/sample_backend/services/raw_wave_capture.py`：原始数值到统一画布的离线采样源。
+- `backend/src/zhuru_wave_backend/services/raw_wave_capture.py`：原始数值到统一画布的离线采样源。
 - `services/video_source.py`、`services/video_stream.py`、`api/video.py`：批准来源、持久化、原播放协议及参考失效处理。
 - `src/renderer/src/WaveformMonitor.vue`、`services/video-source.ts`：原界面中的设置扩展。
 - `backend/tests/test_unified_wave_sources.py`：实际 API 的正常学习、NG、恢复、重启、映射、固定坐标和连续性回归。

@@ -2,8 +2,8 @@ from dataclasses import replace
 import cv2
 import numpy as np
 
-from sample_backend.services.waveform_detection import BaselineROI, WaveSettings, WaveLayout, WaveformDetector, count_baseline_intrusion
-from sample_backend.services.waveform_profile import WaveProfile
+from zhuru_wave_backend.services.waveform_detection import BaselineROI, WaveSettings, WaveLayout, WaveformDetector, count_baseline_intrusion
+from zhuru_wave_backend.services.waveform_profile import WaveProfile
 
 
 def test_empty_roi_is_normal_and_only_green_intrusion_counts():

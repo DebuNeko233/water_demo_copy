@@ -6,10 +6,10 @@ from fastapi.testclient import TestClient
 import numpy as np
 import pytest
 
-from sample_backend.main import create_app
-from sample_backend.services.waveform_algorithms import Algorithm, AlgorithmPlan, Evidence
-from sample_backend.services.waveform_detection import BaselineROI, WaveLayout, WaveSettings, WaveformDetector
-from sample_backend.services.waveform_profile import WaveProfile, export_wave_profile, read_wave_profile
+from zhuru_wave_backend.main import create_app
+from zhuru_wave_backend.services.waveform_algorithms import Algorithm, AlgorithmPlan, Evidence
+from zhuru_wave_backend.services.waveform_detection import BaselineROI, WaveLayout, WaveSettings, WaveformDetector
+from zhuru_wave_backend.services.waveform_profile import WaveProfile, export_wave_profile, read_wave_profile
 
 
 LAYOUT = WaveLayout(640, 480, 320, 72, 192, 408, 256, 196, 140,
@@ -97,7 +97,7 @@ def test_retired_stream_and_disabled_trace(tmp_path, monkeypatch):
         def forbidden(*args):
             calls.append(1)
             raise AssertionError('disabled algorithm executed')
-        monkeypatch.setattr('sample_backend.services.waveform_pipeline.diagnose', forbidden)
+        monkeypatch.setattr('zhuru_wave_backend.services.waveform_pipeline.diagnose', forbidden)
         modes = {'multi_trace':'off','contour':'off','expansion':'observe','baseline':'off'}
         profile = {'layout':asdict(LAYOUT), 'settings':{'raw_check':{'mode':'observe'},'algorithm_modes':modes}}
         post(c, 'waveform/profile/save', admin_token=dev, profile=profile)
@@ -158,7 +158,7 @@ def test_add_remove_dependencies_and_failure_isolation():
 
 def test_global_rule_and_legacy_calibration():
     from dataclasses import replace
-    from sample_backend.services.waveform_roles import judge_roles
+    from zhuru_wave_backend.services.waveform_roles import judge_roles
     mask = np.zeros((480,640),bool)
     mask[120:390,320] = True
     layout = replace(LAYOUT, baseline=None)
@@ -185,7 +185,7 @@ def test_secondary_failure_and_credential_separation(tmp_path, monkeypatch):
         assert c.post('/api/users/accounts/create',json={'admin_token':dev,'username':'admin','role':'supervisor','password':DEV}).status_code==409
         def fail(*args):
             raise ArithmeticError()
-        monkeypatch.setattr('sample_backend.services.waveform_pipeline.WaveformPipeline.dual_trace', fail)
+        monkeypatch.setattr('zhuru_wave_backend.services.waveform_pipeline.WaveformPipeline.dual_trace', fail)
         profile = {'layout':asdict(LAYOUT), 'settings':{'algorithm_modes':{'contour':'off'}}}
         post(c, 'waveform/profile/save', admin_token=dev, profile=profile)
         r = post(c, 'waveform/open', detecting=True)['frame']['result']
@@ -196,7 +196,7 @@ def test_secondary_failure_and_credential_separation(tmp_path, monkeypatch):
 
 
 def test_retired_rules_require_explicit_replacement(monkeypatch):
-    monkeypatch.setattr('sample_backend.services.waveform_algorithms.RETIRED', frozenset(['retired']))
+    monkeypatch.setattr('zhuru_wave_backend.services.waveform_algorithms.RETIRED', frozenset(['retired']))
     for mode in ['observe', 'off', 'decide']:
         raw = {'settings':{'algorithm_modes':{'retired':mode, 'contour':'off'}}}
         if mode == 'decide':

@@ -6,11 +6,11 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from sample_backend.main import create_app
-from sample_backend.services.collector_recording import CollectorRecording, HEADER
-from sample_backend.services.raw_wave_capture import RawWaveCapture
-from sample_backend.services.video_source import VideoSourceSettings
-from sample_backend.services.waveform_detection import WaveLayout
+from zhuru_wave_backend.main import create_app
+from zhuru_wave_backend.services.collector_recording import CollectorRecording, HEADER
+from zhuru_wave_backend.services.raw_wave_capture import RawWaveCapture
+from zhuru_wave_backend.services.video_source import VideoSourceSettings
+from zhuru_wave_backend.services.waveform_detection import WaveLayout
 
 
 def recording(path, mask=15, rate=20000., frames=40000, **changes):
@@ -114,7 +114,7 @@ def test_long_recording_is_mapped_not_expanded(tmp_path, monkeypatch):
     with path.open('wb') as f:
         f.write(HEADER.pack(b'ZWRAW01\0', 1, 3, 2, 1, 1_000_000., 0, frames, 0, bytes(8)))
         f.truncate(HEADER.size + frames * 8)
-    from sample_backend.services.video_source import VideoSourceStore
+    from zhuru_wave_backend.services.video_source import VideoSourceStore
     source = VideoSourceStore().save(VideoSourceSettings(
         kind='csv', recording_start_s=9, recording_duration_s=.5), csv_path=str(path))
     cap = RawWaveCapture(source)
@@ -127,7 +127,7 @@ def test_long_recording_is_mapped_not_expanded(tmp_path, monkeypatch):
 
 
 def test_failed_copy_or_config_keeps_previous_cache(tmp_path, monkeypatch):
-    from sample_backend.services.video_source import VideoSourceStore
+    from zhuru_wave_backend.services.video_source import VideoSourceStore
     monkeypatch.setenv('APP_DATA_DIR', str(tmp_path / 'app'))
     path = tmp_path / 'record.zwraw'
     recording(path)
@@ -142,7 +142,7 @@ def test_failed_copy_or_config_keeps_previous_cache(tmp_path, monkeypatch):
     assert set(cache.iterdir()) == before and store.current() == source
     recording(path)
     def fail_replace(*args): raise OSError('disk error')
-    monkeypatch.setattr('sample_backend.services.video_source.os.replace', fail_replace)
+    monkeypatch.setattr('zhuru_wave_backend.services.video_source.os.replace', fail_replace)
     with pytest.raises(OSError): store.save(source, csv_path=str(path))
     assert set(cache.iterdir()) == before and store.current() == source
 
@@ -152,7 +152,7 @@ def test_size_bound_and_short_header(tmp_path, monkeypatch):
     path.write_bytes(bytes(63))
     with pytest.raises(ValueError): CollectorRecording(path)
     recording(path)
-    monkeypatch.setattr('sample_backend.services.collector_recording.MAX_RECORDING_BYTES', 100)
+    monkeypatch.setattr('zhuru_wave_backend.services.collector_recording.MAX_RECORDING_BYTES', 100)
     with pytest.raises(ValueError): CollectorRecording(path)
 
 
@@ -173,7 +173,7 @@ def test_selected_range_frame_rounding_and_clamping(tmp_path):
 
 
 def test_selected_range_replay_does_not_include_surrounding_samples(tmp_path, monkeypatch):
-    from sample_backend.services.video_source import VideoSourceStore
+    from zhuru_wave_backend.services.video_source import VideoSourceStore
     monkeypatch.setenv('APP_DATA_DIR', str(tmp_path / 'app'))
     path = tmp_path / 'range.zwraw'
     recording(path, mask=3)

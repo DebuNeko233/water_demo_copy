@@ -9,16 +9,16 @@ from fastapi.testclient import TestClient
 from test_monitor_phase_one import LAYOUT, post
 from test_waveform_pipeline import session  # noqa: F401
 
-from sample_backend.main import create_app
-from sample_backend.services.acquisition import Chunk
-from sample_backend.services.live_wave_capture import LiveWaveCapture
-from sample_backend.services.raw_signal_simulation import generate
-from sample_backend.services.sample_check.settings import SampleSettings
-from sample_backend.services.sample_check.stability import nesting
-from sample_backend.services.sample_check.stream import SampleStream
-from sample_backend.services.video_source import VideoSourceSettings
-from sample_backend.services.waveform_pipeline import WaveformPipeline
-from sample_backend.services.waveform_profile import WaveProfile
+from zhuru_wave_backend.main import create_app
+from zhuru_wave_backend.services.acquisition import Chunk
+from zhuru_wave_backend.services.live_wave_capture import LiveWaveCapture
+from zhuru_wave_backend.services.raw_signal_simulation import generate
+from zhuru_wave_backend.services.sample_check.settings import SampleSettings
+from zhuru_wave_backend.services.sample_check.stability import nesting
+from zhuru_wave_backend.services.sample_check.stream import SampleStream
+from zhuru_wave_backend.services.video_source import VideoSourceSettings
+from zhuru_wave_backend.services.waveform_pipeline import WaveformPipeline
+from zhuru_wave_backend.services.waveform_profile import WaveProfile
 
 
 def analyze(data, width=0.5, **settings):
@@ -193,7 +193,7 @@ def test_failure_isolation(mode, monkeypatch):
     def fail(*args):
         raise RuntimeError('injected')
 
-    monkeypatch.setattr('sample_backend.services.sample_check.stream.evaluate', fail)
+    monkeypatch.setattr('zhuru_wave_backend.services.sample_check.stream.evaluate', fail)
     sc = SampleStream(SampleSettings(mode=mode))
     p = WaveformPipeline(VideoSourceSettings(kind='demo'), 1, data=generate('normal', 42, 1, 10000))
     data = {'status': 'OK', 'algorithms': {}}
@@ -230,7 +230,7 @@ def test_sample_changeover_not_resumed_after_gap():
 
 def test_indexed_recording_reports_and_archives_confirmed_ng(tmp_path, monkeypatch):
     import json
-    from sample_backend.services.collector_recording import HEADER
+    from zhuru_wave_backend.services.collector_recording import HEADER
     monkeypatch.setenv('APP_DATA_DIR', str(tmp_path/'app'))
     monkeypatch.delenv('ZV_INCIDENT_ARCHIVE', raising=False)
     # 一次异常横跨文件边界。物理列为 BEAM、TTLB、SCAN，测试归档映射。
@@ -296,9 +296,9 @@ def test_indexed_recording_reports_and_archives_confirmed_ng(tmp_path, monkeypat
 
 def test_hardware_confirmed_window_archives_once_and_gap_resets(tmp_path):
     import time
-    from sample_backend.services.incident_store import IncidentStore
-    from sample_backend.services.video_stream import PythonVideoStream
-    from sample_backend.services.waveform_detection import WaveformDetector
+    from zhuru_wave_backend.services.incident_store import IncidentStore
+    from zhuru_wave_backend.services.video_stream import PythonVideoStream
+    from zhuru_wave_backend.services.waveform_detection import WaveformDetector
     store = IncidentStore(tmp_path/'incidents')
     stream = PythonVideoStream(incidents=store)
     cfg = WaveProfile(layout=LAYOUT).settings

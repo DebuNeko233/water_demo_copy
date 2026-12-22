@@ -8,12 +8,12 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from sample_backend.main import create_app
-from sample_backend.services.collector_recording import HEADER
-from sample_backend.services.raw_wave_capture import RawWaveCapture
-from sample_backend.services.recording_metadata import inspect_recording
-from sample_backend.services.video_source import VideoSourceSettings, VideoSourceStore
-from sample_backend.services.waveform_detection import WaveLayout
+from zhuru_wave_backend.main import create_app
+from zhuru_wave_backend.services.collector_recording import HEADER
+from zhuru_wave_backend.services.raw_wave_capture import RawWaveCapture
+from zhuru_wave_backend.services.recording_metadata import inspect_recording
+from zhuru_wave_backend.services.video_source import VideoSourceSettings, VideoSourceStore
+from zhuru_wave_backend.services.waveform_detection import WaveLayout
 
 
 @pytest.fixture
@@ -171,7 +171,7 @@ def test_http_batch_no_hsv_frozen_history_warmup(session, monkeypatch):
     path, _ = session
     def fail(*args):
         raise AssertionError('原始波形不应经 HSV 反向识别')
-    monkeypatch.setattr('sample_backend.services.waveform_detection.extract_trace', fail)
+    monkeypatch.setattr('zhuru_wave_backend.services.waveform_detection.extract_trace', fail)
     with TestClient(create_app()) as c:
         def post(route, **body):
             response = c.post('/api/'+route, json=body)
@@ -241,7 +241,7 @@ def test_session_failed_config_commit_and_unlisted_entry(session, monkeypatch):
         inspect_recording(foreign, '*')
     def fail_replace(*args):
         raise OSError('disk full')
-    monkeypatch.setattr('sample_backend.services.video_source.os.replace', fail_replace)
+    monkeypatch.setattr('zhuru_wave_backend.services.video_source.os.replace', fail_replace)
     with pytest.raises(OSError):
         save(path)
     assert before == set((store.path.parent/'raw').iterdir())
@@ -267,7 +267,7 @@ def test_contiguous_period_survives_file_split(session):
 
 
 def test_raw_part_playback_uses_sibling_trigger_index(session, tmp_path):
-    from sample_backend.services.playback import PlaybackLibrary
+    from zhuru_wave_backend.services.playback import PlaybackLibrary
     path, _ = session
     library = PlaybackLibrary(tmp_path/'other')
     item = library.open(None, str(path.with_name('part_0002.zwraw')))
@@ -282,7 +282,7 @@ def test_raw_part_playback_uses_sibling_trigger_index(session, tmp_path):
 
 @pytest.mark.parametrize('name', ['metadata.json', 'part_0001.zwraw', 'part_0002.zwraw', 'part_0003.zwraw'])
 def test_all_entry_points_open_the_same_timeline(session, tmp_path, name):
-    from sample_backend.services.playback import PlaybackLibrary
+    from zhuru_wave_backend.services.playback import PlaybackLibrary
     path, original = session
     picked = path.with_name(name)
     _, info = inspect_recording(picked)

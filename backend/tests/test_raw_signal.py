@@ -4,10 +4,10 @@ import pytest
 from fastapi.testclient import TestClient
 from account_client import sign_in
 
-from sample_backend.main import create_app
-from sample_backend.services.raw_signal_detection import analyze, calibrate, read_csv, validate, write_csv
-from sample_backend.services.raw_signal_session import RawSignalSession, demo_reference
-from sample_backend.services.raw_signal_simulation import generate
+from zhuru_wave_backend.main import create_app
+from zhuru_wave_backend.services.raw_signal_detection import analyze, calibrate, read_csv, validate, write_csv
+from zhuru_wave_backend.services.raw_signal_session import RawSignalSession, demo_reference
+from zhuru_wave_backend.services.raw_signal_simulation import generate
 
 
 @pytest.mark.parametrize('seed', [7, 2026, 87])

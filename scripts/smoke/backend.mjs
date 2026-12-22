@@ -15,14 +15,14 @@ import { waitForJsonFile, killWindowsPid } from './helpers.mjs'
 const release = path.resolve(process.argv[2] ?? 'dist/win-unpacked/resources/backend')
 const manifest = JSON.parse(fs.readFileSync(path.join(release, 'manifest.json'), 'utf8'))
 const executable = path.join(release, manifest.python)
-const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'sample-backend-smoke-'))
+const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'zhuru-wave-backend-smoke-'))
 const readyFile = path.join(temporary, 'ready.json')
 const token = randomBytes(32).toString('hex')
 const controlToken = randomBytes(32).toString('hex')
 const sessionId = randomUUID()
 
 // 尽量模拟 Electron 的托管启动环境，测试的是真实发行版运行契约。
-const child = spawn(executable, ['-I', '-m', 'sample_backend'], {
+const child = spawn(executable, ['-I', '-m', 'zhuru_wave_backend'], {
   cwd: path.dirname(executable),
   windowsHide: true,
   stdio: ['ignore', 'ignore', 'pipe'],

@@ -10,7 +10,7 @@ export function runtimeManifest(root, python, dll, version) {
     python: relative(python),
     python_version: version,
     python_dll: relative(dll),
-    backend_package: 'sample_backend',
+    backend_package: 'zhuru_wave_backend',
   }, null, 2) + '\n'
 }
 

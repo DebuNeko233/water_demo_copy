@@ -4,8 +4,8 @@ import cv2
 import numpy as np
 import pytest
 
-from sample_backend.services.waveform_detection import WaveformDetector, WaveSettings, WaveLayout, BaselineROI
-from sample_backend.services.waveform_roles import learn_role_reference
+from zhuru_wave_backend.services.waveform_detection import WaveformDetector, WaveSettings, WaveLayout, BaselineROI
+from zhuru_wave_backend.services.waveform_roles import learn_role_reference
 
 
 LAYOUT = WaveLayout(640, 480, 320, 72, 192, 408, 256, 196, 140,
@@ -94,7 +94,7 @@ def test_temporal_confirmation_recovery_and_seek_reset():
 
 
 def test_reference_validation_and_new_factory_profile():
-    from sample_backend.services.waveform_profile import WaveProfile
+    from zhuru_wave_backend.services.waveform_profile import WaveProfile
     assert WaveProfile().settings.role_detection
     with pytest.raises(ValueError):
         WaveSettings(role_reference=(((0., 1.),),)*4)
@@ -122,7 +122,7 @@ def test_thin_top_strip_accepts_permanent_blank_margins_and_detects_local_loss()
 
 
 def test_side_boxes_above_baseline_do_not_discard_their_visible_bottom():
-    from sample_backend.services.waveform_roles import role_features
+    from zhuru_wave_backend.services.waveform_roles import role_features
     layout = WaveLayout(640, 480, 320, 86, 107, 362, 262, 186, 168,
                         BaselineROI(62, 388, 512, 21))
     f = frame()

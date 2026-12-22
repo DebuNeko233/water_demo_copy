@@ -72,8 +72,8 @@ function crtFlags(cfg: CrtRunConfig): string[] {
 const nativePath = (): string => {
   const filename = process.platform === 'win32' ? 'zw_acq.exe' : 'zw_acq'
   return app.isPackaged
-    ? path.join(process.resourcesPath, 'backend/runtime/Lib/site-packages/sample_backend/services/hantek', filename)
-    : path.join(app.getAppPath(), 'backend/src/sample_backend/services/hantek', filename)
+    ? path.join(process.resourcesPath, 'backend/runtime/Lib/site-packages/zhuru_wave_backend/services/hantek', filename)
+    : path.join(app.getAppPath(), 'backend/src/zhuru_wave_backend/services/hantek', filename)
 }
 const numeric = (n: unknown, min: number, max: number, name: string): number => {
   if (typeof n !== 'number' || !Number.isInteger(n) || n < min || n > max) throw new Error(`${name} 必须在 ${min}～${max} 范围内`)

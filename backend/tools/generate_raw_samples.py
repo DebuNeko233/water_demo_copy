@@ -7,9 +7,9 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
-from sample_backend.services.raw_signal_detection import analyze, write_csv
-from sample_backend.services.raw_signal_session import demo_reference
-from sample_backend.services.raw_signal_simulation import SCENARIOS, generate
+from zhuru_wave_backend.services.raw_signal_detection import analyze, write_csv
+from zhuru_wave_backend.services.raw_signal_session import demo_reference
+from zhuru_wave_backend.services.raw_signal_simulation import SCENARIOS, generate
 
 
 def main():

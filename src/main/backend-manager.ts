@@ -133,7 +133,7 @@ export class BackendManager {
     this.controlToken = randomBytes(32).toString('hex')
 
     // -I 禁用用户级包路径；APP_PARENT_PID 使 Python 能察觉 Electron 意外退出。
-    const child = spawn(python, ['-I', '-m', 'sample_backend'], {
+    const child = spawn(python, ['-I', '-m', 'zhuru_wave_backend'], {
       cwd: path.dirname(python),
       windowsHide: true,
       // Capture Python's startup traceback for failures such as missing

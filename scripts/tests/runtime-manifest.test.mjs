@@ -25,7 +25,7 @@ test('manifest uses the final interpreter and actual DLL paths, independent of c
   await stageManifest(root, manifest)
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), {
     python: 'runtime/python.exe', python_version: '3.12',
-    python_dll: 'runtime/DLLs/python312.dll', backend_package: 'sample_backend',
+    python_dll: 'runtime/DLLs/python312.dll', backend_package: 'zhuru_wave_backend',
   })
   assert.throws(() => runtimeManifest(root, path.join(project, 'python.exe'), file, '3.12'), /outside/)
   assert.throws(() => runtimeManifest(root, file, path.join(project, 'python312.dll'), '3.12'), /outside/)

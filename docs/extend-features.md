@@ -4,7 +4,7 @@
 
 ## 1. Python Service
 
-新建 `backend/src/sample_backend/services/text_tools.py`：
+新建 `backend/src/zhuru_wave_backend/services/text_tools.py`：
 
 ~~~python
 """Simple text operations independent of FastAPI and Electron."""
@@ -18,7 +18,7 @@ def reverse_text(value: str) -> str:
 
 ## 2. HTTP API
 
-编辑 `backend/src/sample_backend/api/routes.py`。
+编辑 `backend/src/zhuru_wave_backend/api/routes.py`。
 此文件已导入 `BaseModel`、`Field`、`router`；追加以下代码：
 
 ~~~python

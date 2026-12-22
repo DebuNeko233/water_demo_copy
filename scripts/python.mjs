@@ -54,7 +54,7 @@ switch (command) {
   }
   case 'run':
     // 使用包入口 -m 以保留 from .api 等相对导入所需的包上下文。
-    run(['run', 'python', '-m', 'sample_backend', '--dev'])
+    run(['run', 'python', '-m', 'zhuru_wave_backend', '--dev'])
     break
   case 'test':
     run(['run', '--group', 'dev', 'pytest', '-q'])

@@ -9,9 +9,9 @@ from fastapi.testclient import TestClient
 import numpy as np
 import pytest
 
-from sample_backend.main import create_app
-from sample_backend.services.incident_store import IncidentStore
-from sample_backend.services.raw_signal_simulation import generate
+from zhuru_wave_backend.main import create_app
+from zhuru_wave_backend.services.incident_store import IncidentStore
+from zhuru_wave_backend.services.raw_signal_simulation import generate
 from test_live_acquisition import configure
 
 
@@ -201,10 +201,10 @@ def test_stopping_and_restarting_creates_separate_events(root):
 
 
 def test_gap_or_stop_never_bridges_live_tail(root):
-    from sample_backend.services.incident_capture import IncidentCapture
-    from sample_backend.services.live_wave_capture import LiveWaveCapture
-    from sample_backend.services.video_source import VideoSourceSettings
-    from sample_backend.services.waveform_detection import WaveformDetector, WaveSettings
+    from zhuru_wave_backend.services.incident_capture import IncidentCapture
+    from zhuru_wave_backend.services.live_wave_capture import LiveWaveCapture
+    from zhuru_wave_backend.services.video_source import VideoSourceSettings
+    from zhuru_wave_backend.services.waveform_detection import WaveformDetector, WaveSettings
     from test_live_acquisition import signal, WaveLayout, BaselineROI
     store=IncidentStore(root/'incidents')
     tracker=IncidentCapture(store)

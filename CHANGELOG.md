@@ -4,10 +4,12 @@
 
 ## [Unreleased]
 
+- 后端发行包统一为 `zhuru-wave-backend`。Python 入口、原生扩展和运行时清单统一使用 `zhuru_wave_backend`。
+
 ### 仓库名称更新
 
 - GitHub 仓库更名为 `DebuNeko233/python-electron-vue-template`；同步修改 README 克隆命令、历史标签链接和 npm 包元数据。
-- 示例应用 `SampleApp`、Python 包 `sample_backend`、应用 ID 和现有用户数据路径保持不变，以免仓库更名影响运行行为；已经发布的 `1.1` 标签不变。
+- 示例应用 `SampleApp`、当时的 Python 包、应用 ID 和现有用户数据路径保持不变，以免仓库更名影响运行行为；已经发布的 `1.1` 标签不变。
 
 ### 源码可读性
 
@@ -18,7 +20,7 @@
 
 ### 文档补充
 
-- 新增 [前后端分别手动启动指南](docs/manual-start.md)，写明双 PowerShell 终端独立启动、在 `backend/` 通过 `uv run python -m sample_backend --dev` 或 Uvicorn 启动、Electron 直接运行以及停止和排错步骤；解释为什么直接运行 `main.py` 会触发相对导入错误。
+- 新增 [前后端分别手动启动指南](docs/manual-start.md)，写明双 PowerShell 终端独立启动、在 `backend/` 通过 Python 模块入口或 Uvicorn 启动、Electron 直接运行以及停止和排错步骤；解释为什么直接运行 `main.py` 会触发相对导入错误。
 
 ### 脚本维护
 

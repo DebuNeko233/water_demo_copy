@@ -5,13 +5,13 @@ import numpy as np
 from fastapi.testclient import TestClient
 from account_client import sign_in
 
-from sample_backend.main import create_app
-from sample_backend.services.raw_signal_simulation import generate
-from sample_backend.services.raw_signal_detection import write_csv
-from sample_backend.services.video_source import VideoSourceSettings
-from sample_backend.services.raw_wave_capture import RawWaveCapture
-from sample_backend.services.waveform_detection import WaveLayout, BaselineROI
-from sample_backend.services.waveform_roles import learn_role_reference
+from zhuru_wave_backend.main import create_app
+from zhuru_wave_backend.services.raw_signal_simulation import generate
+from zhuru_wave_backend.services.raw_signal_detection import write_csv
+from zhuru_wave_backend.services.video_source import VideoSourceSettings
+from zhuru_wave_backend.services.raw_wave_capture import RawWaveCapture
+from zhuru_wave_backend.services.waveform_detection import WaveLayout, BaselineROI
+from zhuru_wave_backend.services.waveform_roles import learn_role_reference
 
 LAYOUT = WaveLayout(640, 480, 320, 72, 192, 360, 256, 220, 140,
                     BaselineROI(64, 409, 512, 32))

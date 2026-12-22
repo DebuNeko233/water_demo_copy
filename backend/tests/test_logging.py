@@ -3,7 +3,7 @@
 from fastapi.testclient import TestClient
 from loguru import logger
 
-from sample_backend.main import create_app
+from zhuru_wave_backend.main import create_app
 
 
 def test_backend_log_writes_events_without_echo_payload(tmp_path, monkeypatch):

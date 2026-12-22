@@ -13,7 +13,7 @@ class PackageTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.site = Path(folder.name)
-        self.package = self.site / 'sample_backend'
+        self.package = self.site / 'zhuru_wave_backend'
         self.package.mkdir()
 
     def test_reject_compilation_outside_staging(self):
@@ -24,7 +24,7 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(file.read_bytes(), b'original')
 
     def test_only_exact_launchers_and_production_assets(self):
-        binary = self.site / ('sample_backend' + EXTENSION_SUFFIXES[0])
+        binary = self.site / ('zhuru_wave_backend' + EXTENSION_SUFFIXES[0])
         binary.write_bytes(b'fixture')
         driver = self.package / 'services/hantek'
         driver.mkdir(parents=True)
@@ -53,11 +53,11 @@ class PackageTests(unittest.TestCase):
         for name in ['__init__.py', '__main__.py', 'development.py']:
             (self.package / name).touch()
         expected = helpers['expected_modules'](self.package)
-        self.assertEqual(expected, {'sample_backend', 'sample_backend._entry'})
+        self.assertEqual(expected, {'zhuru_wave_backend', 'zhuru_wave_backend._entry'})
         report = self.site / 'report.xml'
         valid = ('<report completion="yes" mode="package">'
-                 '<module name="sample_backend" kind="CompiledPythonPackage"/>'
-                 '<module name="sample_backend._entry" kind="CompiledPythonModule"/></report>')
+                 '<module name="zhuru_wave_backend" kind="CompiledPythonPackage"/>'
+                 '<module name="zhuru_wave_backend._entry" kind="CompiledPythonModule"/></report>')
         report.write_text(valid)
         helpers['verify_report'](report, expected)
         for key, value in [('yes', 'no'), ('_entry', 'development'), ('CompiledPythonModule', 'Uncompiled')]:

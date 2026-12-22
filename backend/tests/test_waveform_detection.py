@@ -2,7 +2,7 @@ import cv2
 import numpy as np
 import pytest
 
-from sample_backend.services.waveform_detection import (
+from zhuru_wave_backend.services.waveform_detection import (
     WaveLayout, WaveSettings, WaveformDetector, extract_trace,
     spatial_entropy, symmetry_score,
 )
@@ -88,7 +88,7 @@ def test_state_and_missing_reference():
 
 
 def test_region_fill_is_fixed_and_does_not_modify_analysis_frame():
-    from sample_backend.services.waveform_detection import (
+    from zhuru_wave_backend.services.waveform_detection import (
         render_waveform_frame, REGION_COLORS_BGR, REGION_FILL_OPACITY,
     )
     l = layout()

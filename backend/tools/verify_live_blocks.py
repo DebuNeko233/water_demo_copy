@@ -6,11 +6,11 @@ from pathlib import Path
 
 import numpy as np
 
-from sample_backend.services.acquisition import HEADER, decode
-from sample_backend.services.collector_recording import HEADER as FILE_HEADER
-from sample_backend.services.live_wave_capture import LiveWaveCapture
-from sample_backend.services.recording_metadata import _json, inspect_recording, session_headers, capture_index
-from sample_backend.services.video_source import VideoSourceSettings
+from zhuru_wave_backend.services.acquisition import HEADER, decode
+from zhuru_wave_backend.services.collector_recording import HEADER as FILE_HEADER
+from zhuru_wave_backend.services.live_wave_capture import LiveWaveCapture
+from zhuru_wave_backend.services.recording_metadata import _json, inspect_recording, session_headers, capture_index
+from zhuru_wave_backend.services.video_source import VideoSourceSettings
 
 
 def verify(path):

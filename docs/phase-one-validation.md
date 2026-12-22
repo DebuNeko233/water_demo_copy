@@ -14,7 +14,7 @@
 
 ## 增减算法
 
-判据在 backend/src/sample_backend/services/waveform_algorithms.py 注册。每个会话创建一次 AlgorithmPlan。可用输入包括 features（外扩与轮廓）、masks（六个区域的布尔视图）、baseline_bad（固定警戒区证据）和 signal（原始采样摘要，视频可能缺失）。这些对象按只读约定共享。每帧不加载外部代码。未实现任意第三方模块的进程隔离。
+判据在 backend/src/zhuru_wave_backend/services/waveform_algorithms.py 注册。每个会话创建一次 AlgorithmPlan。可用输入包括 features（外扩与轮廓）、masks（六个区域的布尔视图）、baseline_bad（固定警戒区证据）和 signal（原始采样摘要，视频可能缺失）。这些对象按只读约定共享。每帧不加载外部代码。未实现任意第三方模块的进程隔离。
 
 | 稳定 ID | 默认模式 | 说明 |
 |---|---|---|

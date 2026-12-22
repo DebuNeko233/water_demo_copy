@@ -14,9 +14,9 @@ import cv2
 import numpy as np
 
 from cases import cases, generate
-from sample_backend.services.raw_wave_capture import RawWaveCapture
-from sample_backend.services.video_source import VideoSourceSettings
-from sample_backend.services.waveform_detection import BaselineROI, WaveLayout, WaveSettings, WaveformDetector
+from zhuru_wave_backend.services.raw_wave_capture import RawWaveCapture
+from zhuru_wave_backend.services.video_source import VideoSourceSettings
+from zhuru_wave_backend.services.waveform_detection import BaselineROI, WaveLayout, WaveSettings, WaveformDetector
 
 LAYOUT = WaveLayout(640, 480, 320, 72, 192, 408, 256, 140, 140,
                     BaselineROI(64, 389, 512, 32))
@@ -49,7 +49,7 @@ def classify(record, settings):
     """仅重算阈值及持续时间；选中配置还需逐帧调用原 detector 交叉核对。"""
     states, status, bad_since, good_since = [], 'WARMUP', None, None
     if settings.role_detection:
-        from sample_backend.services.waveform_roles import judge_roles
+        from zhuru_wave_backend.services.waveform_roles import judge_roles
         cached = _ROLE_CACHE.get(id(record))
         if cached is None or cached[1] != settings.role_reference:
             verdicts = [judge_roles(r['role_features'], settings) for r in record['frames']]

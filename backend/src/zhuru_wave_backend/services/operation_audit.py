@@ -3,7 +3,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 import sqlite3
 
-from sample_backend.core.config import data_directory
+from zhuru_wave_backend.core.config import data_directory
 
 ACTIONS = {
     '/api/recordings/start': '开始原始录制',

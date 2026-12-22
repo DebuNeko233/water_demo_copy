@@ -5,11 +5,11 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from sample_backend.main import create_app
-from sample_backend.services import raw_signal_file
-from sample_backend.services.raw_signal_detection import write_csv
-from sample_backend.services.raw_signal_simulation import generate
-from sample_backend.services.waveform_detection import WaveLayout
+from zhuru_wave_backend.main import create_app
+from zhuru_wave_backend.services import raw_signal_file
+from zhuru_wave_backend.services.raw_signal_detection import write_csv
+from zhuru_wave_backend.services.raw_signal_simulation import generate
+from zhuru_wave_backend.services.waveform_detection import WaveLayout
 
 
 def test_longer_than_old_limit_import_snapshot_seek_restart(monkeypatch, tmp_path):

@@ -8,10 +8,10 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
-from sample_backend.services.recording_session import RecordingSession
-from sample_backend.services.scope_data import DisplayWindow
-from sample_backend.services.video_source import VideoSourceSettings
-from sample_backend.services.waveform_pipeline import WaveformPipeline
+from zhuru_wave_backend.services.recording_session import RecordingSession
+from zhuru_wave_backend.services.scope_data import DisplayWindow
+from zhuru_wave_backend.services.video_source import VideoSourceSettings
+from zhuru_wave_backend.services.waveform_pipeline import WaveformPipeline
 
 
 def main():

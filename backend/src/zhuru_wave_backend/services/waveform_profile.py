@@ -10,7 +10,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from sample_backend.core.config import data_directory
+from zhuru_wave_backend.core.config import data_directory
 from .waveform_detection import WaveLayout, WaveSettings
 from .waveform_algorithms import migrate_modes
 

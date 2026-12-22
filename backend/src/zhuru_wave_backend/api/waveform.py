@@ -4,11 +4,11 @@ import zipfile
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from sample_backend.services.user_access import AccessDenied
-from sample_backend.services.video_stream import (
+from zhuru_wave_backend.services.user_access import AccessDenied
+from zhuru_wave_backend.services.video_stream import (
     WaveVideoOpenInput, VideoDimensionsMismatch,
 )
-from sample_backend.services.waveform_profile import WaveProfile, export_wave_profile, read_wave_profile
+from zhuru_wave_backend.services.waveform_profile import WaveProfile, export_wave_profile, read_wave_profile
 
 router = APIRouter(prefix='/api/waveform')
 
@@ -31,7 +31,7 @@ def get_profile(request: Request):
 @router.get('/profile/defaults')
 def get_defaults():
     # 只读出厂预设；应用仍走原管理员保存来源、保存标定接口。
-    from sample_backend.services.waveform_defaults import simulation_defaults
+    from zhuru_wave_backend.services.waveform_defaults import simulation_defaults
     return simulation_defaults()
 
 
@@ -100,7 +100,7 @@ def archive_import(req: ArchiveInput, request: Request):
 
 @router.get('/algorithms')
 def algorithms():
-    from sample_backend.services.waveform_algorithms import BUILTINS
+    from zhuru_wave_backend.services.waveform_algorithms import BUILTINS
     return [{'key': a.key, 'title': a.title, 'default': a.default,
              'requires': list(a.requires), 'decision_allowed': a.decision_allowed} for a in BUILTINS]
 
@@ -111,7 +111,7 @@ class AcquisitionQuery(BaseModel):
 
 @router.post('/acquisition/status')
 def acquisition_status(req: AcquisitionQuery, request: Request):
-    from sample_backend.services.wave_errors import SessionExpired
+    from zhuru_wave_backend.services.wave_errors import SessionExpired
     try:
         return request.app.state.wave_stream.acquisition_status(req.session_id)
     except SessionExpired as exc:

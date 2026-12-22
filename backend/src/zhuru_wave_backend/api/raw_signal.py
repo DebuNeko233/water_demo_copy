@@ -3,10 +3,10 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from typing import Literal
 
-from sample_backend.services.raw_signal_detection import MAX_CSV_CHARS, calibrate, read_csv
-from sample_backend.services.raw_signal_session import RawSessionExpired, catalog, demo_reference
-from sample_backend.services.raw_signal_simulation import generate
-from sample_backend.services.collector_csv import read_signal_csv
+from zhuru_wave_backend.services.raw_signal_detection import MAX_CSV_CHARS, calibrate, read_csv
+from zhuru_wave_backend.services.raw_signal_session import RawSessionExpired, catalog, demo_reference
+from zhuru_wave_backend.services.raw_signal_simulation import generate
+from zhuru_wave_backend.services.collector_csv import read_signal_csv
 
 router = APIRouter(prefix='/api/raw-signal')
 

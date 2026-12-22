@@ -3,7 +3,7 @@
 from fastapi.testclient import TestClient
 from account_client import sign_in
 
-from sample_backend.main import create_app
+from zhuru_wave_backend.main import create_app
 
 
 def test_separate_application_instances_have_independent_tasks():

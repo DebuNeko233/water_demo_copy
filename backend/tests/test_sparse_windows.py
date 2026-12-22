@@ -7,16 +7,16 @@ import numpy as np
 import pytest
 from test_monitor_phase_one import LAYOUT
 
-from sample_backend.services.acquisition import Chunk
-from sample_backend.services.incident_store import IncidentStore
-from sample_backend.services.live_wave_capture import LiveWaveCapture
-from sample_backend.services.raw_signal_simulation import generate
-from sample_backend.services.sample_check import stream
-from sample_backend.services.sample_check.settings import SampleSettings
-from sample_backend.services.video_source import VideoSourceSettings
-from sample_backend.services.video_stream import PythonVideoStream
-from sample_backend.services.waveform_detection import WaveformDetector
-from sample_backend.services.waveform_profile import WaveProfile
+from zhuru_wave_backend.services.acquisition import Chunk
+from zhuru_wave_backend.services.incident_store import IncidentStore
+from zhuru_wave_backend.services.live_wave_capture import LiveWaveCapture
+from zhuru_wave_backend.services.raw_signal_simulation import generate
+from zhuru_wave_backend.services.sample_check import stream
+from zhuru_wave_backend.services.sample_check.settings import SampleSettings
+from zhuru_wave_backend.services.video_source import VideoSourceSettings
+from zhuru_wave_backend.services.video_stream import PythonVideoStream
+from zhuru_wave_backend.services.waveform_detection import WaveformDetector
+from zhuru_wave_backend.services.waveform_profile import WaveProfile
 
 
 @pytest.mark.parametrize('interval_ms', [200, 250])

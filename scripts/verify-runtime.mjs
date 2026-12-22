@@ -19,6 +19,7 @@ if (process.platform !== 'win32') {
 const root = path.resolve(process.argv[2] ?? 'build/backend')
 const manifest = JSON.parse(await readManifest(root))
 assert.equal(typeof manifest.python, 'string')
+assert.equal(manifest.backend_package, 'zhuru_wave_backend', 'Unexpected backend package in manifest')
 const executable = path.resolve(root, manifest.python)
 const relative = path.relative(root, executable)
 assert.ok(relative && !relative.startsWith('..') && !path.isAbsolute(relative),
@@ -61,7 +62,7 @@ assert loaded == expected_dll and loaded.is_relative_to(base), (
 modules = (
     'encodings', 'ctypes', '_ssl', '_sqlite3', 'ssl', 'bz2', 'lzma',
     'numpy', 'cv2', 'pydantic_core', 'fastapi', 'uvicorn', 'loguru',
-    'sample_backend', 'sample_backend.main', 'sample_backend.services.video_stream',
+    'zhuru_wave_backend', 'zhuru_wave_backend.main', 'zhuru_wave_backend.services.video_stream',
 )
 for name in modules:
     module = importlib.import_module(name)
@@ -72,7 +73,7 @@ for name in modules:
             name + ' unexpectedly loaded from external Python: ' + str(resolved)
         )
 # 检查独立运行时和打包后的组件目录，无需连接示波器。
-from sample_backend.services.acquisition import DRIVER, check_capture
+from zhuru_wave_backend.services.acquisition import DRIVER, check_capture
 check_capture()
 assert DRIVER.with_name('zw_acq.exe').is_file(), 'Missing Wave Collector worker'
 import numpy as np

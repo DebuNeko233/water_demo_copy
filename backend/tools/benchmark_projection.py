@@ -4,7 +4,7 @@ from time import perf_counter
 
 import numpy as np
 
-from sample_backend.services.waveform_projection import accumulate, native_kernel
+from zhuru_wave_backend.services.waveform_projection import accumulate, native_kernel
 
 
 def run():

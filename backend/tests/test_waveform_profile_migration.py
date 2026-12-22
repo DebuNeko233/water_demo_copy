@@ -3,9 +3,9 @@ import zipfile
 import pytest
 from dataclasses import asdict, replace
 
-from sample_backend.services.waveform_detection import WaveSettings
+from zhuru_wave_backend.services.waveform_detection import WaveSettings
 
-from sample_backend.services.waveform_profile import (
+from zhuru_wave_backend.services.waveform_profile import (
     WaveProfile, WaveProfileStore, export_wave_profile, read_wave_profile,
 )
 

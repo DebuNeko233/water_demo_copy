@@ -10,8 +10,8 @@ import numpy as np
 
 from cases import cases
 from calibrate import features, evaluate, classify, SOURCE
-from sample_backend.services.waveform_detection import WaveLayout, BaselineROI, WaveSettings
-from sample_backend.services.waveform_roles import learn_role_reference, judge_roles
+from zhuru_wave_backend.services.waveform_detection import WaveLayout, BaselineROI, WaveSettings
+from zhuru_wave_backend.services.waveform_roles import learn_role_reference, judge_roles
 
 LAYOUT = WaveLayout(640, 480, 320, 72, 192, 408, 256, 196, 140,
                     BaselineROI(64, 389, 512, 32))

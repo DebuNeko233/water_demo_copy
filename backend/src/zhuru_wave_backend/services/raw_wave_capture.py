@@ -11,7 +11,7 @@ from .raw_signal_file import MAX_FILE_SAMPLES
 from .recording_session import RecordingSession
 from .waveform_pipeline import WaveformPipeline
 from .wave_errors import InvalidFrame
-from sample_backend.core.config import data_directory
+from zhuru_wave_backend.core.config import data_directory
 
 
 class RawWaveCapture:

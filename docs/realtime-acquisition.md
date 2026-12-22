@@ -37,7 +37,7 @@ NORMAL 仍保留 4096 点独立窗口。随仓库提供的 zv_capture.exe 已使
 
 ## Windows 开发与打包
 
-默认使用仓库中 `backend/src/sample_backend/services/hantek` 的 Windows x64 组件。开发时拉取分支后重启后端。已打包的旧程序需要重新打包或替换同一目录下的两个 EXE 和四个 DLL，随包路径是 `resources/backend/runtime/Lib/site-packages/sample_backend/services/hantek`。构建验证会检查打包前后组件是否完整。USB 设备驱动仍需另行安装。
+默认使用仓库中 `backend/src/zhuru_wave_backend/services/hantek` 的 Windows x64 组件。开发时拉取分支后重启后端。已打包的旧程序需要重新打包或替换同一目录下的两个 EXE 和四个 DLL，随包路径是 `resources/backend/runtime/Lib/site-packages/zhuru_wave_backend/services/hantek`。构建验证会检查打包前后组件是否完整。USB 设备驱动仍需另行安装。
 
 预编译的 zv_capture.exe 取自项目的 HT6004BX_capture_update_win64 更新包，未签名，SHA-256 为 `2b6e4e6437deca0a3eeab5c7c81037d14363c657cf833a356329f2cda27c4086`。配套的 HTHardDll、HTSoftDll、HTDisplayDll 和 MeasDll 原样取自 [Wave Collector x64 SDK](https://github.com/DebuNeko233/wave_collector/tree/2fad4c67187a3e7ef5d45fa91eec97d3c449fc75/vendor/hantek)。厂商再分发许可尚待确认。
 
@@ -52,7 +52,7 @@ $env:ZEBO_BUILD_NATIVE = '1'
 pnpm build
 ~~~
 
-设置 ZEBO_COLLECTOR_ROOT 后发布脚本会把采集程序和运行库编译、复制到独立 Python 的 sample_backend/services/hantek 子目录。ZEBO_BUILD_NATIVE 控制 XY 投影和原生写盘组件的构建。没有采集组件时选择硬件会明确失败，不会切换到模拟。程序缺少驱动或无法连接时会重试。Windows 尚待验证编译链接、驱动枚举、应用档位、量程校准、设备独占、拔插、关机释放与长时交付。
+设置 ZEBO_COLLECTOR_ROOT 后发布脚本会把采集程序和运行库编译、复制到独立 Python 的 zhuru_wave_backend/services/hantek 子目录。ZEBO_BUILD_NATIVE 控制 XY 投影和原生写盘组件的构建。没有采集组件时选择硬件会明确失败，不会切换到模拟。程序缺少驱动或无法连接时会重试。Windows 尚待验证编译链接、驱动枚举、应用档位、量程校准、设备独占、拔插、关机释放与长时交付。
 
 ## 验证与复现
 

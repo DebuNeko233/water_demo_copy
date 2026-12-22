@@ -4,17 +4,17 @@ from time import monotonic
 
 import numpy as np
 
-from sample_backend.services.acquisition import Chunk
-from sample_backend.services.live_wave_capture import LiveWaveCapture
-from sample_backend.services.scope_data import snapshot_data
-from sample_backend.services.point_tracking import PointTracker
-from sample_backend.services.raw_signal_simulation import generate
-from sample_backend.services.raw_wave_capture import RawWaveCapture
-from sample_backend.services.video_source import VideoSourceSettings
-from sample_backend.services.video_stream import PythonVideoStream, WaveVideoOpenInput, VideoSeekInput, VideoNextInput
-from sample_backend.services.waveform_detection import WaveSettings, render_waveform_frame
-from sample_backend.services.waveform_pipeline import WaveformPipeline
-from sample_backend.services.waveform_profile import WaveProfile
+from zhuru_wave_backend.services.acquisition import Chunk
+from zhuru_wave_backend.services.live_wave_capture import LiveWaveCapture
+from zhuru_wave_backend.services.scope_data import snapshot_data
+from zhuru_wave_backend.services.point_tracking import PointTracker
+from zhuru_wave_backend.services.raw_signal_simulation import generate
+from zhuru_wave_backend.services.raw_wave_capture import RawWaveCapture
+from zhuru_wave_backend.services.video_source import VideoSourceSettings
+from zhuru_wave_backend.services.video_stream import PythonVideoStream, WaveVideoOpenInput, VideoSeekInput, VideoNextInput
+from zhuru_wave_backend.services.waveform_detection import WaveSettings, render_waveform_frame
+from zhuru_wave_backend.services.waveform_pipeline import WaveformPipeline
+from zhuru_wave_backend.services.waveform_profile import WaveProfile
 from test_monitor_phase_one import LAYOUT
 
 
@@ -172,7 +172,7 @@ def test_unanchored_vertical_tracking_clamps_and_keeps_shared_boundary():
 
 
 def test_shared_row_is_counted_once_when_top_moves():
-    from sample_backend.services.waveform_detection import WaveformDetector
+    from zhuru_wave_backend.services.waveform_detection import WaveformDetector
 
     detector = WaveformDetector(LAYOUT, WaveSettings())
     for i, shift in enumerate((-50, 0, 60)):
@@ -191,7 +191,7 @@ def test_start_on_baseline_waits_for_points_without_restarting_raw_stream(monkey
     samples = generate('normal', 42, 4, 10000)
     samples[:15000, 2] = .2
     cap = RawWaveCapture(src, calibration_data=samples)
-    monkeypatch.setattr('sample_backend.services.video_stream.open_capture', lambda _: cap)
+    monkeypatch.setattr('zhuru_wave_backend.services.video_stream.open_capture', lambda _: cap)
     stream = PythonVideoStream()
     try:
         opened = stream.open(WaveVideoOpenInput(detecting=True), src, None, WaveSettings())

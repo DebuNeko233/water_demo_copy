@@ -11,13 +11,13 @@ from fastapi.testclient import TestClient
 import numpy as np
 import pytest
 
-from sample_backend.main import create_app
-from sample_backend.services import acquisition
-from sample_backend.services.acquisition import Acquisition, Chunk, HEADER, decode
-from sample_backend.services.live_wave_capture import LiveWaveCapture
-from sample_backend.services.video_source import VideoSourceSettings
-from sample_backend.services.wave_errors import InvalidFrame
-from sample_backend.services.waveform_detection import WaveLayout, BaselineROI
+from zhuru_wave_backend.main import create_app
+from zhuru_wave_backend.services import acquisition
+from zhuru_wave_backend.services.acquisition import Acquisition, Chunk, HEADER, decode
+from zhuru_wave_backend.services.live_wave_capture import LiveWaveCapture
+from zhuru_wave_backend.services.video_source import VideoSourceSettings
+from zhuru_wave_backend.services.wave_errors import InvalidFrame
+from zhuru_wave_backend.services.waveform_detection import WaveLayout, BaselineROI
 
 
 def signal(seq, n=400, start=None, rate=10000):
@@ -295,7 +295,7 @@ def test_missing_capture_dll_is_reported_before_start(tmp_path, monkeypatch):
 
 
 def test_triggered_start_waits_for_window_then_locks_baseline(monkeypatch, tmp_path):
-    from sample_backend.services.raw_signal_simulation import generate
+    from zhuru_wave_backend.services.raw_signal_simulation import generate
 
     monkeypatch.setenv('APP_DATA_DIR', str(tmp_path))
     monkeypatch.setattr(acquisition, 'check_capture', lambda: None)
@@ -331,8 +331,8 @@ def test_triggered_start_waits_for_window_then_locks_baseline(monkeypatch, tmp_p
 def test_same_tick_frames_keep_order_and_sample_time(monkeypatch, kind):
     """同刻度的独立触发不能丢帧；模拟采样时长不受主机时钟影响。"""
     from types import SimpleNamespace
-    from sample_backend.services import video_stream
-    from sample_backend.services.waveform_detection import WaveSettings
+    from zhuru_wave_backend.services import video_stream
+    from zhuru_wave_backend.services.waveform_detection import WaveSettings
     from test_monitor_phase_one import LAYOUT
 
     tick = 1024.
@@ -380,7 +380,7 @@ def test_same_tick_frames_keep_order_and_sample_time(monkeypatch, kind):
 
 def test_live_clock_does_not_count_burst_as_alarm_duration(monkeypatch):
     from types import SimpleNamespace
-    from sample_backend.services import video_stream
+    from zhuru_wave_backend.services import video_stream
 
     monkeypatch.setattr(video_stream, 'time', SimpleNamespace(perf_counter=lambda: 10.))
     stream = video_stream.PythonVideoStream()

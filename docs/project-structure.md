@@ -33,7 +33,7 @@ backend/
 ├─ .python-version
 ├─ pyproject.toml
 ├─ uv.lock
-├─ src/sample_backend/
+├─ src/zhuru_wave_backend/
 │  ├─ __main__.py               # Python 进程入口
 │  ├─ main.py                   # 创建应用、连接模块、生命周期
 │  ├─ api/                      # HTTP、WebSocket、控制接口
@@ -58,9 +58,9 @@ backend/
 | Vue 响应式状态和订阅清理 | `composables/` |
 | Python 的 HTTP 调用 | `services/backend-api.ts` |
 | 原生窗口/文件等系统功能 | `src/main/` + `src/preload/` + `services/desktop.ts` |
-| 新的 Python HTTP 接口 | `backend/src/sample_backend/api/routes.py` |
-| 后台任务、相机、算法等业务 | `backend/src/sample_backend/services/` |
-| 环境变量、存储目录和日志 | `backend/src/sample_backend/core/` |
+| 新的 Python HTTP 接口 | `backend/src/zhuru_wave_backend/api/routes.py` |
+| 后台任务、相机、算法等业务 | `backend/src/zhuru_wave_backend/services/` |
+| 环境变量、存储目录和日志 | `backend/src/zhuru_wave_backend/core/` |
 | Python 回归测试 | `backend/tests/` |
 
 目前只有一个页面，所以不默认安装 vue-router；状态并不复杂，也不需要 Pinia。
@@ -68,7 +68,7 @@ backend/
 
 ## 示例：新增一个 HTTP 接口
 
-在 `backend/src/sample_backend/api/routes.py` 加：
+在 `backend/src/zhuru_wave_backend/api/routes.py` 加：
 
 ```python
 class SumInput(BaseModel):

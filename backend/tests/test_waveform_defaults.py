@@ -7,9 +7,9 @@ import numpy as np
 from fastapi.testclient import TestClient
 from account_client import sign_in
 
-from sample_backend.main import create_app
-from sample_backend.services.waveform_profile import WaveProfile, read_wave_profile, export_wave_profile
-from sample_backend.services.waveform_defaults import simulation_defaults
+from zhuru_wave_backend.main import create_app
+from zhuru_wave_backend.services.waveform_profile import WaveProfile, read_wave_profile, export_wave_profile
+from zhuru_wave_backend.services.waveform_defaults import simulation_defaults
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'tools'/'calibration'))
 from cases import Case, generate  # noqa: E402
@@ -73,7 +73,7 @@ def test_defaults_original_csv_workflow_and_archive(monkeypatch, tmp_path):
 
 
 def test_preset_does_not_misreport_signal_loss_as_normal():
-    from sample_backend.services.waveform_detection import WaveformDetector
+    from zhuru_wave_backend.services.waveform_detection import WaveformDetector
     cv2.setNumThreads(1)
     preset = simulation_defaults()['profile']
     cap = capture(generate(Case('loss', 'regression', 2027, duration=3.,
@@ -86,7 +86,7 @@ def test_preset_does_not_misreport_signal_loss_as_normal():
 
 
 def test_side_only_simulation_does_not_move_baseline():
-    from sample_backend.services.waveform_detection import WaveformDetector
+    from zhuru_wave_backend.services.waveform_detection import WaveformDetector
     cv2.setNumThreads(1)
     preset = simulation_defaults()['profile']
     cap = capture(generate(Case('side-only', 'regression', 2028, duration=3.,
