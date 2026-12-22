@@ -395,7 +395,7 @@ function supportArches(){
   return xyBatch(1,points,[0,1,1,0,1,1])
 }
 
-test('trim both directions only at confirmed breaks, protect turns, outer sides and the baseline',()=>{
+test('protect a crossing with a returning curve, turns, outer sides and the baseline',()=>{
   const scope=smallScope()
   scope.setFit(0)
   const data={...voltage,sample_rate:5e6}
@@ -413,7 +413,8 @@ test('trim both directions only at confirmed breaks, protect turns, outer sides 
   const batches=[backdrop(1),supportArches(),tail]
   scope.update({...data,batches})
   const p=scope.history.at(-1)
-  assert.deepEqual([...p.hidden],[1,2,3,4])
+  // 左半弧与第 13–14 点之间的回落线交叉，保留整段。
+  assert.deepEqual([...p.hidden],[3,4])
   assert.deepEqual(p.raw,decode(tail.paths[0]))
   assert.deepEqual([...p.link],links)
   const initial=scope.sum.slice()
@@ -464,4 +465,37 @@ test('trim to a measured junction across packets without losing the outgoing vis
   assert.deepEqual(scope.sum,remaining)
   scope.update({...data,reset:false,begin:2,batches:[]})
   assert.ok(scope.sum.every(x=>x===0))
+})
+
+test('protect both crossing halves across packet seams, still trim the unrelated tail',()=>{
+  const scope=smallScope()
+  const data={...voltage,sample_rate:5e6}
+  const left=xyBatch(2,[[.30,.1],[.36,.29]],[0,1])
+  const rest=xyBatch(3,[[.42,.47],[.46,.62],[.38,.1],[.39,.29],[.39,.47],[.4,.62],
+                       [.6,.52],[.64,.3],[.68,.1]],[1,1,0,1,1,1,0,1,1])
+  scope.update({...data,batches:[backdrop(1),supportArches(),left,rest]})
+  assert.equal(scope.history.at(-2).hidden,undefined)
+  assert.deepEqual([...scope.history.at(-1).hidden],[6,7])
+  const initial=scope.sum.slice()
+  const delta={...data,reset:false,batches:[]}
+  scope.update({...delta,protect_crossings:true})
+  assert.ok(scope.history.every(p=>!p.hidden))
+  assert.ok(scope.sum.some((v,i)=>v>initial[i]))
+  const full=scope.sum.slice()
+  scope.repaint()
+  assert.deepEqual(scope.sum,full)
+  scope.update(delta)
+  assert.deepEqual(scope.sum,initial)
+  scope.update({...delta,begin:3})
+  assert.ok(scope.sum.every(v=>v===0))
+})
+
+test('retain an isolated fragment crossing a continuous line but remove a tangent',()=>{
+  for(const crosses of [true,false]){
+    const scope=smallScope()
+    const fragment=xyBatch(1,[[.46,.40],[.50,.45],[crosses?.54:.46,.50],
+                              [.50,.26],[.50,.46],[.50,.65]],[0,1,1,0,1,1])
+    scope.update({...voltage,sample_rate:5e6,batches:[backdrop(1),fragment]})
+    assert.deepEqual([...(scope.history.at(-1).hidden??[])],crosses?[]:[0,1,2])
+  }
 })

@@ -142,7 +142,10 @@ def test_api_raw_decision_batch_seek_and_archive(tmp_path, monkeypatch):
             packet = post(c, 'video/next', session_id=sid, batch_frames=6)
             if packet['ended']:
                 break
-            for r in packet['samples'] + [packet['result']]:
+            results = packet['samples'] + [packet['result']]
+            if any(r['status'] == 'NG' for r in results):
+                assert packet['display']['protect_crossings'] is True
+            for r in results:
                 rows.extend(r['raw_check']['windows'])
                 assert r['status'] == r['raw_check']['status']
         assert [r['status'] for r in rows] == ['WARMUP', 'OK', 'WARMUP', 'NG', 'NG', 'NG', 'OK', 'OK']
@@ -153,7 +156,8 @@ def test_api_raw_decision_batch_seek_and_archive(tmp_path, monkeypatch):
         assert detail['wave']['geometry'] == [30000, 40000]
         assert detail['regions'] == []
         assert detail['raw_check']['stability_hit']
-        post(c, 'video/seek', session_id=sid, time_s=2, admin_token=token)
+        seek = post(c, 'video/seek', session_id=sid, time_s=2, admin_token=token)
+        assert not seek['display'].get('protect_crossings')
         assert post(c, 'video/next', session_id=sid)['result']['raw_check']['phase'] == 'filling'
         post(c, 'video/detection/stop', session_id=sid)
         assert 'raw_check' not in post(c, 'video/next', session_id=sid)['result']

@@ -213,3 +213,23 @@ def test_legacy_xy_playback_passes_candidates_but_evidence_and_time_views_do_not
     assert 'seams' not in render(window, req, evidence={'unit':'V'})['display']['batches'][0]
     req.mode = 'split'
     assert render(window, req)['display']['cuts'] == [20]
+
+
+@pytest.mark.parametrize('result', [
+    {'status': 'NG'},
+    {'status': 'OK', 'raw_check': {'checks': {'inner_cross': {'mode': 'observe', 'hit': True}}}},
+    {'status': 'OK', 'raw_check': {'windows': [{'status': 'NG'}, {'status': 'OK'}]}},
+    {'status': 'UNKNOWN', 'raw_check': {'windows': [{'checks': {'inner_cross': {'hit': True}}}]}},
+])
+def test_display_protects_any_crossing_or_ng_until_delivery(result):
+    view = DisplayWindow()
+    cap = SimpleNamespace(source=VideoSourceSettings(kind='hantek'), pipeline=SimpleNamespace(rate=1e6))
+    view.observe_result(result)
+    view.observe_result({'status': 'OK'})
+    assert view.live(cap, 2)['protect_crossings'] is True
+    view.observe_result({'status': 'OK', 'raw_check': {'checks': {'inner_cross': {'hit': False}}}})
+    assert 'protect_crossings' not in view.live(cap, 3)
+    view.observe_result(result)
+    cap.previous = None
+    view.ingest(cap)
+    assert 'protect_crossings' not in view.live(cap, 4)

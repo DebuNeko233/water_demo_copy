@@ -131,6 +131,7 @@ class PythonVideoStream:
                 self._detect_after = time.monotonic()
             self._detecting = enabled
             if not enabled:
+                self._display.protect_pending = False
                 self._calibration_pending = False
                 if self._incidents:
                     self._incidents.reset()
@@ -505,6 +506,8 @@ class PythonVideoStream:
                 self._detector.reset()
         self._live_overlay_result = None if blocking else data
         result = dict(data) if data is not None else self._detector.empty_result(t)
+        if self._detecting:
+            self._display.observe_result(result)
         # 单纯预览也使用同一定位逻辑，不启动判定、计时或学习。
         if not self._detecting and point_geometry is not None:
             bounds, tracked = point_geometry

@@ -1,4 +1,5 @@
 // 先处理两端已断开的中央短残段，再检查单端断线。
+import { protectCrossings } from './scope-crossings.mjs'
 import { hideTails } from './scope-tails.mjs'
 import { extent } from './scope-trail.mjs'
 
@@ -45,5 +46,6 @@ export function floatingFragments(paths,bounds,trimTails=true) {
   // 最后一个未闭合的段可能延续到下一批，不能提前隐藏。
   if(low<.12*count)hidden.clear()
   else if(trimTails)hideTails(paths,range,hidden)
+  protectCrossings(paths,range,hidden)
   return hidden
 }

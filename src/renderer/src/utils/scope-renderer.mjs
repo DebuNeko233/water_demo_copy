@@ -156,7 +156,7 @@ export class Scope {
    if(!this.w || !this.data.sample_rate)return []
    // 先匹配，候选帧保留原来的全部侧边和像素遮挡检查。
    const arcs=this.fitLevel?matchArcs(this.history):[]
-   const masks=floatingFragments(this.history,this.data.bounds,!arcs.length)
+   const masks=this.data.protect_crossings ? new Map() : floatingFragments(this.history,this.data.bounds,!arcs.length)
    const previous=new Map()
    this.changeInk(masks,-1)
    for(const p of this.history){

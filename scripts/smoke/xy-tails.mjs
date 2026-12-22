@@ -53,7 +53,7 @@ for await(const line of createInterface({input:process.stdin,crlfDelay:Infinity}
   const paths=scope.history,range=extent(paths)
   if(!range || !data.sample_rate)continue
   const removed=new Map()
-  if(!matchArcs(paths).length){
+  if(!data.protect_crossings && !matchArcs(paths).length){
     const prior=floatingFragments(paths,data.bounds,false)
     for(const [p,indices] of floatingFragments(paths,data.bounds)){
       for(const j of prior.get(p)??[])indices.delete(j)

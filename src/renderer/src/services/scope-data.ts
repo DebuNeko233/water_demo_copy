@@ -7,6 +7,7 @@ export interface XYDisplay {
   end: number
   reset: boolean
   sample_rate?: number
+  protect_crossings?: boolean
   trail_span?: number
   batches: {start:number; stop:number; paths:string[]; steps?:string[]; thinned?:boolean[]; seams?:number[][]}[]
 }

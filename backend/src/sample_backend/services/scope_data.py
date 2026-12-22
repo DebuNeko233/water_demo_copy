@@ -107,6 +107,7 @@ class DisplayWindow:
     """离线按样点更新，实时按收到时间保留。慢客户端仅丢显示增量。"""
 
     def __init__(self):
+        self.protect_pending = False
         self.last = None
         self.last_point = None
         self.pending = deque(maxlen=64)
@@ -114,6 +115,20 @@ class DisplayWindow:
         self.join = False
         self.gaps = np.empty(0, dtype=np.int64)
         self.stride = 0
+
+    def observe_result(self, result):
+        # 一个显示包可能合并多帧、多个已完成的检测窗。观察模式命中也要保留交叉证据。
+        raw = result.get('raw_check') or {}
+        self.protect_pending |= result.get('status') == 'NG' or any(
+            row.get('status') == 'NG' or row.get('checks', {}).get('inner_cross', {}).get('hit') is True
+            for row in (raw, *raw.get('windows', ()))
+        )
+
+    def _publish(self, display):
+        if self.protect_pending:
+            display['protect_crossings'] = True
+            self.protect_pending = False
+        return display
 
     def _section(self, pipe, lo, hi, budget, bounds):
         paths, steps, thinned, seams = [], [], [], []
@@ -157,13 +172,14 @@ class DisplayWindow:
             paths, steps, thinned, seams = self._section(pipe, a, b, min(limit, 12000), _bounds(cap.source))
             batches.append(dict(start=a, stop=b, paths=paths, steps=steps, thinned=thinned, seams=seams))
         self.last = hi
-        return packet(cap.source, batches, reset=reset, begin=lo, end=hi, rate=pipe.rate)
+        return self._publish(packet(cap.source, batches, reset=reset, begin=lo, end=hi, rate=pipe.rate))
 
     def ingest(self, cap):
         chunk = cap.previous
         if (chunk is None or cap.quality == 'ACQUISITION_GAP'
                 or len(self.pending) == self.pending.maxlen):
             self.pending.clear()
+            self.protect_pending = False
             self.last_point = None
             self.join = False
             self.reset = True
@@ -191,4 +207,4 @@ class DisplayWindow:
         result = packet(cap.source, items, reset=self.reset, begin=lo, end=now,
                         rate=getattr(cap.pipeline, 'rate', 0), live=True)
         self.reset = False
-        return result
+        return self._publish(result)
