@@ -184,3 +184,32 @@ def test_legacy_stride_requires_manifest_and_adc_evidence():
     assert legacy_stride(rec) == 4096
     values[:, legacy.BLOCK//2, 0] += 29*legacy.STEP
     assert legacy_stride(rec) == 0
+
+
+def test_arc_seams_keep_zero_steps_and_exclude_gaps_and_long_blanking():
+    x = np.arange(64)
+    triggers = np.array([[0, 16, 0], [16, 16, 1], [32, 16, 2], [48, 16, 3]])
+    for meta in (dict(stride=16), dict(triggers=triggers)):
+        seams = []
+        path, timing, _ = timed_path(x, x, (x < 33) | (x >= 51), 1e6,
+                                     cuts=[32], seams=seams, **meta)
+        assert seams == [[16]]
+        assert unpack(path)[1][32] == 0
+        steps = np.frombuffer(b64decode(timing), '<u2')
+        assert np.flatnonzero(steps == 0).tolist() == [0, 16, 32, 33]
+    seams = []
+    _, timing, _ = timed_path(x, x, x >= 0, 1e6, start=64, previous=63, hardware=True, seams=seams)
+    assert seams == [[0]] and b64decode(timing)[:2] == bytes(2)
+
+
+def test_legacy_xy_playback_passes_candidates_but_evidence_and_time_views_do_not():
+    from sample_backend.services.scope_render import render
+    samples = np.arange(64).reshape(32, 2)
+    req = SimpleNamespace(mode='xy', x='X1', y='Y1', ttl=None, start=0, channels=['X1'])
+    window = (samples, ['X1', 'Y1'], 1250000, None, 12, [20], False)
+    batch = render((*window, 16), req)['display']['batches'][0]
+    assert batch['seams'] == [[4]]
+    assert np.frombuffer(b64decode(batch['steps'][0]), '<u2')[4] == 0
+    assert 'seams' not in render(window, req, evidence={'unit':'V'})['display']['batches'][0]
+    req.mode = 'split'
+    assert render(window, req)['display']['cuts'] == [20]

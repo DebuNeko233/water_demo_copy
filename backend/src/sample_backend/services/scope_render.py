@@ -14,7 +14,7 @@ def scale(values):
 
 
 def render(window, req, *, evidence=None, bounds=None):
-    samples, channels, rate, triggers, first, cuts, demo = window
+    samples, channels, rate, triggers, first, cuts, demo, *extra = window
     n = len(samples)
     info = dict(mode=req.mode, unit=evidence['unit'] if evidence else ('a.u.' if demo else 'V'))
     if req.mode in ('split', 'overlay'):
@@ -49,9 +49,11 @@ def render(window, req, *, evidence=None, bounds=None):
             # 历史异常归档不包含触发边界，保留原始证据的逐点显示。
             batch['paths'] = [encode(vx, vy, valid, cuts, budget=n)]
         else:
+            seams = []
             path, steps, _ = timed_path(vx, vy, valid, rate, start=first,
-                                        triggers=triggers, cuts=cuts, budget=n)
-            batch.update(paths=[path], steps=[steps])
+                                        triggers=triggers, cuts=cuts, budget=n, seams=seams,
+                                        stride=extra[0] if extra else 0)
+            batch.update(paths=[path], steps=[steps], seams=seams)
             info['sample_rate'] = rate
         info.update(format='xy-f32le-link-v1', bounds=bounds, reset=True, begin=0, end=n,
                     batches=[batch])

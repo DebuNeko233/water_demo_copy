@@ -205,10 +205,7 @@ class PlaybackLibrary:
             demo = rec.metadata.get('source') == 'live_demo'
             cuts = [n - first for n in gaps if first < n < first + len(samples)]
             # 推断的旧录制边界只作用于 XY 画笔，绝不写入触发索引或导出。
-            if xy and triggers is None:
-                stride = legacy_stride(rec)
-                if stride:
-                    cuts.extend(range(stride - first % stride, len(samples), stride))
+            stride = legacy_stride(rec) if xy and triggers is None else 0
             return (
                 samples,
                 rec.channels,
@@ -217,7 +214,7 @@ class PlaybackLibrary:
                 first,
                 sorted(set(cuts)),
                 demo,
-            )
+            ) + ((stride,) if xy else ())
 
     def export(self, handle, start, count):
         data, channels, rate, triggers, first, _, demo = self.read(handle, start, count)

@@ -8,7 +8,7 @@ export interface XYDisplay {
   reset: boolean
   sample_rate?: number
   trail_span?: number
-  batches: {start:number; stop:number; paths:string[]; steps?:string[]; thinned?:boolean[]}[]
+  batches: {start:number; stop:number; paths:string[]; steps?:string[]; thinned?:boolean[]; seams?:number[][]}[]
 }
 export interface TimeDisplay {
   format: 'time-f32le-v1'

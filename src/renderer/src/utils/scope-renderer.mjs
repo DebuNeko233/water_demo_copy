@@ -1,3 +1,4 @@
+import { drawArcs } from './scope-arcs.mjs'
 import { Trail, extent, moved } from './scope-trail.mjs'
 import { traceLinks, checkFitted } from './scope-links.mjs'
 import { smoothPath } from './smoothing-spline.mjs'
@@ -194,6 +195,7 @@ export class Scope {
  }
  paint() {
    this.ctx.putImageData(this.frame,0,0)
+   this.arcs=drawArcs(this)
    if (this.data.mode) {
      const [x0,x1,y0,y1]=this.data.bounds
      this.ctx.fillStyle='#adc7da'
@@ -206,6 +208,7 @@ export class Scope {
      this.data.sample_rate!==data.sample_rate || this.data.trail_span!==data.trail_span ||
      String(this.data.bounds)!==String(data.bounds) || data.begin<this.data.begin
    this.data=data
+   this.arcs=[]
    if (reset || data.format==='time-f32le-v1') this.history=[]
    if (data.format==='time-f32le-v1') return this.repaint()
    if (reset && this.w) this.clear()
@@ -227,7 +230,7 @@ export class Scope {
        const raw=decode(encoded)
        const ticks=b.steps?.[i] ? bytes(b.steps[i]) : null
        const steps=ticks?.length===2*raw.link.length ? new Uint16Array(ticks.buffer,ticks.byteOffset,raw.link.length) : null
-       this.append({stop:b.stop,raw,steps,thinned:b.thinned?.[i]})
+       this.append({stop:b.stop,raw,steps,seams:b.seams?.[i],thinned:b.thinned?.[i]})
      }
    }
    if(glow){

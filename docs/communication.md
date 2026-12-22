@@ -168,7 +168,7 @@ Vue 组件
 
 ## 波形区间与数值绘图
 
-见[传输格式与跨批次连线](scope-data.md)。XY 的首个链接标记可指向前一批末点，可选的 display.sample_rate 与 batches[].steps 提供原始采样时间，步长 0 强制断开。batches[].thinned 与 paths 逐条对应，标明显示抽稀。可选的 display.trail_span 与 begin 同单位，缺省不额外保留余辉。时域数据按采样时间连线并用 cuts 标记实际缺口。主监控、标定和回放均使用 display 字段，静态事件证据仍可读取归档图片。旧水流、工位和视频打开接口已移除。
+见[传输格式与跨批次连线](scope-data.md)。XY 的首个链接标记可指向前一批末点，可选的 display.sample_rate 与 batches[].steps 提供原始采样时间，步长 0 强制断开。batches[].thinned 与 paths 逐条对应，标明显示抽稀。可选 batches[].seams 是与 paths 对齐的二维整数数组，每个索引指向触发交界右端点。步长仍为 0，原始折线始终断开，渲染器可另画候选弧线。字段缺失时不推算。可选的 display.trail_span 与 begin 同单位，缺省不额外保留余辉。时域数据按采样时间连线并用 cuts 标记实际缺口。主监控、标定和回放均使用 display 字段，静态事件证据仍可读取归档图片。旧水流、工位和视频打开接口已移除。
 
 ## 检测配置版本
 

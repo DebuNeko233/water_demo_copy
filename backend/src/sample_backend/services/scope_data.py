@@ -34,7 +34,7 @@ def _path(x, y, indices, cuts, join):
 
 
 def timed_path(x, y, visible, rate, *, start=0, previous=None, triggers=None,
-               cuts=(), join=False, budget=MAX_POINTS, positions=None, bounds=None, stride=0, thinned=None):
+               cuts=(), join=False, budget=MAX_POINTS, positions=None, bounds=None, stride=0, thinned=None, seams=None, hardware=False):
     """步长 0 标记不可跨越的边界。保留短缺口的真实时间供渲染器复核。"""
     valid = np.flatnonzero(visible)
     idx = (edge_samples(valid, budget, x, y, bounds)
@@ -49,22 +49,32 @@ def timed_path(x, y, visible, rate, *, start=0, previous=None, triggers=None,
     limit = max(1 if reduced else 6, rate * 12e-6)
     pos = idx + start if positions is None else positions[idx]
     delta = np.diff(pos, prepend=previous if previous is not None else pos[0])
-    if not join or delta[0] > limit:
+    if (not join and not hardware) or delta[0] > limit:
         delta[0] = 0
     if positions is not None or idx is valid:
         delta[delta > limit] = 0
     else:
         breaks = valid[1:][np.diff(valid) > limit]
         delta[np.searchsorted(idx, breaks[breaks <= idx[-1]])] = 0
+    # 触发交界只允许作为显示层的候选，步长仍为 0。明确丢块、长时间消隐均不参与。
+    boundaries = np.empty(0, dtype=np.intp)
     if stride:
-        delta[1:][np.diff(pos // stride) != 0] = 0
-        if previous is not None and previous // stride != pos[0] // stride:
-            delta[0] = 0
-    if triggers is not None and len(triggers):
-        # 每次独立触发重新拟合。块从触发中段开始时，不重复切断前一批的尾部。
+        group = pos // stride
+        boundaries = np.flatnonzero(np.diff(group, prepend=group[0] if previous is None else previous // stride))
+    elif triggers is not None and len(triggers):
         starts = triggers[:, 0].astype(np.int64)
         starts = starts[(starts > (previous if previous is not None else -1)) & (starts <= pos[-1])]
-        delta[np.searchsorted(pos, starts)] = 0
+        boundaries = np.searchsorted(pos, starts)
+    elif hardware and previous is not None:
+        boundaries = np.array([0])
+    if seams is not None:
+        eligible = boundaries[(delta[boundaries] > 0) & (delta[boundaries] <= limit)]
+        if len(cuts):
+            eligible = np.setdiff1d(eligible, np.searchsorted(idx, cuts))
+        seams.append(eligible.tolist())
+    delta[boundaries] = 0
+    if not join:
+        delta[0] = 0
     delta[(delta < 0) | (delta > 65535)] = 0
     return path, b64encode(delta.astype('<u2').tobytes()).decode('ascii'), int(pos[-1])
 
@@ -83,10 +93,12 @@ def snapshot_data(cap):
     if points.received:
         # 硬件单个触发可能只有半条边，静态标定画面与定位共用同一组门控样点。
         batches = []
+        previous = None
         for indices, x, y in points.blocks:
-            path, steps, _ = timed_path(x, y, np.ones(len(x), bool), cap.pipeline.rate,
-                                        positions=indices, join=False)
-            batches.append(dict(start=int(indices[0]), stop=int(indices[-1])+1, paths=[path], steps=[steps]))
+            seams = []
+            path, steps, previous = timed_path(x, y, np.ones(len(x), bool), cap.pipeline.rate,
+                                        positions=indices, previous=previous, hardware=True, seams=seams)
+            batches.append(dict(start=int(indices[0]), stop=int(indices[-1])+1, paths=[path], steps=[steps], seams=seams))
         return packet(cap.source, batches, reset=True, rate=cap.pipeline.rate, begin=batches[0]['start'], end=batches[-1]['stop'])
     return DisplayWindow().offline(cap)
 
@@ -104,7 +116,7 @@ class DisplayWindow:
         self.stride = 0
 
     def _section(self, pipe, lo, hi, budget, bounds):
-        paths, steps, thinned = [], [], []
+        paths, steps, thinned, seams = [], [], [], []
         for block in pipe.blocks(lo, hi):
             x, y, valid = pipe.gated(block)
             visible = pipe._visible(x, y, valid)
@@ -116,14 +128,14 @@ class DisplayWindow:
             path, timing, self.last_point = timed_path(
                 x, y, visible, pipe.rate, start=block.start, previous=self.last_point,
                 triggers=block.triggers, cuts=cuts, join=self.join, stride=self.stride, bounds=bounds, thinned=thinned,
-                budget=max(1, round(budget*len(x)/(hi-lo))))
+                seams=seams, budget=max(1, round(budget*len(x)/(hi-lo))))
             if path:
                 paths.append(path)
                 steps.append(timing)
                 self.join = True
             if len(cuts) and not visible[cuts[-1]:].any():
                 self.join = False
-        return paths, steps, thinned
+        return paths, steps, thinned, seams
 
     def offline(self, cap):
         pipe = cap.pipeline
@@ -142,8 +154,8 @@ class DisplayWindow:
         for a in range(start, hi, step):
             b = min(a+step, hi)
             limit = max(1, round(MAX_POINTS*(b-a)/(hi-start)))
-            paths, steps, thinned = self._section(pipe, a, b, min(limit, 12000), _bounds(cap.source))
-            batches.append(dict(start=a, stop=b, paths=paths, steps=steps, thinned=thinned))
+            paths, steps, thinned, seams = self._section(pipe, a, b, min(limit, 12000), _bounds(cap.source))
+            batches.append(dict(start=a, stop=b, paths=paths, steps=steps, thinned=thinned, seams=seams))
         self.last = hi
         return packet(cap.source, batches, reset=reset, begin=lo, end=hi, rate=pipe.rate)
 
@@ -162,15 +174,15 @@ class DisplayWindow:
         valid = (chunk.samples[:, pipe.ttl] < .2 if pipe.ttl is not None
                  else np.ones(len(x), dtype=bool))
         hardware = cap.source.kind == 'hantek'
-        thinned = []
+        thinned, seams = [], []
         path, steps, self.last_point = timed_path(
             x, y, pipe._visible(x, y, valid), pipe.rate,
-            start=chunk.start, previous=None if hardware else self.last_point,
+            start=chunk.start, previous=self.last_point, hardware=hardware, seams=seams,
             join=self.join and not hardware, budget=4096, bounds=_bounds(cap.source), thinned=thinned)
         if not path:
             return
         self.join = True
-        self.pending.append(dict(start=chunk.received, stop=chunk.received, paths=[path], steps=[steps], thinned=thinned))
+        self.pending.append(dict(start=chunk.received, stop=chunk.received, paths=[path], steps=[steps], thinned=thinned, seams=seams))
 
     def live(self, cap, now):
         lo = now - cap.source.raw_window_s

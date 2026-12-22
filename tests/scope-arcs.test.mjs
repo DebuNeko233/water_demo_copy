@@ -1,0 +1,74 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { Scope } from '../src/renderer/src/utils/scope-renderer.mjs'
+import { matchArcs, arcY } from '../src/renderer/src/utils/scope-arcs.mjs'
+
+function trace(points,cuts=[],seams=cuts){
+  const xy=Float32Array.from(points.flat())
+  const link=Uint8Array.from(points,(_,i)=>+(i!==0 && !cuts.includes(i)))
+  return {xy,link,steps:Uint16Array.from(link),raw:{xy,link},seams}
+}
+const envelope=trace(Array.from({length:64},(_,i)=>[(i%2?1:-1)*1.6,+(i%4<2)*2]),
+  Array.from({length:64},(_,i)=>i),[])
+function arch(height=1.4) {
+  const x=Array.from({length:34},(_,i)=>.16+i*.02)
+  const right=x.map(u=>[u,height-2*(u-.16)])
+  return trace([...right.map(([u,v])=>[-u,v]).reverse(),...right],[x.length])
+}
+
+test('only eligible seams are matched, with no edits to samples or original links',()=>{
+  const p=arch(),copy=structuredClone(p)
+  const [arc]=matchArcs([envelope,p])
+  assert.ok(arc)
+  assert.ok(Math.abs(arcY(arc,0)-1.56)<1e-5)
+  assert.deepEqual(p,copy)
+  assert.equal(matchArcs([envelope,{...p,seams:[]}]).length,0)
+  assert.equal(matchArcs([envelope,{...p,steps:null}]).length,0)
+  assert.equal(matchArcs([envelope,arch(),arch(1.401)]).length,0)
+})
+
+test('reject a crossing even when both ends of the other segment lie above the proposed arc',()=>{
+  const bar=trace([[-.2,1.49],[.2,1.49]])
+  assert.equal(matchArcs([envelope,arch(),bar]).length,0)
+  const disjoint=trace([[-.2,1.8],[.2,1.8]])
+  assert.equal(matchArcs([envelope,arch(),disjoint]).length,1)
+  const broken=arch()
+  broken.link[36]=0
+  assert.equal(matchArcs([envelope,broken]).length,0)
+  const turn=arch()
+  turn.xy[72]=.12
+  assert.equal(matchArcs([envelope,turn]).length,0)
+})
+
+function batch(p,stop){
+  const data=Buffer.concat([Buffer.from(p.xy.buffer),Buffer.from(p.link)])
+  return {stop,paths:[data.toString('base64')],steps:[Buffer.from(p.steps.buffer).toString('base64')],seams:[p.seams]}
+}
+
+test('arcs span packets, never feed the glow and disappear on fit off, expiry or reset',()=>{
+  globalThis.window={devicePixelRatio:1}
+  let draws=0
+  const ctx={createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),
+    putImageData(){draws=0},beginPath(){},moveTo(){},bezierCurveTo(){draws++},stroke(){}}
+  const s=new Scope({getBoundingClientRect:()=>({width:480,height:360}),getContext:()=>ctx})
+  const p=arch(),points=Array.from(p.link,(_,i)=>[p.xy[2*i],p.xy[2*i+1]])
+  const left=trace(points.slice(0,34)),right=trace(points.slice(34),[],[0])
+  const d={format:'xy-f32le-link-v1',bounds:[-2,2,-.2,2.2],sample_rate:100000,trail_span:100,
+    reset:true,begin:0,batches:[batch(envelope,1),batch(left,1)]}
+  s.resize()
+  s.update(d)
+  assert.equal(draws,0)
+  s.update({...d,reset:false,batches:[batch(right,2)]})
+  assert.equal(draws,1)
+  const mid=480+Math.round(684-1.76*270)*960
+  assert.equal(s.sum[mid],0)
+  s.setFit(0)
+  assert.equal(draws,0)
+  s.setFit(1)
+  assert.equal(draws,1)
+  s.update({...d,begin:1,reset:false,batches:[]})
+  assert.equal(draws,0)
+  assert.equal(s.frame.data[mid*4+1],24)
+  s.update({...d,batches:[]})
+  assert.equal(draws,0)
+})
