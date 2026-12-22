@@ -128,3 +128,52 @@ test('a shallow, unstable tip cannot use the wider recovery tolerances',()=>{
   }
   assert.equal(matchArcs([envelope,p,fragment]).length,0)
 })
+
+function shallowArch(){
+  const p=timedArch()
+  for(let i=0;i<p.link.length;i++) p.xy[2*i+1]=.53-.75*(Math.abs(p.xy[2*i])-.16)
+  return p
+}
+function neighbor(h=.83){
+  return trace(Array.from({length:25},(_,i)=>{
+    const x=(i-12)*.02
+    return [x,h-1.75*x*x]
+  }))
+}
+
+test('use both full flanks and a nested measured arch to recover a low peak',()=>{
+  const p=shallowArch(), outer=neighbor()
+  const paths=[envelope,p,outer], copy=structuredClone(paths)
+  assert.deepEqual(matchArcs([envelope,p]),[])
+  const arcs=matchArcs(paths)
+  assert.equal(arcs.length,1)
+  const [arc]=arcs
+  assert.ok(arcY(arc,0)>.53 && arcY(arc,0)<.62)
+  assert.ok(Math.abs(arcY(arc,arc.x)-arc.l.y)<1e-6)
+  assert.ok(Math.abs(arcY(arc,arc.r.x)-arc.r.y)<1e-6)
+  assert.deepEqual(paths,copy)
+  assert.deepEqual(matchArcs([envelope,p,neighbor(),shallowArch()]),[])
+  assert.deepEqual(matchArcs([envelope,{...p,seams:[]},outer]),[])
+})
+
+test('reject a partial neighbor, a crossing and inconsistent long flanks',()=>{
+  const p=shallowArch(), outer=neighbor()
+  outer.link[12]=0
+  assert.deepEqual(matchArcs([envelope,p,outer]),[])
+  const bar=trace([[-.2,.55],[.2,.55]])
+  assert.deepEqual(matchArcs([envelope,p,neighbor(),bar]),[])
+  const broken=shallowArch()
+  broken.link[49]=0
+  assert.deepEqual(matchArcs([envelope,broken,neighbor()]),[])
+  const timing=shallowArch()
+  timing.steps.fill(9,51)
+  assert.deepEqual(matchArcs([envelope,timing,neighbor()]),[])
+  const flat=shallowArch()
+  flat.steps=Uint16Array.from(flat.link)
+  assert.deepEqual(matchArcs([envelope,flat,neighbor()]),[])
+})
+
+test('two long segments do not qualify as a measured neighbor, even across nine sections',()=>{
+  const triangle=trace([[-.2,.75],[0,.83],[.2,.75]])
+  assert.deepEqual(matchArcs([envelope,shallowArch(),triangle]),[])
+})

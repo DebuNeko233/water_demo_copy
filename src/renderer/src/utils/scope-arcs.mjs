@@ -1,4 +1,5 @@
 // 只生成可撤销的 XY 显示弧线。原始链接、时间步长和拟合样点始终保留。
+import { profileArcs } from './scope-arc-profile.mjs'
 import { extent } from './scope-trail.mjs'
 
 export function arcY(arc,x) {
@@ -195,7 +196,10 @@ export function matchArcs(paths) {
     const arcs=select(paths,range,seams,pass)
     if(arcs.length) return arcs
   }
-  return []
+  // 常规切线无法配对时才启用整侧拟合，仍需通过同一套几何和像素检查。
+  const arcs=profileArcs(paths,seams,range)
+    .filter(arc=>!crowded(arc,seams,range,.015) && !crosses(arc,paths))
+  return disjoint(arcs)
 }
 
 // 邻近残段即使不够长、估不出切线，也能否决过近的配对。
@@ -230,6 +234,10 @@ function select(paths,range,seams,pass) {
     if(!consistent(arc,pass.confirm) || !alignedSides(arc,range) || crosses(arc,paths)) continue
     result.push(arc)
   }
+  return disjoint(result)
+}
+
+function disjoint(result) {
   return result.filter(arc=>!result.some(other=>other!==arc && overlap(arc,other)))
 }
 

@@ -3,8 +3,34 @@ import { createInterface } from 'node:readline'
 import {Scope} from '../../src/renderer/src/utils/scope-renderer.mjs'
 import {matchArcs,arcY} from '../../src/renderer/src/utils/scope-arcs.mjs'
 import {extent} from '../../src/renderer/src/utils/scope-trail.mjs'
-// 可额外按峰高挑选困难反例，默认保持原来的配对顺序。
+// 可额外按峰高或步长分布挑选困难反例，默认保持原来的配对顺序。
 const closest=process.argv.includes('--closest')
+const closestCadence=process.argv.includes('--closest-cadence')
+if(closest && closestCadence)throw new Error('一次只选一种错配方式')
+
+// 使用遮挡后仍然可见的间隔。没有足够间隔时保留第一条反例，不改变尝试总数。
+function cadenceDistance(left,right){
+  const n=Math.min(32,left.l-left.begin,right.j-1-right.r)
+  if(n<20)return Infinity
+  const a=left.p.steps.slice(left.l+1-n,left.l+1).sort()
+  const b=right.p.steps.slice(right.r+1,right.r+1+n).sort()
+  let diff=0,total=0
+  for(let i=0;i<n;i++){
+    diff+=Math.abs(a[i]-b[i])
+    total+=a[i]+b[i]
+  }
+  return total ? diff/total : Infinity
+}
+
+function wrongSide(target,others,shorter){
+  if(!closest && !closestCadence)return shorter?others.at(-1):others[0]
+  let choice=others[0],best=Infinity
+  for(const other of others){
+    const score=closestCadence?cadenceDistance(target,other):Math.abs(other.level-target.level)
+    if(score<best){best=score;choice=other}
+  }
+  return choice
+}
 globalThis.window={devicePixelRatio:1}
 const ctx={createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),putImageData(){},beginPath(){},moveTo(){},bezierCurveTo(){},stroke(){}}
 const canvas={getBoundingClientRect:()=>({width:960,height:720}),getContext:()=>ctx}
@@ -113,9 +139,7 @@ for await(const line of createInterface({input:process.stdin,crlfDelay:Infinity}
     experiment(paths,[target],false,stats)
     if(truth.length){
       stats.neg++
-      const other=closest
-        ? truth.reduce((a,b)=>Math.abs(a.level-target.level)<=Math.abs(b.level-target.level)?a:b)
-        : shorter?truth.at(-1):truth[0]
+      const other=wrongSide(target,truth,shorter)
       experiment(paths,[target,other],true,stats)
     }
   }
