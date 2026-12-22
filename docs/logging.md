@@ -164,7 +164,7 @@ Python 日志在 FastAPI 的 `lifespan` 中由
 | Windows 发行模式 | `app.getPath('userData')/data/logs/electron.log` | `app.getPath('userData')/data/logs/backend.log` |
 
 **开发模式下的前后端日志不在同一个文件夹**，因为 Python 是独立进程。
-正式发行模式下，它们共享 Electron 用户数据根目录下的 `data/logs`。
+Windows 正式发行模式下，两者默认共用 `%APPDATA%\zhuru-wave\data\logs`。
 
 界面里的“IPC 示例”现在分别提供：
 - **打开前端日志**：打开 Electron/Main/Renderer 共同的文件日志目录。

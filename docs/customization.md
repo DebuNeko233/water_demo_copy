@@ -14,8 +14,8 @@
 
 `productName` 改动会改变 EXE 名称，而目前部分 Windows smoke 脚本
 （`scripts/smoke/electron.mjs` 和 `scripts/smoke/parent-exit.mjs`）
-按 `SampleApp.exe` 查找发行文件；更名后必须同步修改这些脚本和 README。
-`appId` / 应用名的变化也可能改变 Windows 的用户数据目录。
+按 `ZeboVision.exe` 查找发行文件；更名后必须同步修改这些脚本和 README。
+当前 Electron 应用名取自 `package.json` 的 `name`，由打包启动测试核对。Windows 发行版默认数据目录为 `%APPDATA%\zhuru-wave\data`。旧目录不会被迁移或删除。
 不要把持久业务数据放到 `dist/win-unpacked` 中。
 
 **谨慎修改 Python 包名** `sample_backend`：目前 `backend/pyproject.toml`、

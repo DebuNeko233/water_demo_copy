@@ -285,6 +285,8 @@ async function runPackagedSmokeTest(): Promise<void> {
   let pythonPid: number | null = null
   try {
     if (!app.isPackaged) throw new Error('Packaged smoke test requires a release build')
+    // 冒烟测试用临时 userData，单独核对决定默认数据目录的应用名。
+    if (app.getName() !== 'zhuru-wave') throw new Error('Unexpected packaged application name: ' + app.getName())
     // Reproduce normal startup: the user can interact with the monitor
     // while the packaged Python process is still initializing. An early API
     // request must wait for readiness instead of failing immediately.
