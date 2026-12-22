@@ -5,7 +5,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { getIncident, getPlot, listIncidents, type Incident, type IncidentDetail, type IncidentPlot } from '../services/incidents'
 
 const props=defineProps<{token:string;liveState:string}>()
-const emit=defineEmits<{close:[]}>()
+const emit=defineEmits<{close:[];viewed:[latest:Incident|undefined]}>()
 const dialog=ref<HTMLDialogElement>()
 const rows=ref<Incident[]>([]), selected=ref<IncidentDetail>(), plot=ref<IncidentPlot>()
 const busy=ref(false), more=ref(false), error=ref(''), warning=ref('')
@@ -38,6 +38,7 @@ async function load(older=false){
     const data=await listIncidents(props.token,older?rows.value.at(-1)?.id:undefined)
     if(current!==request)return
     rows.value=older?[...rows.value,...data.rows]:data.rows
+    if(!older)emit('viewed',data.rows[0])
     more.value=data.more
     warning.value=data.failed?'归档写入异常':data.enabled?'':'新归档已关闭'
     const item=rows.value.find(r=>r.id===selected.value?.id)??rows.value[0]

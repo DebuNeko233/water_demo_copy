@@ -45,10 +45,10 @@ export interface IncidentPlot {
   begin: number
   end: number
 }
-export function listIncidents(admin_token:string,before?:number):Promise<{
+export function listIncidents(admin_token:string,before?:number,limit?:number):Promise<{
   rows:Incident[]; more:boolean; enabled:boolean; failed:boolean
 }> {
-  return window.desktop.backend.request('POST','/api/incidents/list',{admin_token,before})
+  return window.desktop.backend.request('POST','/api/incidents/list',{admin_token,before,limit})
 }
 export function getIncident(admin_token:string,id:number):Promise<IncidentDetail> {
   return window.desktop.backend.request('POST','/api/incidents/detail',{admin_token,id})

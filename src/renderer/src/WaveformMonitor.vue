@@ -12,6 +12,7 @@ import RecordingTools from './components/RecordingTools.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { REGION_COLORS as colors } from './utils/waveform-colors.mjs'
 import IncidentHistory from './components/IncidentHistory.vue'
+import { useIncidentNotice } from './composables/useIncidentNotice'
 import OperationHistory from './components/OperationHistory.vue'
 import { roles, signIn, type Session } from './services/accounts'
 import { loadAlgorithms, type Algorithm } from './services/waveform-video'
@@ -34,6 +35,7 @@ const algorithms=ref<Algorithm[]>([])
 const isAdmin=computed(()=>user.value?.role==='developer')
 const canDetect=computed(()=>!!token.value && !!user.value)
 const canReview=computed(()=>user.value?.role==='supervisor'||isAdmin.value)
+const {unread,markViewed}=useIncidentNotice(()=>canReview.value?user.value:undefined,incidentsOpen)
 const d=useWaveformVideoStream(()=>isAdmin.value?token.value:undefined,()=>!!token.value)
 const scenarios=ref<RawScenario[]>([])
 const csvFile=ref<File|null>(null)
@@ -729,7 +731,8 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
       <div class="brand"><div class="brand-icon"><img :src="brandIconUrl" alt=""/></div><div class="brand-name">ZeboVision</div></div>
       <div class="app-title">注入机波形检测系统</div>
       <div class="header-actions">
-        <button v-if="canReview" class="btn btn-muted" @click="incidentsOpen=true">异常记录</button>
+        <button v-if="canReview" class="btn btn-muted incident-button" :class="{unread}"
+                :aria-label="unread?'异常记录，有新记录':'异常记录'" @click="incidentsOpen=true">异常记录</button>
         <button v-if="canReview" class="btn btn-muted" @click="operationsOpen=true">操作记录</button>
         <button class="role-switch" :title="user?user.username+' · '+roles[user.role]+' · 退出登录':'登录'" :disabled="busy||loginBusy||status==='connecting'" @click="accountAction" :aria-label="user?'退出登录':'登录'" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>{{user?user.username+' · '+roles[user.role]:'登录'}}</span></button>
         <button v-if="isAdmin" class="algorithm-gear" title="系统设置" aria-label="系统设置" :disabled="busy" @click="openSettings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4.2 4.2l2.1 2.1m11.4 11.4 2.1 2.1M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></button>
@@ -885,7 +888,8 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
         <button v-if="isAdmin" class="btn btn-muted" :disabled="!records.length" @click="d.exportCSV">导出结果</button>
       </div>
     </footer>
-    <IncidentHistory v-if="incidentsOpen && canReview" :key="token" :token="token" :live-state="state" @close="incidentsOpen=false"/>
+    <IncidentHistory v-if="incidentsOpen && canReview" :key="token" :token="token" :live-state="state"
+                     @viewed="markViewed" @close="incidentsOpen=false"/>
     <OperationHistory v-if="operationsOpen&&canReview" :token="token" @close="operationsOpen=false"/>
     <LoginDialog v-if="loginOpen && !token" :configured="configured" :error="loginError" :busy="loginBusy"
       @submit="authorize" @retry="reconnect" @cancel="loginOpen=false"/>
@@ -944,6 +948,8 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
 .wave-app .app-header{height:60px;padding:0 14px}
 .wave-app .app-title{font-size:20px}
 .wave-app .header-actions{gap:8px;-webkit-app-region:no-drag}
+.incident-button{position:relative}
+.incident-button.unread::after{content:"";position:absolute;top:3px;right:3px;width:8px;height:8px;border-radius:50%;background:#ff485b;pointer-events:none}
 .wave-app .header-actions .algorithm-gear{margin-left:0}
 .wave-app .workspace{column-gap:0}
 .wave-panel-splitter{display:flex;align-items:center;justify-content:center;cursor:col-resize;touch-action:none;user-select:none;min-height:0;outline:none}
