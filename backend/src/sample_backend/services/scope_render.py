@@ -4,7 +4,7 @@ from base64 import b64encode
 import numpy as np
 
 from .collector_csv import CHANNELS
-from .scope_data import encode, timed_path
+from .scope_data import MAX_POINTS, timed_path
 
 
 def scale(values):
@@ -38,6 +38,8 @@ def render(window, req, *, evidence=None, bounds=None):
         if x == y or req.ttl in (req.x, req.y):
             raise ValueError('通道不能重复')
         valid = samples[:, channels.index(req.ttl)] < .2 if req.ttl else np.ones(n, bool)
+        if evidence and 'gate' in evidence:
+            valid &= evidence['gate']
         vx, vy = samples[:, x], samples[:, y]
         if bounds is None:
             bounds = [*scale(vx[valid]), *scale(vy[valid])] if valid.any() else [-1,1,-1,1]
@@ -45,16 +47,23 @@ def render(window, req, *, evidence=None, bounds=None):
             left, right, low, high = bounds
             valid &= (vx >= left) & (vx <= right) & (vy >= low) & (vy <= high)
         batch = dict(start=0, stop=n)
+        # 同步波形仍可在连续段内拟合。独立触发之间只断笔，不推测缺失弧线。
+        seams = None if evidence else []
+        preview = evidence and evidence.get('preview')
+        thinned = []
+        path, steps, _ = timed_path(vx, vy, valid, rate, start=first,
+                                    triggers=triggers, cuts=cuts, budget=MAX_POINTS if preview else n,
+                                    bounds=bounds, thinned=thinned, seams=seams,
+                                    stride=extra[0] if extra else 0)
+        batch.update(paths=[path], steps=[steps])
+        info['sample_rate'] = rate
         if evidence:
-            # 历史异常归档不包含触发边界，保留原始证据的逐点显示。
-            batch['paths'] = [encode(vx, vy, valid, cuts, budget=n)]
+            info['protect_crossings'] = True
+            if preview:
+                info.pop('mode')
+                batch['thinned'] = thinned
         else:
-            seams = []
-            path, steps, _ = timed_path(vx, vy, valid, rate, start=first,
-                                        triggers=triggers, cuts=cuts, budget=n, seams=seams,
-                                        stride=extra[0] if extra else 0)
-            batch.update(paths=[path], steps=[steps], seams=seams)
-            info['sample_rate'] = rate
+            batch['seams'] = seams
         info.update(format='xy-f32le-link-v1', bounds=bounds, reset=True, begin=0, end=n,
                     batches=[batch])
     return dict(display=info, start=req.start, count=n, first=first, breaks=len(cuts),

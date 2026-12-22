@@ -133,7 +133,7 @@ def test_fit_timing_across_slow_contiguous_batches_and_gated_points():
     assert np.frombuffer(b64decode(timing), '<u2').tolist() == [0, 1, 3, 0, 1]
 
 
-def test_only_xy_playback_supplies_fit_timing_for_independent_triggers():
+def test_evidence_has_xy_fit_timing_and_crossing_protection_without_estimated_arcs():
     from sample_backend.services.scope_render import render
     samples = np.arange(20).reshape(10, 2)
     req = SimpleNamespace(mode='xy', x='X1', y='Y1', ttl=None, start=0)
@@ -142,9 +142,12 @@ def test_only_xy_playback_supplies_fit_timing_for_independent_triggers():
     assert display['sample_rate'] == 1250000
     batch = display['batches'][0]
     assert np.frombuffer(b64decode(batch['steps'][0]), '<u2').tolist() == [0, 1, 1, 1, 1] * 2
-    archived = render(window, req, evidence={'unit': 'V'})['display']['batches'][0]
+    shot = render(window, req, evidence={'unit': 'V'})['display']
+    assert shot['protect_crossings'] and shot['sample_rate'] == display['sample_rate']
+    archived = shot['batches'][0]
     assert archived['paths'] == batch['paths']
-    assert 'steps' not in archived
+    assert archived['steps'] == batch['steps']
+    assert 'seams' not in archived
 
 
 def test_steep_edges_get_measured_samples_within_budget():

@@ -2,6 +2,7 @@
 import base64
 import json
 import time
+from types import SimpleNamespace
 
 import cv2
 from fastapi.testclient import TestClient
@@ -58,6 +59,12 @@ def test_batch_event_matches_first_ng_and_synchronized_samples(root):
         assert detail['reports']['baseline']['triggered']
         assert '开启检测' in {r['action'] for r in detail['operations']}
         assert detail['images']['original'] != detail['images']['annotated']
+        display = detail['display']
+        assert display['format'] == 'xy-f32le-link-v1' and display['protect_crossings']
+        assert display['sample_rate'] == pytest.approx(20000)
+        assert not detail['reconstructed'] and detail['baseline_bad']
+        assert detail['layout']['width'] == 640
+        assert any(batch['steps'] for batch in display['batches'])
         original = cv2.imdecode(np.frombuffer(base64.b64decode(detail['images']['original']), np.uint8), 1)
         assert original.shape==(480,640,3) and original[:,:,1].any()
         wave = detail['wave']
@@ -71,6 +78,25 @@ def test_batch_event_matches_first_ng_and_synchronized_samples(root):
             assert point['display']['format'].endswith('-v1')
             np.testing.assert_allclose([point['t'],point['scan'],point['beam']], raw[point['sample']])
         assert str(root) not in json.dumps(detail) and token not in json.dumps(detail)
+
+        # 模拟没有数值快照的旧档，校验仅重绘判定窗，原 PNG 和索引均可继续读取。
+        store = client.app.state.incidents
+        with store.connection() as db:
+            row = db.execute('SELECT assets, info FROM incidents').fetchone()
+            assets, info = json.loads(row['assets']), json.loads(row['info'])
+            del assets['scope'], info['active_layout'], info['baseline_bad']
+            db.execute('UPDATE incidents SET assets=?, info=?', (json.dumps(assets), json.dumps(info)))
+        old = post('incidents/detail', **query)
+        assert old['reconstructed'] and old['images'] == detail['images']
+        assert old['display']['end'] == hi-lo and old['display']['protect_crossings']
+        assert old['display']['bounds'] == display['bounds'] and old['baseline_bad']
+        assert old['layout'] == info['profile']['layout']
+        assert old['evidence'] == 'complete'
+        with store.connection() as db:
+            del assets['wave']
+            db.execute('UPDATE incidents SET assets=?', (json.dumps(assets),))
+        png = post('incidents/detail', **query)
+        assert png['display'] is None and png['images'] == detail['images']
 
 
 def test_reader_boundaries_and_stale_login(root):
@@ -106,6 +132,7 @@ def test_restart_partial_and_read_only_history(root,monkeypatch):
         with store.connection() as db:
             db.execute("UPDATE incidents SET outcome='active',ended=NULL,duration=NULL,evidence='writing'")
         next(store.root.glob('*.original')).unlink()
+        next(store.root.glob('*.scope')).write_bytes(b'corrupt')
         wave = next(store.root.glob('*.wave'))
         data = wave.read_bytes()
         wave.write_bytes(b'x'+data[1:])
@@ -117,6 +144,7 @@ def test_restart_partial_and_read_only_history(root,monkeypatch):
         assert not page['enabled'] and page['rows'][0]['outcome']=='interrupted'
         item = client.post('/api/incidents/detail',json=dict(args,id=1)).json()
         assert item['evidence']=='partial' and item['wave'] is None
+        assert item['display'] is None
         assert set(item['images'])=={'annotated'}
         assert client.post('/api/incidents/view',json=dict(args,id=1)).status_code==404
         sid = client.post('/api/waveform/open',json={'detecting':True}).json()['session_id']
@@ -188,11 +216,14 @@ def test_gap_or_stop_never_bridges_live_tail(root):
             cap.accept(signal(i),cap.reader.stats())
             result=detector.process(None,i*.04,trace_mask=cap.pipeline.trace)
             result.update(status='NG' if i==1 else 'UNKNOWN',frame_index=i,signal=cap.summary)
+            result['active_layout'] = dict(vars(detector.layout), top_y=64, baseline=None)
             tracker.observe('live_demo',cap,detector,result,None,True)
         store.jobs.join()
         event,=store.page(None,5)['rows']
         assert event['outcome']=='interrupted' and event['evidence']=='partial'
         assert store.view(1,0,2000,'split',0)['count']==800
+        item = store.detail(1, SimpleNamespace(near=lambda _: []))
+        assert item['layout']['top_y'] == 64 and item['display']['protect_crossings']
         assert store.reserved==0
     finally:
         cap.release()

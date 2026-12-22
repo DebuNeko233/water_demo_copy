@@ -1,5 +1,6 @@
 """原始窗口判定：通过项目的同步采样、桌面接口和异常归档做回归。"""
 
+from base64 import b64decode
 from dataclasses import asdict
 
 import numpy as np
@@ -312,6 +313,7 @@ def test_hardware_confirmed_window_archives_once_and_gap_resets(tmp_path):
     data = generate('normal', 42, 7, 10000)
     data[30000:60000, 2] -= .2
     samples = np.column_stack((data[:, 2], data[:, 1], np.zeros(len(data)))).astype('<f4')
+    samples[40999:41002, 2] = 1  # 消隐跨触发边界，分轨仍应能读到全部原始点。
 
     def step(i):
         chunk = Chunk(i, i*1000, 10000, samples[i*1000:(i+1)*1000], i*100, time.monotonic())
@@ -331,6 +333,13 @@ def test_hardware_confirmed_window_archives_once_and_gap_resets(tmp_path):
         assert event['outcome'] == 'interrupted' and event['evidence'] == 'complete'
         view = store.view(event['id'], 0, 10000, 'split', 20)
         assert view['sample'] == 40020 and view['count'] == 10000
+        assert view['display']['cuts'] == list(range(1000, 10000, 1000))
+        xy = store.view(event['id'], 990, 40, 'xy', 0)['display']
+        assert xy['protect_crossings'] and xy['sample_rate'] == 10000
+        path = b64decode(xy['batches'][0]['paths'][0])
+        assert len(path) == 37*9 and path[-37:][9] == 0
+        measured = np.frombuffer(path, dtype='<f4', count=37*2).reshape(-1, 2)
+        np.testing.assert_allclose(measured, data[np.r_[40990:40999, 41002:41030], 1:])
         np.testing.assert_allclose([view['scan'], view['beam']], data[40020, 1:])
         assert not store.failed
     finally:

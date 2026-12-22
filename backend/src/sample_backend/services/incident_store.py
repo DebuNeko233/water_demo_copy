@@ -55,10 +55,35 @@ def snapshot(detector, result):
         reference = None
     return dict(continuity_unverified=result.get('continuity_unverified', False),
                 raw_check=result.get('raw_check'), profile=profile, reference=digest(reference) if reference else None,
+                active_layout=result.get('active_layout'), baseline_bad=result.get('baseline_bad'),
                 hits=hits, regions=result['bad_regions'], pairs=result['bad_pairs'],
                 reports=result['algorithms'], baseline_pixels=result['baseline_pixels'],
                 entropy=result['entropy'], symmetry=result['symmetry'], frame=result['frame_index'],
                 time_s=result['time_s'], abnormal_s=result['abnormal_run_s'])
+
+
+def wave_plot(info, source, data, start, count, mode, cursor, *, preview=False):
+    meta = info['wave']
+    samples = np.frombuffer(data, dtype='<f8').reshape(-1, 3)
+    if start >= len(samples) or cursor >= min(count, len(samples)-start):
+        raise ValueError
+    block = samples[start:start+count]
+    req = SimpleNamespace(mode=mode, start=0, channels=['X1','Y1'], x='X1', y='Y1', ttl=None)
+    evidence = dict(geometry=meta['geometry'], times=block[:, 0], cursor=cursor, preview=preview,
+                    unit='a.u.' if source in ('demo','live_demo') else '')
+    cuts = [i-start for i in meta.get('cuts', ()) if start < i < start+len(block)]
+    if mode == 'xy' and info.get('gate'):
+        bits = np.frombuffer(base64.b64decode(info['gate']), dtype='u1')
+        evidence['gate'] = np.unpackbits(bits)[start:start+len(block)].astype(bool)
+    bounds = None
+    projection = info['profile'].get('projection')
+    if preview and projection:
+        bounds = [projection[k] for k in ('scan_min','scan_max','beam_min','beam_max')]
+    shot = render((block[:, 1:], req.channels, meta['rate'], None, meta['first']+start, cuts, True),
+                  req, evidence=evidence, bounds=bounds)
+    t, x, y = block[cursor]
+    return dict(display=shot['display'], start=start, count=len(block), sample=meta['first']+start+cursor,
+                t=t, scan=x, beam=y, begin=block[0, 0], end=block[-1, 0])
 
 
 class IncidentStore:
@@ -132,18 +157,18 @@ class IncidentStore:
             self.worker.join()
             self.worker = None
 
-    def begin(self, source, detector, result, frame, actor, projection):
+    def begin(self, source, detector, result, frame, actor, projection, display=None):
         followups = 1 + int(bool(result.get('signal')))
         if self.jobs.qsize() + self.reserved + followups >= self.jobs.maxsize:
             self.failure()
             return None
         uid = uuid4().hex
-        if self._submit(self._begin, uid, now(), source, detector, result, frame, actor, projection):
+        if self._submit(self._begin, uid, now(), source, detector, result, frame, actor, projection, display):
             self.reserved += followups
             return uid
         return None
 
-    def _begin(self, uid, at, source, detector, result, frame, actor, projection):
+    def _begin(self, uid, at, source, detector, result, frame, actor, projection, display):
         info = snapshot(detector, result)
         info['actor'] = actor
         info['profile']['projection'] = projection
@@ -160,6 +185,11 @@ class IncidentStore:
                 if not ok:
                     raise ValueError('png')
                 assets[name] = self._write(uid, name, png.tobytes())
+            except Exception:
+                self.failure()
+        if display:
+            try:
+                assets['scope'] = self._write(uid, 'scope', encode(display).encode())
             except Exception:
                 self.failure()
         state = 'writing' if info['signal'] else ('complete' if len(assets) == 2 else 'partial')
@@ -179,7 +209,7 @@ class IncidentStore:
             temp.unlink(missing_ok=True)
         return dict(size=len(data), sha=sha256(data).hexdigest())
 
-    def save_wave(self, uid, meta, values):
+    def save_wave(self, uid, meta, values, gate=None):
         with self.connection() as db:
             row = db.execute('SELECT info,assets FROM incidents WHERE uid=?', (uid,)).fetchone()
         if row is None:
@@ -191,9 +221,12 @@ class IncidentStore:
                 values = values() if callable(values) else values
                 assets['wave'] = self._write(uid, 'wave', values.astype('<f8', copy=False).tobytes())
                 info['wave'] = dict(meta, count=len(values))
+                if gate is not None and not gate.all():
+                    info['gate'] = base64.b64encode(np.packbits(gate)).decode('ascii')
         except Exception:
             self.failure()
-        state = 'complete' if len(assets) == 3 and not meta['truncated'] else 'partial'
+        complete = {'original', 'annotated', 'wave'} <= assets.keys() and not meta['truncated']
+        state = 'complete' if complete else 'partial'
         with self.connection() as db:
             db.execute('UPDATE incidents SET info=?,assets=?,evidence=? WHERE uid=?',
                        (encode(info), encode(assets), state, uid))
@@ -230,13 +263,31 @@ class IncidentStore:
             raise LookupError
         info, assets = json.loads(row['info']), json.loads(row['assets'])
         images = {}
+        display = wave_data = None
         missing = []
         for name, spec in assets.items():
             data = self._read(row, name, spec)
             if data is None:
                 missing.append(name)
-            elif name != 'wave':
+            elif name == 'wave':
+                wave_data = data
+            elif name == 'scope':
+                display = json.loads(data)
+            else:
                 images[name] = base64.b64encode(data).decode('ascii')
+        wave = info.get('wave') if wave_data is not None else None
+        reconstructed = False
+        if display is None and wave and info['profile'].get('projection'):
+            # 旧档没有首帧数值快照。只取已有判定窗与实际归档的交集，不拼接前后文。
+            lo, hi = wave['geometry']
+            start = max(0, lo-wave['first'])
+            count = min(wave['count'], hi-wave['first']) - start
+            if count > 0:
+                display = wave_plot(info, row['source'], wave_data, start, count, 'xy', 0,
+                                    preview=True)['display']
+                reconstructed = True
+        if display and not any(any(batch['paths']) for batch in display['batches']):
+            display = None
         state = row['evidence']
         if missing:
             state = 'partial'
@@ -247,7 +298,10 @@ class IncidentStore:
                     ended=row['ended'], duration=row['duration'], evidence=state, images=images,
                     continuity_unverified=info.get('continuity_unverified', False),
                     raw_check=info.get('raw_check'), actor=info.get('actor'), rules=info['profile']['rules'], operations=audit.near(row['at']),
-                    wave=None if 'wave' in missing else info.get('wave'),
+                    wave={k:v for k,v in wave.items() if k != 'cuts'} if wave else None,
+                    display=display, reconstructed=reconstructed and display is not None,
+                    layout=info.get('active_layout') or info['profile'].get('layout'),
+                    baseline_bad=info.get('baseline_bad', 7 in info['regions']),
                     **{k: info[k] for k in ('hits','regions','pairs','time_s','frame','version',
                                              'reference','signal','abnormal_s','reports','baseline_pixels')})
 
@@ -260,16 +314,4 @@ class IncidentStore:
         data = self._read(row, 'wave', spec) if spec else None
         if data is None:
             raise LookupError
-        meta = json.loads(row['info'])['wave']
-        samples = np.frombuffer(data, dtype='<f8').reshape(-1, 3)
-        if start >= len(samples) or cursor >= min(count, len(samples)-start):
-            raise ValueError
-        block = samples[start:start+count]
-        req = SimpleNamespace(mode=mode, start=0, channels=['X1','Y1'], x='X1', y='Y1', ttl=None)
-        evidence = dict(geometry=meta['geometry'], times=block[:, 0], cursor=cursor,
-                        unit='a.u.' if row['source'] in ('demo','live_demo') else '')
-        shot = render((block[:, 1:], req.channels, meta['rate'], None, meta['first']+start, [], True),
-                      req, evidence=evidence)
-        t, x, y = block[cursor]
-        return dict(display=shot['display'], start=start, count=len(block), sample=meta['first']+start+cursor,
-                    t=t, scan=x, beam=y, begin=block[0, 0], end=block[-1, 0])
+        return wave_plot(json.loads(row['info']), row['source'], data, start, count, mode, cursor)

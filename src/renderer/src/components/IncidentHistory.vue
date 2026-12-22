@@ -11,6 +11,8 @@ const rows=ref<Incident[]>([]), selected=ref<IncidentDetail>(), plot=ref<Inciden
 const busy=ref(false), more=ref(false), error=ref(''), warning=ref('')
 const tabs={annotated:'标注图', original:'原图', wave:'同步波形', rules:'判定依据', audit:'邻近操作'}
 const tab=ref<keyof typeof tabs>('annotated')
+const archived=ref(false)
+const picture=computed(()=>tab.value==='annotated'||tab.value==='original')
 const mode=ref<'split'|'xy'>('split'), zoom=ref(false), cursor=ref(0)
 const sources={demo:'离线模拟',live_demo:'实时模拟',csv:'导入数据',file:'本地视频',usb:'USB 摄像头',rtsp:'RTSP',hantek:'HT6004BX'}
 
@@ -56,7 +58,8 @@ async function choose(item:Incident){
     if(current!==request)return
     selected.value=data
     Object.assign(item,{evidence:data.evidence,outcome:data.outcome})
-    tab.value=data.images.annotated?'annotated':data.images.original?'original':'rules'
+    archived.value=false
+    tab.value=data.display||data.images.annotated?'annotated':data.images.original?'original':'rules'
     mode.value='split'
     zoom.value=false
   } catch {if(current===request)error.value='无法读取该事件，请刷新列表'}
@@ -116,9 +119,17 @@ onBeforeUnmount(()=>{request++;dialog.value?.close()})
           </div>
           <nav aria-label="异常证据">
             <button v-for="(title,key) in tabs" :key="key" :aria-pressed="tab===key" @click="show(key)">{{title}}</button>
+            <template v-if="picture && selected.display">
+              <span v-if="selected.reconstructed && !(archived && image)">判定窗重绘</span>
+              <label v-if="image" class="archive"><input type="checkbox" v-model="archived">存档图</label>
+            </template>
           </nav>
-          <template v-if="tab==='original'||tab==='annotated'">
-            <img v-if="image" :src="'data:image/png;base64,'+image" :alt="tabs[tab]">
+          <template v-if="picture">
+            <div v-if="selected.display && !(archived && image)" class="picture">
+              <WaveScope :display="selected.display" :layout="tab==='annotated'?selected.layout:null"
+                         :bad="selected.regions" :baseline-bad="selected.baseline_bad"/>
+            </div>
+            <img v-else-if="image" :src="'data:image/png;base64,'+image" :alt="tabs[tab]">
             <p v-else>{{selected.evidence==='writing'?'写入中':'图片缺失或损坏'}}</p>
           </template>
           <template v-else-if="tab==='wave'">
@@ -190,7 +201,10 @@ nav button,nav button:hover,nav button[aria-pressed=true]{padding:6px 0 10px;bor
 nav button[aria-pressed=true]{box-shadow:inset 0 -2px #34bfee}
 section{background:#102336;border-radius:8px;line-height:1.7}
 section div{padding:10px;border-bottom:1px solid #243f55}
-img,.wave-scope{object-fit:contain;width:100%;min-height:130px;flex:1;background:#050e16;border-radius:6px}
+img,.picture,main>.wave-scope{object-fit:contain;width:100%;min-height:130px;flex:1;background:#050e16;border-radius:6px}
+.archive{margin-left:auto;cursor:pointer}
+.picture{container-type:size;display:grid;place-items:center;overflow:hidden}
+.picture>.wave-scope{width:min(100cqw,133.33333cqh);height:auto;aspect-ratio:4/3}
 input{accent-color:#31b7dd}
 @media(max-width:980px),(max-height:670px){aside,main{padding:9px}main,.tools{gap:8px}.body{grid-template-columns:185px minmax(0,1fr)}header{padding:8px 12px}nav{gap:14px}}
 </style>

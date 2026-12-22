@@ -25,7 +25,7 @@ SCAN/BEAM 通过原有源设置、标定、播放和检测接口接入；扩展�
 | POST /api/users/password | 开发者提交 admin_token 和 password 修改本人密码 |
 | POST /api/users/operations | 设备账号或开发者提交 admin_token、可选 before 和 limit（1 至 100），返回 rows 和 more。记录含 id、at（UTC）、role、username、account_id、action、status |
 | POST /api/incidents/list | 设备账号或开发者提交 admin_token、可选 before 和 limit（1 至 50），按事件 ID 倒序分页 |
-| POST /api/incidents/detail | 同上权限，提交 admin_token、id，返回事件详情和邻近操作 |
+| POST /api/incidents/detail | 同上权限，提交 admin_token、id，返回事件详情和邻近操作，含可选的 display、layout、baseline_bad、reconstructed 与原有 images |
 | POST /api/incidents/view | 同上权限，提交 admin_token、id，可选 start、count、cursor 和 mode（split 或 xy），仅限该事件的波形 |
 | GET /api/waveform/algorithms | 返回 key、title、requires、default、decision_allowed。配置使用 v5 settings.algorithm_modes，按稳定 ID 选择 decide、observe 或 off。缺省使用目录默认值，未标定第七区的旧配置默认停用基线 |
 | POST /api/waveform/open | 开启检测用 detecting=true、start_time_s=0。三个角色均可启动检测。只预览或指定非零起点需开发者 admin_token |
@@ -170,7 +170,7 @@ Vue 组件
 
 主监控的打开、跳转和下一帧响应在 XY 显示包中增加可选布尔字段 `display.protect_crossings`。例如 `"protect_crossings": true` 表示该包覆盖的结果中有 NG 或内部交叉命中，画布应保留完整实测轨迹。观察模式也生效。批量回放和实时队列在发送前合并保护标记，发送后清除。缺省时按显示点检查交叉，旧客户端可以忽略此字段。接口路径、权限和检测结果结构不变。
 
-见[传输格式与跨批次连线](scope-data.md)。XY 的首个链接标记可指向前一批末点，可选的 display.sample_rate 与 batches[].steps 提供原始采样时间，步长 0 强制断开。batches[].thinned 与 paths 逐条对应，标明显示抽稀。可选 batches[].seams 是与 paths 对齐的二维整数数组，每个索引指向触发交界右端点。步长仍为 0，原始折线始终断开，渲染器可另画候选弧线。字段缺失时不推算。可选的 display.trail_span 与 begin 同单位，缺省不额外保留余辉。时域数据按采样时间连线并用 cuts 标记实际缺口。主监控、标定和回放均使用 display 字段，静态事件证据仍可读取归档图片。旧水流、工位和视频打开接口已移除。
+见[传输格式与跨批次连线](scope-data.md)。XY 的首个链接标记可指向前一批末点，可选的 display.sample_rate 与 batches[].steps 提供原始采样时间，步长 0 强制断开。batches[].thinned 与 paths 逐条对应，标明显示抽稀。可选 batches[].seams 是与 paths 对齐的二维整数数组，每个索引指向触发交界右端点。步长仍为 0，原始折线始终断开，渲染器可另画候选弧线。字段缺失时不推算。可选的 display.trail_span 与 begin 同单位，缺省不额外保留余辉。时域数据按采样时间连线并用 cuts 标记实际缺口。主监控、标定、回放和异常详情均使用 display 字段。异常详情的 reconstructed 为真时，数据来自归档判定窗。缺少可绘制样点时 display 为空，可直接读取 images。异常 XY 设置 protect_crossings，分轨游标仍按全量样点定位。旧水流、工位和视频打开接口已移除。
 
 ## 检测配置版本
 

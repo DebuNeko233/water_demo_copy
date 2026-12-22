@@ -1,4 +1,5 @@
-import type { ScopeDisplay } from './scope-data'
+import type { ScopeDisplay, XYDisplay } from './scope-data'
+import type { WaveLayout } from '../utils/waveform-layout.mjs'
 import type { Operation } from './user-management'
 
 export interface Incident {
@@ -23,6 +24,10 @@ export interface IncidentDetail extends Incident {
   abnormal_s: number
   baseline_pixels: number|null
   images: { original?: string; annotated?: string }
+  display?: XYDisplay|null
+  reconstructed?: boolean
+  layout?: WaveLayout|null
+  baseline_bad?: boolean|null
   signal: boolean
   wave: { count: number; first: number; geometry: [number,number]; rate: number; truncated: boolean }|null
   rules: Record<string,{title:string; mode:string; version:string}>

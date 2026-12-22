@@ -4,8 +4,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .display_sampling import legacy_stride
 from .incident_store import now
 from .sample_check.clipped import SIDE_QUALITIES
+from .scope_data import snapshot_data
 
 
 CONTEXT = .25
@@ -95,6 +97,11 @@ class IncidentCapture:
             self.store.submit_followup(self.store.save_wave, uid, {'truncated': True}, None)
             return
         values = np.empty((stop - first, 3), dtype='<f8')
+        gate = np.empty(stop-first, dtype=bool) if pipe.ttl is not None else None
+        cuts = set(getattr(pipe.recording, 'break_offsets', ()))
+        stride = 0 if live else legacy_stride(pipe.recording)
+        if stride:
+            cuts.update(range((first//stride + 1)*stride, stop, stride))
         pos = first
         for block in blocks:
             if block.start >= stop:
@@ -105,12 +112,20 @@ class IncidentCapture:
             if block.start > pos:
                 break
             rows = block.samples[pos - block.start:end - block.start]
+            if live:
+                cuts.add(block.start)
+            elif block.triggers is not None:
+                cuts.update(map(int, block.triggers[:, 0]))
+            if gate is not None:
+                gate[pos-first:end-first] = rows[:, pipe.ttl] < .2
             for k, column in enumerate(pipe.columns, 1):
                 values[pos - first:end - first, k] = rows[:, column]
             pos = end
         values[:pos-first, 0] = np.arange(first, pos) / pipe.rate
         meta = dict(first=first, rate=pipe.rate, geometry=[lo, hi], truncated=first != lo or pos != hi)
-        self.store.submit_followup(self.store.save_wave, uid, meta, values[:pos-first] if pos > first else None)
+        meta['cuts'] = sorted(i-first for i in cuts if first < i < pos)
+        self.store.submit_followup(self.store.save_wave, uid, meta, values[:pos-first] if pos > first else None,
+                                   gate[:pos-first] if gate is not None else None)
 
     def _signal(self, uid, cap, live, raw):
         summary = cap.summary
@@ -169,10 +184,17 @@ class IncidentCapture:
             image = cap.preview() if frame is None else frame.copy()
             self.started = self.last
             projection = None
+            display = None
             if result.get('signal'):
                 projection = {k:getattr(cap.source, k) for k in (
                     'scan_min','scan_max','beam_min','beam_max','raw_window_s')}
-            self.active = self.store.begin(source, detector, result, image, self.actor, projection)
+                # 判定窗可能早于首个 NG 帧。趁当前投影尚未推进，取与标定预览相同的独立快照。
+                try:
+                    display = snapshot_data(cap)
+                    display['protect_crossings'] = True
+                except Exception:
+                    self.store.failure()
+            self.active = self.store.begin(source, detector, result, image, self.actor, projection, display)
             if self.active and result.get('signal'):
                 try:
                     self._signal(self.active, cap, live, raw)
