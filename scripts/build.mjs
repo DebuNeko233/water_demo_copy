@@ -100,10 +100,11 @@ function preparePythonRuntime() {
 }
 
 const args = process.argv.slice(2)
-if (args.length && (args.length !== 1 || args[0] !== '--plain')) {
-  throw new Error('Usage: node scripts/build.mjs [--plain]')
+if (args.length && (args.length !== 1 || !['--plain', '--full'].includes(args[0]))) {
+  throw new Error('Usage: node scripts/build.mjs [--plain | --full]')
 }
-const hardened = args.length === 0
+const hardened = args[0] !== '--plain'
+const candidate = path.join(buildRoot, 'native-cache.next')
 const releaseBackend = hardened
   ? path.join(root, 'dist', 'win-unpacked', 'resources', 'backend')
   : path.join(root, 'dist', 'plain', 'win-unpacked', 'resources', 'backend')
@@ -114,17 +115,12 @@ const reference = path.join(buildRoot, 'waveform-reference.json')
 function compileBackend(python, site) {
   run(python, ['-IB', '-m', 'unittest', 'discover', '-s', 'scripts/tests', '-p', 'test_*.py'])
   run(python, ['-IB', 'scripts/lib/check-backend.py', 'reference', site, reference])
-  // 编译器和临时 C 文件只在 build/ 下使用，不能安装到发行解释器。
-  const tools = fs.mkdtempSync(path.join(buildRoot, 'nuitka-'))
-  const compiler = path.join(tools, 'Scripts', 'python.exe')
-  const env = { ...basePythonEnvironment(), UV_LINK_MODE: 'copy' }
-  try {
-    run('uv', ['venv', '--python', python, tools], { env })
-    run('uv', ['pip', 'install', '--python', compiler, 'Nuitka==4.4.4'], { env })
-    run(compiler, ['-IB', 'scripts/lib/compile-backend.py', 'compile', site], { env })
-  } finally {
-    fs.rmSync(tools, cleanup)
-  }
+  // 旧的未验收产物不能被下一次构建发布，即使命中缓存也要先清理。
+  fs.rmSync(candidate, cleanup)
+  const mode = args[0] === '--full' ? 'rebuild' : 'compile'
+  run(python, ['-IB', 'scripts/lib/compile-backend.py', mode, site, uv], {
+    env: { ...basePythonEnvironment(), UV_LINK_MODE: 'copy' },
+  })
 }
 
 function verifyNative(python, site) {
@@ -189,8 +185,8 @@ try {
 
   const site = path.join(runtime, 'Lib', 'site-packages')
   if (hardened) {
-    fs.rmSync(requirements)
     compileBackend(python, site)
+    fs.rmSync(requirements)
     // 独立解释器和第三方 wheel 偶尔附带调试符号，仅清理 build 内的副本。
     for (const file of fs.readdirSync(runtime, { recursive: true })) {
       if (/\.(?:pdb|ilk|obj|map)$/i.test(file)) fs.rmSync(path.join(runtime, file))
@@ -232,6 +228,17 @@ try {
     // 真实 Electron 按原命令启动 Python，会缓存两个入口。发布前清除并复核。
     fs.rmSync(path.join(packagedSite, 'sample_backend', '__pycache__'), cleanup)
     run(executable, ['-IB', 'scripts/lib/compile-backend.py', 'audit', packagedSite])
+    // 仅发布已通过最终包验证的扩展；缓存失败不影响已验收的软件。
+    if (fs.existsSync(candidate)) {
+      try {
+        const cache = path.join(buildRoot, 'native-cache')
+        fs.rmSync(cache, cleanup)
+        await fs.promises.rename(candidate, cache)
+        console.log('[build] Native cache updated')
+      } catch (error) {
+        console.warn('[build] Native cache unavailable:', error.message)
+      }
+    }
   }
   console.log(hardened ? 'Portable Windows directory:' : 'Plain test directory:', output)
 } catch (error) {

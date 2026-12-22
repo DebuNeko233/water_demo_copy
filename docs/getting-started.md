@@ -94,9 +94,18 @@ pnpm build
 | 命令 | 输出 | 用途 |
 | --- | --- | --- |
 | `pnpm build` | `dist/win-unpacked/` | 正式版，编译、校验或启动失败即中止，不会退回源码打包 |
+| `pnpm build:full` | `dist/win-unpacked/` | 跳过项目的原生扩展缓存，强制重新运行 Nuitka，成功后更新缓存 |
 | `pnpm build:plain` | `dist/plain/win-unpacked/` | 仅供内部定位兼容性问题，包含业务源码，禁止交付 |
 
-两条命令共用 `build/backend` 和 `out`，应依次运行。请勿单独运行 electron-builder 代替完整构建。
+三条命令共用 `build/backend` 和 `out`，应依次运行。请勿单独运行 electron-builder 代替完整构建。
+
+### 增量编译
+
+`pnpm build` 默认复用本机上一次通过正式版校验的后端扩展。仅修改 Vue、样式或 Electron 代码时，日志应显示 `Native cache hit: skipping Nuitka and MSVC`，跳过临时编译环境、Nuitka 和该扩展的 C 编译与链接。每次仍重新组装 Python 运行时、复制资源、编译前端、打包并执行全部正式版校验。可选的 C++ 驱动和加速模块沿用原构建方式。
+
+缓存位于项目的 `build/native-cache/`，只保留一份扩展、编译报告和摘要，不随发行包分发。生产 Python 源码、解释器、生产依赖清单、编译脚本或已识别的编译选项发生变化时会重编。缓存缺件、摘要不符或报告覆盖不完整也会重编。后端仍为单个扩展，修改 Python 时由原有 C 编译缓存复用未变部分。
+
+只使用本机可信的构建目录。更换工具链或需要排查缓存时使用 `pnpm build:full`，该命令仍允许编译器自身的缓存。`pnpm clean` 会清除项目缓存及已有构建输出。`pnpm build:plain` 不读写正式版缓存。
 
 ### 正式版校验
 

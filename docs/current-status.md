@@ -5,6 +5,8 @@
 
 ## Active task
 
+2026-12-22 [增量编译](getting-started.md#增量编译)已接入正式版 `pnpm build`。未改后端时复用已验收的原生扩展并重新检查模块覆盖和波形结果。强制重编用 `pnpm build:full`，`build:plain` 保持独立。提交说明同时含 `[build-check]` 和 `[incremental-check]` 可在重构分支验证正式版、普通版、正式版连续构建。
+
 2026-12-22 Windows 发行版默认数据根目录改为 `%APPDATA%\zhuru-wave\data`，旧目录原样保留，不迁移。产品名和可执行文件名仍为 ZeboVision，开发模式的 Python 数据目录不变。
 
 2026-12-22 [导入数据采集窗口](scope-data.md#导入数据采集窗口)支持 CSV 与 ZWRAW，默认 250 ms，与实时采集分别保存。主画面按播放位置和选区取样，标定和异常证据保留原形态窗。

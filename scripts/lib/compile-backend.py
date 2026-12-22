@@ -1,5 +1,8 @@
 """Compile the installed application in a private build directory, never the checkout."""
+from hashlib import sha256
 from importlib.machinery import EXTENSION_SUFFIXES
+import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -84,7 +87,96 @@ def audit_package(site):
     print('[build] Application payload verified:', binary.name)
 
 
-def compile_backend(site):
+def toolchain():
+    # 只记录影响编译的选项。自动发现的 MSVC 通过安装版本区分。
+    keys = {'CL', '_CL_', 'LINK', '_LINK_', 'CFLAGS', 'LDFLAGS', 'INCLUDE', 'LIB',
+            'VCTOOLSVERSION', 'WINDOWSSDKVERSION', 'VCTOOLSINSTALLDIR', 'WINDOWSSDKDIR'}
+    options = {k.upper(): v for k, v in os.environ.items()
+               if k.upper() in keys or k.upper().startswith('NUITKA_')}
+    where = Path(os.environ.get('ProgramFiles(x86)', '')) / 'Microsoft Visual Studio/Installer/vswhere.exe'
+    if sys.platform == 'win32' and where.is_absolute() and where.is_file():
+        options['msvc'] = subprocess.check_output(
+            [str(where), '-products', '*', '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
+             '-property', 'installationVersion'], timeout=15).decode('ascii').splitlines()
+    return options
+
+
+def cache_key(source):
+    # 读取本次实际送给 Nuitka 的源文件和 uv 导出的生产依赖，避免时间戳误命中。
+    root = BUILD.parent
+    files = [Path(__file__), root / 'scripts/build.mjs', root / 'backend/pyproject.toml',
+             root / 'backend/.python-version', BUILD / 'backend/requirements.txt', Path(sys.executable)]
+    if sys.platform == 'win32':
+        files.append(Path(sys.base_prefix) / f'python{sys.version_info.major}{sys.version_info.minor}.dll')
+    inputs = {
+        'python': [sys.version, sys.platform, EXTENSION_SUFFIXES],
+        'compiler': toolchain(),
+        'files': [(str(p), sha256(p.read_bytes()).hexdigest()) for p in files],
+        'sources': [(p.relative_to(source).as_posix(), sha256(p.read_bytes()).hexdigest())
+                    for p in sorted(source.rglob('*.py'))],
+    }
+    return sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+
+
+def cache_record(folder, binary, key):
+    return {'key': key, 'binary': binary.name, 'sha256': sha256(binary.read_bytes()).hexdigest(),
+            'report': sha256((folder / 'report.xml').read_bytes()).hexdigest()}
+
+
+def restore_native(work, key, expected):
+    cache = BUILD / 'native-cache'
+    if not cache.exists():
+        return None
+    try:
+        # 只使用解释器认可的文件名。先复制到私有目录，在加载前复核实际副本。
+        if cache.resolve() != cache or any(p.resolve() != p for p in cache.iterdir()):
+            raise ValueError('Linked cache entry')
+        record = json.loads((cache / 'manifest.json').read_bytes())
+        if not isinstance(record, dict) or record.get('key') != key:
+            return None
+        binary, = [cache / (PACKAGE + ext) for ext in EXTENSION_SUFFIXES
+                   if (cache / (PACKAGE + ext)).is_file()]
+        # 无效缓存不能给接下来的真实编译留下旧报告。
+        work = work / 'restored'
+        work.mkdir()
+        target = work / binary.name
+        shutil.copyfile(binary, target)
+        shutil.copyfile(cache / 'report.xml', work / 'report.xml')
+        if not target.stat().st_size or cache_record(work, target, key) != record:
+            raise ValueError('Native cache checksum mismatch')
+        verify_report(work / 'report.xml', expected)
+        print('[build] Native cache hit: skipping Nuitka and MSVC')
+        return target
+    except (ValueError, OSError, RuntimeError, KeyError, ElementTree.ParseError) as exc:
+        print('[build] Invalid native cache, recompiling:', exc)
+        return None
+
+
+def run_nuitka(work, uv):
+    # 缓存未命中才准备独立编译环境，发行解释器不安装 Nuitka。
+    tools = work / 'tools'
+    compiler = tools / 'Scripts/python.exe'
+    subprocess.run([uv, 'venv', '--python', sys.executable, tools], check=True)
+    subprocess.run([uv, 'pip', 'install', '--python', compiler, 'Nuitka==4.4.4'], check=True)
+    args = [compiler, '-I', '-m', 'nuitka', '--mode=package', '--jobs=4',
+            '--output-dir=out', '--report=report.xml', '--msvc=latest']
+    subprocess.run([*args, PACKAGE], cwd=work, check=True)
+    binary, = [work / 'out' / (PACKAGE + suffix) for suffix in EXTENSION_SUFFIXES
+               if (work / 'out' / (PACKAGE + suffix)).is_file()]
+    return binary
+
+
+def stage_cache(work, binary, key):
+    # 最终包通过验收后，build.mjs 才会在构建锁内替换上一份缓存。
+    pending = work / 'pending'
+    pending.mkdir()
+    shutil.copyfile(binary, pending / binary.name)
+    shutil.copyfile(work / 'report.xml', pending / 'report.xml')
+    (pending / 'manifest.json').write_text(json.dumps(cache_record(work, binary, key)), encoding='utf-8')
+    pending.rename(BUILD / 'native-cache.next')
+
+
+def compile_backend(site, uv='uv', *, force=False):
     site = site.resolve(strict=True)
     package = site / PACKAGE
     if (not site.is_relative_to(BUILD.resolve()) or site.name != 'site-packages'
@@ -108,14 +200,21 @@ def compile_backend(site):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(file, target)
         (source / '__main__.py').rename(source / '_entry.py')
-        args = [sys.executable, '-I', '-m', 'nuitka', '--mode=package', '--jobs=4',
-                '--output-dir=out', '--report=report.xml']
-        if sys.platform == 'win32':
-            args.append('--msvc=latest')
-        subprocess.run([*args, PACKAGE], cwd=path, check=True)
-        verify_report(path / 'report.xml', expected)
-        extensions = [path / 'out' / (PACKAGE + suffix) for suffix in EXTENSION_SUFFIXES]
-        binary, = [f for f in extensions if f.is_file()]
+        try:
+            key = cache_key(source)
+        except (OSError, subprocess.SubprocessError, UnicodeError) as exc:
+            print('[build] Cannot identify toolchain, compiling without cache:', exc)
+            key = None
+        binary = restore_native(path, key, expected) if key and not force else None
+        if binary is None:
+            print('[build] Native rebuild requested' if force else '[build] Native cache miss')
+            binary = run_nuitka(path, uv)
+            verify_report(path / 'report.xml', expected)
+            if key:
+                try:
+                    stage_cache(path, binary, key)
+                except OSError as exc:
+                    print('[build] Cannot stage native cache:', exc)
         shutil.copyfile(binary, site / binary.name)
         binary_name = binary.name
 
@@ -133,5 +232,10 @@ def compile_backend(site):
 
 
 if __name__ == '__main__':
-    action, directory = sys.argv[1:]
-    {'compile': compile_backend, 'audit': audit_package}[action](Path(directory))
+    action, directory, *args = sys.argv[1:]
+    if action == 'audit' and not args:
+        audit_package(Path(directory))
+    elif action in ('compile', 'rebuild') and len(args) == 1:
+        compile_backend(Path(directory), args[0], force=action == 'rebuild')
+    else:
+        raise SystemExit('Expected audit SITE or compile/rebuild SITE UV')

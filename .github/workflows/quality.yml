@@ -80,6 +80,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Plain build failed" }
           if ((Get-FileHash $manifest).Hash -ne $before) { throw "Release manifest changed" }
           node scripts/verify-runtime.mjs dist/plain/win-unpacked/resources/backend
+      - name: Verify incremental Windows rebuild after plain build
+        if: github.ref == 'refs/heads/refactor/waveform-data-pipeline' && contains(github.event.head_commit.message, '[incremental-check]')
+        shell: pwsh
+        run: |
+          $cache = 'build/native-cache/manifest.json'
+          $before = Get-Content $cache -Raw | ConvertFrom-Json
+          $log = Join-Path $env:RUNNER_TEMP 'incremental.log'
+          pnpm build | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { throw "Incremental build failed" }
+          if (!(Select-String -Path $log -SimpleMatch 'Native cache hit: skipping Nuitka and MSVC' -Quiet)) { throw "Cache not reused" }
+          $site = 'dist/win-unpacked/resources/backend/runtime/Lib/site-packages'
+          if ((Get-FileHash (Join-Path $site $before.binary)).Hash -ne $before.sha256) { throw "Unexpected native binary" }
       - name: Upload portable Windows application
         if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
