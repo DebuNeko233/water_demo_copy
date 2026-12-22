@@ -27,6 +27,8 @@ const required = ['package.json', 'node_modules/ws/index.js', 'out/main/index.cj
   'out/preload/index.cjs', 'out/renderer/index.html']
 
 export function checkArchive(archive, expectedHash, hashes) {
+  // 清单键使用 /，asar 查找多级目录时按宿主系统的分隔符拆分。
+  const readEntry = file => extractFile(archive, path.normalize(file))
   uncache(archive)
   const { header, headerString } = getRawHeader(archive)
   assert.equal(hash(headerString), expectedHash, 'ASAR header differs from PE integrity resource')
@@ -43,7 +45,7 @@ export function checkArchive(archive, expectedHash, hashes) {
       assert.ok(required.includes(file) || file.startsWith('out/renderer/') ||
         file.startsWith('node_modules/ws/'), 'Unexpected ASAR file: ' + file)
       assert.doesNotMatch(file, /\.(?:map|pdb|py[ico]?|vue|tsx?)$/i)
-      const data = extractFile(archive, file)
+      const data = readEntry(file)
       const info = entry.integrity
       assert.equal(info?.algorithm, 'SHA256', file)
       assert.equal(hash(data), info.hash, 'ASAR file hash mismatch: ' + file)
@@ -61,9 +63,9 @@ export function checkArchive(archive, expectedHash, hashes) {
   }
   visit(header, '')
   for (const entry of required) assert.ok(files.has(entry), 'Missing ASAR file: ' + entry)
-  assert.equal(JSON.parse(extractFile(archive, 'package.json')).main, './out/main/index.cjs')
+  assert.equal(JSON.parse(readEntry('package.json')).main, './out/main/index.cjs')
   for (const file of ['out/main/index.cjs', 'out/preload/index.cjs']) {
-    assert.equal(hash(extractFile(archive, file)), hashes.get(file), 'Unprotected or stale entry: ' + file)
+    assert.equal(hash(readEntry(file)), hashes.get(file), 'Unprotected or stale entry: ' + file)
   }
   return files.size
 }
