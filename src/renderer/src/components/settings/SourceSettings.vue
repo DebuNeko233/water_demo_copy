@@ -75,9 +75,9 @@ const rates = [50000,125000,250000,500000,1250000,2500000,5000000,12500000]
       </div>
     </template>
     <template v-else>
-      <label class="file-pick" title="选择 metadata.json 或任一分段，默认打开整次录制">
-        <input aria-label="选择数据文件" type="file" accept=".csv,.zwraw,.json,text/csv" @change="emit('select',$event)"/>
-        <strong>选择数据文件</strong><span>{{file?.name || (source.raw_id?'沿用已导入的数据':'CSV / ZWRAW / metadata.json')}}</span>
+      <label class="file-pick" title="选择 Zstd 录制包、metadata.json 或任一分段，默认打开整次录制">
+        <input aria-label="选择数据文件" type="file" accept=".csv,.zwraw,.json,.zst,.zstd,.tzst,text/csv" @change="emit('select',$event)"/>
+        <strong>选择数据文件</strong><span>{{file?.name || (source.raw_id?'沿用已导入的数据':'CSV / ZWRAW / metadata.json / Zstd')}}</span>
       </label>
       <label v-if="info && info.parts.length>1">录制范围
         <select :value="part" @change="emit('preview',($event.target as HTMLSelectElement).value)">
@@ -119,7 +119,7 @@ const rates = [50000,125000,250000,500000,1250000,2500000,5000000,12500000]
     </div>
   </details>
   <details>
-    <summary title="视野外的样点不显示">波形显示范围<small>SCAN {{source.scan_min}} ~ {{source.scan_max}}　BEAM {{source.beam_min}} ~ {{source.beam_max}}</small></summary>
+    <summary>波形显示范围<small>SCAN {{source.scan_min}} ~ {{source.scan_max}}　BEAM {{source.beam_min}} ~ {{source.beam_max}}</small></summary>
     <div class="axis-grid">
       <span></span><small>下限</small><small>上限</small>
       <template v-for="axis in (['scan','beam'] as const)" :key="axis">
@@ -130,7 +130,10 @@ const rates = [50000,125000,250000,500000,1250000,2500000,5000000,12500000]
     </div>
     <div v-if="kind!=='hantek'" class="form-grid two">
       <label>形态统计窗口 (s)<input v-model.number="source.raw_window_s" type="number" min=".02" max="2" step=".02"/></label>
-      <button v-if="kind==='csv'" @click="emit('reset')">恢复默认量程</button>
+    </div>
+    <div class="form-grid two">
+      <label><input v-model="source.auto_expand" type="checkbox"/>越界自动扩展</label>
+      <button @click="emit('reset')">恢复默认范围</button>
     </div>
   </details>
   <p v-if="displayChanged" class="warn">显示参数已修改，保存后请核对七区位置。</p>

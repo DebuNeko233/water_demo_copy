@@ -208,8 +208,8 @@ defineExpose({review,saving})
         <button class="wc-tool push" title="打开本机录制目录" aria-label="打开本机录制目录" @click="folder"><el-icon><FolderOpened/></el-icon></button>
         <button class="wc-tool" title="刷新录制列表" aria-label="刷新录制列表" :disabled="refreshing" @click="refresh"><el-icon><Refresh/></el-icon></button>
       </div>
-      <button class="wc-btn import" :disabled="saving" title="选择 metadata.json 或 .zwraw，自动合并同次录制" @click="importFile?.click()"><el-icon><Upload/></el-icon>打开外部录制</button>
-      <input ref="importFile" hidden type="file" accept=".zwraw,.json" @change="external">
+      <button class="wc-btn import" :disabled="saving" title="选择 metadata.json、ZWRAW 或 Zstd 录制包，自动合并同次录制" @click="importFile?.click()"><el-icon><Upload/></el-icon>打开外部录制</button>
+      <input ref="importFile" hidden type="file" accept=".zwraw,.json,.zst,.zstd,.tzst" @change="external">
       <div v-if="catalogIssue" class="issue">{{catalogIssue}}</div>
       <div class="file-list">
         <button v-for="item in rows" :key="keyOf(item.file)" class="file-row"

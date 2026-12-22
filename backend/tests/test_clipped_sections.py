@@ -214,6 +214,6 @@ def test_only_confirmed_sides_close_alarm_as_recovered():
     for i in range(2):
         raw = dec.push(dict(stable, start=i, stop=i + 1, mode='decide'))
         result = dict(time_s=i + 1, status=raw['status'], raw_check=raw)
-        capture.observe(None, None, None, result, None, False)
+        capture.observe(None, None, None, result, False)
         assert capture.in_ng == (i == 0)
     assert outcomes == ['recovered']

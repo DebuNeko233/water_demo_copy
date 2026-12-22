@@ -551,7 +551,7 @@ class PythonVideoStream:
                 analyzed_ms=round((time.monotonic()-self._cap.started)*1000, 2),
                 processing_ms=round((time.monotonic()-latest.received)*1000, 2) if latest else None)
         if self._incidents and self._detecting:
-            self._incidents.observe(self._source_kind, self._cap, self._detector, result, frame, realtime)
+            self._incidents.observe(self._source_kind, self._cap, self._detector, result, realtime)
             result['archive_failed'] = self._incidents.store.failed
             result['archive_disabled'] = not self._incidents.store.enabled
         if with_preview:

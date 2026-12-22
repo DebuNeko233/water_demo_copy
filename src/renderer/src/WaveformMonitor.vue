@@ -43,7 +43,7 @@ const recordingInfo=ref<RecordingInfo|null>(null)
 const previewError=ref('')
 const requestedPart=ref<string>()
 let beforeRecording:Partial<VideoSourceSettings>|null=null
-const selectedRecording=computed(()=>/\.zwraw$|^metadata\.json$/i.test(csvFile.value?.name??''))
+const selectedRecording=computed(()=>/\.(zwraw|zst|zstd|tzst)$|^metadata\.json$/i.test(csvFile.value?.name??''))
 const mappingChanged=computed(()=>{
   const mapping=recordingInfo.value?.mapping
   const draft=sourceDraft.value
@@ -93,6 +93,10 @@ const chartMode=ref<'entropy'|'symmetry'>('entropy')
 // display 是增量包。切换工作区时直接移动同一个画布，保留已经累积的样点和跟踪框。
 const collectorStage=shallowRef<HTMLElement|null>(null)
 const settingsStage=shallowRef<HTMLElement|null>(null)
+const monitorScope=ref<InstanceType<typeof WaveScope>>()
+function fitMonitor(){
+  message.value=monitorScope.value?.fitView()?'':'当前没有可适应的完整波形'
+}
 const scopeStage=computed(()=>settingsStage.value ?? collectorStage.value)
 const workspace=ref<HTMLElement|null>(null)
 const defaultVideoRatio=1.8/2.8
@@ -748,6 +752,9 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
         <div class="panel-heading"><span class="panel-title">检测画面</span><div class="heading-actions">
           <RecordingTools v-if="isAdmin" :token="token" :session="hasSession?d.currentSession():null" :live="isWaveLive" :detecting="isDetecting"
             :playing="isPlaying" :monitor-error="error" @stage="collectorStage=$event" @toggle-display="togglePlay" @disconnected="d.invalidate()"/>
+          <button v-if="token" class="btn btn-muted video-open-icon" title="适应当前波形" aria-label="适应当前波形" :disabled="!renderedFrame" @click="fitMonitor">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6M6 14h3l2-5 2 6 2-4h3"/></svg>
+          </button>
           <button v-if="isAdmin" class="btn btn-muted" :disabled="busy" @click="openCalibration">区域标定</button>
           <button v-if="isAdmin" class="btn btn-muted video-open-icon" :title="openSourceLabel" :aria-label="openSourceLabel" :disabled="busy||status==='connecting'" @click="openVideo()"><svg v-if="!sourceIsLive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 8V6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v3"/><path d="M3 9h19l-3 11H5Z"/></svg><svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M5.7 9a7 7 0 0 1 12.1-2L20 12M4 12l2.2 5a7 7 0 0 0 12.1-2"/></svg></button>
         </div></div>
@@ -755,7 +762,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
           <span v-if="!token" class="data-label">登录后可使用检测</span>
           <Teleport v-else-if="renderedFrame" :to="scopeStage ?? 'body'" :disabled="!scopeStage">
             <div class="scope-fit">
-              <WaveScope :display="renderedFrame" :layout="displayLayout" :bad="result?.bad_regions" :baseline-bad="result?.baseline_bad"/>
+              <WaveScope ref="monitorScope" :key="d.currentSession()??''" :display="renderedFrame" :layout="displayLayout" :bad="result?.bad_regions" :baseline-bad="result?.baseline_bad"/>
             </div>
           </Teleport>
           <div v-if="token && error" class="video-error"><span>{{error}}</span><button class="btn btn-muted" @click="reconnect">重试后端连接</button></div>

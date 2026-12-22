@@ -9,7 +9,8 @@ export interface XYDisplay {
   sample_rate?: number
   protect_crossings?: boolean
   trail_span?: number
-  batches: {start:number; stop:number; paths:string[]; steps?:string[]; thinned?:boolean[]; seams?:number[][]}[]
+  viewport?: {auto:boolean; span:number}
+  batches: {start:number; ranges?:number[][]; stop:number; paths:string[]; steps?:string[]; thinned?:boolean[]; seams?:number[][]}[]
 }
 export interface TimeDisplay {
   format: 'time-f32le-v1'

@@ -1,15 +1,14 @@
 """第四阶段，复用真实 FastAPI 权限、逐帧判定及录制数据。"""
-import base64
 import json
 import time
 from types import SimpleNamespace
 
-import cv2
 from fastapi.testclient import TestClient
 import numpy as np
 import pytest
 
 from zhuru_wave_backend.main import create_app
+from zhuru_wave_backend.services.recording_bundle import read_event
 from zhuru_wave_backend.services.incident_store import IncidentStore
 from zhuru_wave_backend.services.raw_signal_simulation import generate
 from test_live_acquisition import configure
@@ -58,15 +57,13 @@ def test_batch_event_matches_first_ng_and_synchronized_samples(root):
         assert detail['rules']['baseline']['version'] and detail['version']
         assert detail['reports']['baseline']['triggered']
         assert '开启检测' in {r['action'] for r in detail['operations']}
-        assert detail['images']['original'] != detail['images']['annotated']
+        assert 'images' not in detail
         display = detail['display']
         assert display['format'] == 'xy-f32le-link-v1' and display['protect_crossings']
         assert display['sample_rate'] == pytest.approx(20000)
         assert not detail['reconstructed'] and detail['baseline_bad']
         assert detail['layout']['width'] == 640
         assert any(batch['steps'] for batch in display['batches'])
-        original = cv2.imdecode(np.frombuffer(base64.b64decode(detail['images']['original']), np.uint8), 1)
-        assert original.shape==(480,640,3) and original[:,:,1].any()
         wave = detail['wave']
         lo, hi = wave['geometry']
         assert lo == ng[0]['signal']['geometry_start']
@@ -79,15 +76,30 @@ def test_batch_event_matches_first_ng_and_synchronized_samples(root):
             np.testing.assert_allclose([point['t'],point['scan'],point['beam']], raw[point['sample']])
         assert str(root) not in json.dumps(detail) and token not in json.dumps(detail)
 
-        # 模拟没有数值快照的旧档，校验仅重绘判定窗，原 PNG 和索引均可继续读取。
         store = client.app.state.incidents
+        bundle, = store.root.glob('*.tar.zst')
+        assert not any(p.suffix in ('.original', '.annotated', '.wave', '.scope', '.tmp') for p in store.root.iterdir())
+        sample_bytes, snapshot = read_event(bundle.read_bytes(), detail=True)
+        assert snapshot == display
+        opened = post('recordings/open', admin_token=token, selected=str(bundle))
+        assert opened['frames'] == wave['count'] and opened['recorded_scale']
+        samples = client.app.state.playback.read(opened['handle'], 0, wave['count'])[0]
+        np.testing.assert_array_equal(samples, raw[wave['first']:wave['first']+wave['count'],1:].astype('<f4'))
+        preview = post('video/source/recording-info', admin_token=token, path=str(bundle))
+        assert preview['mapping']['scan_channel'] == 'X1'
+        post('video/source/save', admin_token=token, source=dict(kind='csv',raw_window_s=.08),
+             csv_path=str(bundle))
+        assert post('video/snapshot', admin_token=token)['display']['batches']
+
+        # 历史记录没有快照时仍可从原数值重建。
+        assets = {'wave': store._write(bundle.name.split('.')[0], 'wave', sample_bytes)}
         with store.connection() as db:
             row = db.execute('SELECT assets, info FROM incidents').fetchone()
-            assets, info = json.loads(row['assets']), json.loads(row['info'])
-            del assets['scope'], info['active_layout'], info['baseline_bad']
+            info = json.loads(row['info'])
+            del info['active_layout'], info['baseline_bad']
             db.execute('UPDATE incidents SET assets=?, info=?', (json.dumps(assets), json.dumps(info)))
         old = post('incidents/detail', **query)
-        assert old['reconstructed'] and old['images'] == detail['images']
+        assert old['reconstructed'] and 'images' not in old
         assert old['display']['end'] == hi-lo and old['display']['protect_crossings']
         assert old['display']['bounds'] == display['bounds'] and old['baseline_bad']
         assert old['layout'] == info['profile']['layout']
@@ -95,8 +107,8 @@ def test_batch_event_matches_first_ng_and_synchronized_samples(root):
         with store.connection() as db:
             del assets['wave']
             db.execute('UPDATE incidents SET assets=?', (json.dumps(assets),))
-        png = post('incidents/detail', **query)
-        assert png['display'] is None and png['images'] == detail['images']
+        empty = post('incidents/detail', **query)
+        assert empty['display'] is None and 'images' not in empty
 
 
 def test_reader_boundaries_and_stale_login(root):
@@ -113,7 +125,7 @@ def test_reader_boundaries_and_stale_login(root):
         key = post('users/login', username='supervisor',password='incident-reader')['admin_token']
         query = dict(id=1,admin_token=key)
         assert post('incidents/list',admin_token=key)['rows']
-        assert post('incidents/detail', **query)['images']
+        assert post('incidents/detail', **query)['display']
         assert post('incidents/view', **query)['display']
         for change, status in [({'id':2},404),({'id':-1},422),({'id':'../foo'},422),
                                ({'path':'elsewhere'},422),({'start':11600},422),
@@ -131,9 +143,7 @@ def test_restart_partial_and_read_only_history(root,monkeypatch):
         store = client.app.state.incidents
         with store.connection() as db:
             db.execute("UPDATE incidents SET outcome='active',ended=NULL,duration=NULL,evidence='writing'")
-        next(store.root.glob('*.original')).unlink()
-        next(store.root.glob('*.scope')).write_bytes(b'corrupt')
-        wave = next(store.root.glob('*.wave'))
+        wave = next(store.root.glob('*.tar.zst'))
         data = wave.read_bytes()
         wave.write_bytes(b'x'+data[1:])
     monkeypatch.setenv('ZV_INCIDENT_ARCHIVE','0')
@@ -145,7 +155,7 @@ def test_restart_partial_and_read_only_history(root,monkeypatch):
         item = client.post('/api/incidents/detail',json=dict(args,id=1)).json()
         assert item['evidence']=='partial' and item['wave'] is None
         assert item['display'] is None
-        assert set(item['images'])=={'annotated'}
+        assert 'images' not in item
         assert client.post('/api/incidents/view',json=dict(args,id=1)).status_code==404
         sid = client.post('/api/waveform/open',json={'detecting':True}).json()['session_id']
         for _ in range(14):
@@ -217,7 +227,7 @@ def test_gap_or_stop_never_bridges_live_tail(root):
             result=detector.process(None,i*.04,trace_mask=cap.pipeline.trace)
             result.update(status='NG' if i==1 else 'UNKNOWN',frame_index=i,signal=cap.summary)
             result['active_layout'] = dict(vars(detector.layout), top_y=64, baseline=None)
-            tracker.observe('live_demo',cap,detector,result,None,True)
+            tracker.observe('live_demo',cap,detector,result,True)
         store.jobs.join()
         event,=store.page(None,5)['rows']
         assert event['outcome']=='interrupted' and event['evidence']=='partial'
@@ -228,3 +238,67 @@ def test_gap_or_stop_never_bridges_live_tail(root):
     finally:
         cap.release()
         store.shutdown()
+
+
+def test_two_background_workers_and_shutdown_drain(root, monkeypatch):
+    from threading import Lock, Event, current_thread
+    store = IncidentStore(root/'incidents')
+    release, both = Event(), Event()
+    lock, names, done = Lock(), set(), []
+
+    def save(n):
+        with lock:
+            names.add(current_thread().name)
+            if len(names) == 2:
+                both.set()
+        release.wait(5)
+        with lock:
+            done.append(n)
+
+    monkeypatch.setattr(store, 'save_wave', save)
+    try:
+        for n in range(6):
+            assert store._submit(store.save_wave, n)
+        assert both.wait(3) and not done
+    finally:
+        release.set()
+        store.shutdown()
+    assert sorted(done) == list(range(6)) and len(names) == 2
+    assert all(name.startswith('incident-zstd') for name in names)
+    assert not store.failed
+
+
+def test_bundle_rejects_bad_names_links_truncation_and_large_output(root, monkeypatch):
+    import io
+    import tarfile
+    import zstandard
+    from zhuru_wave_backend.services import recording_bundle as bundle
+    pack = zstandard.ZstdCompressor(write_checksum=True).compress
+    path = root/'external.zst'
+    for name in ['../outside', '/outside', 'part_0001.zwraw', 'file.exe', 'metadata.json']:
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode='w') as archive:
+            archive.addfile(tarfile.TarInfo('metadata.json'))
+            extra = tarfile.TarInfo(name)
+            if name.endswith('zwraw'):
+                extra.type = tarfile.SYMTYPE
+                extra.linkname = 'metadata.json'
+            archive.addfile(extra)
+        path.write_bytes(pack(data.getvalue()))
+        with pytest.raises(ValueError), bundle.recording_path(path):
+            pytest.fail('unsafe archive')
+    raw = b'ZWRAW01\0' + bytes(600)
+    path.write_bytes(pack(raw))
+    with bundle.recording_path(path) as selected:
+        from pathlib import Path
+        temporary = Path(selected)
+        assert temporary.read_bytes() == raw
+    assert not temporary.exists()
+    for bad in (pack(raw)[:-1], pack(raw)+b'rubbish', b'invalid'):
+        path.write_bytes(bad)
+        with pytest.raises(ValueError), bundle.recording_path(path):
+            pytest.fail('corrupt archive')
+    monkeypatch.setattr(bundle, 'MAX_IMPORT', 256)
+    path.write_bytes(pack(raw))
+    with pytest.raises(ValueError), bundle.recording_path(path):
+        pytest.fail('oversize archive')

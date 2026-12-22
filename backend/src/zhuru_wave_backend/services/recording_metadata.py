@@ -217,9 +217,15 @@ def inspect_recording(selected, part=None, *, manual=False):
     if not manual and display_path.exists():
         display = _json(display_path)
     mapping = None if manual else _mapping(header, metadata, display)
+    ranges = _display_ranges(display) if mapping else {}
+    bounds = metadata.get('bounds')
+    if (metadata.get('incident_version') == 1 and mapping and not ranges and isinstance(bounds, list) and len(bounds) == 4
+            and all(type(v) in (int, float) and -1e6 <= v <= 1e6 for v in bounds)
+            and bounds[0] < bounds[1] and bounds[2] < bounds[3]):
+        ranges = dict(zip(('scan_min','scan_max','beam_min','beam_max'), bounds))
     return path, {
         'parts': list(parts), 'part': '*' if whole else path.name,
         'rate_hz': header.rate, 'duration_s': (total if whole else header.frames)/header.rate,
         'channels': header.channels, 'mapping': mapping,
-        'ranges': _display_ranges(display) if mapping else {},
+        'ranges': ranges,
     }

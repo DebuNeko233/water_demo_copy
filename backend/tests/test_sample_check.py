@@ -288,6 +288,12 @@ def test_indexed_recording_reports_and_archives_confirmed_ng(tmp_path, monkeypat
         query = dict(admin_token=token, id=event['id'])
         detail = post(c, 'incidents/detail', **query)
         assert detail['continuity_unverified'] and detail['wave']['geometry'] == [40000, 50000]
+        bundle, = c.app.state.incidents.root.glob('*.tar.zst')
+        imported = post(c, 'recordings/open', admin_token=token, selected=str(bundle))
+        assert imported['indexed'] and imported['ttl'] == 'Y1' and imported['x'] == 'X2'
+        replay = c.app.state.playback.read(imported['handle'], 0, 10000)
+        np.testing.assert_array_equal(replay[0], samples[40000:50000])
+        np.testing.assert_array_equal(replay[3], index[40:50] - [40000, 0, 0])
         for offset in [0, 5123, 9999]:
             v = post(c, 'incidents/view', **query, start=offset, count=10, cursor=0, mode='split')
             assert v['sample'] == 40000 + offset
@@ -331,6 +337,17 @@ def test_hardware_confirmed_window_archives_once_and_gap_resets(tmp_path):
         event, = store.page(None, 5)['rows']
         assert event['outcome'] == 'interrupted' and event['evidence'] == 'complete'
         view = store.view(event['id'], 0, 10000, 'split', 20)
+        from zhuru_wave_backend.services.playback import PlaybackLibrary
+        library = PlaybackLibrary(tmp_path/'recordings')
+        try:
+            bundle, = store.root.glob('*.tar.zst')
+            imported = library.open(None, str(bundle))
+            assert imported['indexed'] and imported['x'] == 'Y1' and imported['ttl'] == 'X2'
+            replay = library.read(imported['handle'], 0, 10000)
+            np.testing.assert_array_equal(replay[0], samples[40000:50000])
+            np.testing.assert_array_equal(replay[3][:, 2], np.arange(4000, 5000, 100))
+        finally:
+            library.close()
         assert view['sample'] == 40020 and view['count'] == 10000
         assert view['display']['cuts'] == list(range(1000, 10000, 1000))
         xy = store.view(event['id'], 990, 40, 'xy', 0)['display']

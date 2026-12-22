@@ -111,7 +111,9 @@ def recording_info(req: RecordingInfoInput, request: Request) -> dict:
     from zhuru_wave_backend.services.recording_metadata import inspect_recording
     try:
         request.app.state.user_access.require_admin(req.admin_token)
-        _, info = inspect_recording(req.path, req.part, manual=req.manual_channels)
+        from zhuru_wave_backend.services.recording_bundle import recording_path
+        with recording_path(req.path) as path:
+            _, info = inspect_recording(path, req.part, manual=req.manual_channels)
         return info
     except AccessDenied as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc

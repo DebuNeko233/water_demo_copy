@@ -4,7 +4,7 @@ import math
 import os
 import re
 from collections import OrderedDict
-from contextlib import closing
+from contextlib import closing, ExitStack
 from pathlib import Path
 from threading import BoundedSemaphore, Lock
 from uuid import uuid4
@@ -12,6 +12,7 @@ from uuid import uuid4
 import numpy as np
 
 from .collector_csv import CHANNELS
+from .recording_bundle import recording_path
 from .recording_metadata import _json, inspect_recording
 from .recording_session import RecordingSession
 from .display_sampling import legacy_stride
@@ -82,7 +83,17 @@ class PlaybackLibrary:
                 )
         return sorted(entries, key=lambda r: r['created'], reverse=True)
 
+    def close(self):
+        with self.lock:
+            while self.opened:
+                self.opened.popitem()[1][-1].close()
+
     def open(self, key, selected, *, physical=False):
+        with ExitStack() as lifetime:
+            path = lifetime.enter_context(recording_path(selected))
+            return self._open(key, path, physical, lifetime)
+
+    def _open(self, key, selected, physical, lifetime):
         if physical and (key or not selected or Path(selected).name.lower() != 'metadata.json'):
             raise ValueError('按物理通道回看需要外部录制清单')
         if bool(key) == bool(selected):
@@ -158,16 +169,17 @@ class PlaybackLibrary:
                 path.stat().st_mtime_ns,
                 result['indexed'],
                 bounds,
+                lifetime.pop_all(),
             )
             while len(self.opened) > 16:
-                self.opened.popitem(last=False)
+                self.opened.popitem(last=False)[1][-1].close()
         return result
 
     def display_bounds(self, handle, x, y):
         with self.lock:
             if handle not in self.opened:
                 raise ValueError('请重新打开录制')
-            _, source, _, _, _, bounds = self.opened[handle]
+            _, source, _, _, _, bounds, _ = self.opened[handle]
             if source and (x, y) == (source.scan_channel, source.beam_channel):
                 return bounds
             return None
@@ -176,7 +188,11 @@ class PlaybackLibrary:
         with self.lock:
             if handle not in self.opened:
                 raise ValueError('请重新打开录制')
-            file, source, manifest, stamp, indexed, _ = self.opened[handle]
+            file, source, manifest, stamp, indexed, _, _ = self.opened[handle]
+            # 持锁到内存映射释放，避免同一时刻淘汰临时目录。
+            return self._read(file, source, manifest, stamp, indexed, start, count, xy)
+
+    def _read(self, file, source, manifest, stamp, indexed, start, count, xy):
         path = manifest or file
         if (
             path.is_symlink()

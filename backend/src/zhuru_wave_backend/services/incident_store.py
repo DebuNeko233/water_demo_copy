@@ -1,5 +1,6 @@
 """异常索引与只读证据。索引不保存原始样点，文件名完全由服务端生成。"""
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -8,16 +9,15 @@ import json
 import os
 from queue import Full, Queue
 import sqlite3
-from threading import Thread
+from threading import BoundedSemaphore, Thread
 from types import SimpleNamespace
 from uuid import uuid4
 
-import cv2
 from loguru import logger
 import numpy as np
 
 from .scope_render import render
-from .waveform_detection import render_waveform_frame
+from .recording_bundle import MAX_ARCHIVE, pack_event, read_event
 
 
 def now():
@@ -94,6 +94,9 @@ class IncidentStore:
         self.jobs = Queue(maxsize=12)
         self.reserved = 0
         self.worker = None
+        self.snapshots = {}
+        self.compressors = ThreadPoolExecutor(max_workers=2, thread_name_prefix='incident-zstd')
+        self.slots = BoundedSemaphore(2)
         try:
             root.mkdir(parents=True, exist_ok=True)
             with self.connection() as db:
@@ -140,6 +143,16 @@ class IncidentStore:
     def _run(self):
         while True:
             job = self.jobs.get()
+            if job is not None and job[0] == self.save_wave:
+                # 只在归档调度线程等空位。最多两个包同时压缩，队列 join 包含写盘和索引提交。
+                self.slots.acquire()
+                try:
+                    self.compressors.submit(self._pack_job, job[1])
+                except RuntimeError:
+                    # 工作线程无法启动时仍由后台调度线程收尾，不阻塞检测线程。
+                    self._pack_job(job[1])
+                job = None
+                continue
             try:
                 if job is None:
                     return
@@ -151,24 +164,34 @@ class IncidentStore:
                 job = args = None
                 self.jobs.task_done()
 
+    def _pack_job(self, args):
+        try:
+            self.save_wave(*args)
+        except Exception:
+            self.failure()
+        finally:
+            self.slots.release()
+            self.jobs.task_done()
+
     def shutdown(self):
         if self.worker:
             self.jobs.put(None)
             self.worker.join()
             self.worker = None
+        self.compressors.shutdown(wait=True)
 
-    def begin(self, source, detector, result, frame, actor, projection, display=None):
+    def begin(self, source, detector, result, actor, projection, display=None):
         followups = 1 + int(bool(result.get('signal')))
         if self.jobs.qsize() + self.reserved + followups >= self.jobs.maxsize:
             self.failure()
             return None
         uid = uuid4().hex
-        if self._submit(self._begin, uid, now(), source, detector, result, frame, actor, projection, display):
+        if self._submit(self._begin, uid, now(), source, detector, result, actor, projection, display):
             self.reserved += followups
             return uid
         return None
 
-    def _begin(self, uid, at, source, detector, result, frame, actor, projection, display):
+    def _begin(self, uid, at, source, detector, result, actor, projection, display):
         info = snapshot(detector, result)
         info['actor'] = actor
         info['profile']['projection'] = projection
@@ -177,28 +200,15 @@ class IncidentStore:
         with self.connection() as db:
             db.execute('INSERT INTO incidents(uid,at,source,info) VALUES(?,?,?,?)',
                        (uid, at, source, encode(info)))
-        assets = {}
-        for name in ('original', 'annotated'):
-            try:
-                image = frame if name == 'original' else render_waveform_frame(frame, detector.layout, result)
-                ok, png = cv2.imencode('.png', image)
-                if not ok:
-                    raise ValueError('png')
-                assets[name] = self._write(uid, name, png.tobytes())
-            except Exception:
-                self.failure()
-        if display:
-            try:
-                assets['scope'] = self._write(uid, 'scope', encode(display).encode())
-            except Exception:
-                self.failure()
-        state = 'writing' if info['signal'] else ('complete' if len(assets) == 2 else 'partial')
-        with self.connection() as db:
-            db.execute('UPDATE incidents SET assets=?, evidence=? WHERE uid=?', (encode(assets), state, uid))
+        if display and info['signal']:
+            self.snapshots[uid] = display
+        if not info['signal']:
+            with self.connection() as db:
+                db.execute("UPDATE incidents SET evidence='partial' WHERE uid=?", (uid,))
 
     def _write(self, uid, name, data):
         path = self.root / (uid + '.' + name)
-        temp = path.with_suffix('.' + name + '.tmp')
+        temp = self.root / (path.name + '.tmp')
         try:
             with temp.open('xb') as f:
                 f.write(data)
@@ -209,24 +219,35 @@ class IncidentStore:
             temp.unlink(missing_ok=True)
         return dict(size=len(data), sha=sha256(data).hexdigest())
 
-    def save_wave(self, uid, meta, values, gate=None):
+    def save_wave(self, uid, meta, values, ttl=None, index=None):
+        display = self.snapshots.pop(uid, None)
         with self.connection() as db:
-            row = db.execute('SELECT info,assets FROM incidents WHERE uid=?', (uid,)).fetchone()
+            row = db.execute('SELECT info,assets,at,source FROM incidents WHERE uid=?', (uid,)).fetchone()
         if row is None:
             return
         assets, info = json.loads(row['assets']), json.loads(row['info'])
+        state = 'partial'
         try:
             if values is not None:
-                # 同步三列为源时间、SCAN 和 BEAM，不保存插值或屏幕抽稀结果。
                 values = values() if callable(values) else values
-                assets['wave'] = self._write(uid, 'wave', values.astype('<f8', copy=False).tobytes())
                 info['wave'] = dict(meta, count=len(values))
-                if gate is not None and not gate.all():
-                    info['gate'] = base64.b64encode(np.packbits(gate)).decode('ascii')
+                if ttl is not None:
+                    info['gate'] = base64.b64encode(np.packbits(ttl < .2)).decode('ascii')
+                payload = pack_event(row, info, values, ttl, index, display)
+                assets['tar.zst'] = self._write(uid, 'tar.zst', payload)
+                state = 'partial' if meta['truncated'] else 'complete'
+            elif display:
+                assets['scope'] = self._write(uid, 'scope', encode(display).encode())
         except Exception:
             self.failure()
-        complete = {'original', 'annotated', 'wave'} <= assets.keys() and not meta['truncated']
-        state = 'complete' if complete else 'partial'
+            # 压缩或写盘失败仍尝试保全数值证据，不把失败标为完整。
+            try:
+                if isinstance(values, np.ndarray):
+                    assets['wave'] = self._write(uid, 'wave', values.astype('<f8', copy=False).tobytes())
+                if display:
+                    assets['scope'] = self._write(uid, 'scope', encode(display).encode())
+            except Exception:
+                self.failure()
         with self.connection() as db:
             db.execute('UPDATE incidents SET info=?,assets=?,evidence=? WHERE uid=?',
                        (encode(info), encode(assets), state, uid))
@@ -239,7 +260,7 @@ class IncidentStore:
     def _read(self, row, name, spec):
         path = self.root / (row['uid'] + '.' + name)
         try:
-            if path.is_symlink() or path.stat().st_size != spec['size'] or spec['size'] > 24_000_000:
+            if path.is_symlink() or path.stat().st_size != spec['size'] or spec['size'] > MAX_ARCHIVE:
                 return None
             data = path.read_bytes()
             if sha256(data).hexdigest() == spec['sha']:
@@ -262,19 +283,8 @@ class IncidentStore:
         if row is None:
             raise LookupError
         info, assets = json.loads(row['info']), json.loads(row['assets'])
-        images = {}
-        display = wave_data = None
-        missing = []
-        for name, spec in assets.items():
-            data = self._read(row, name, spec)
-            if data is None:
-                missing.append(name)
-            elif name == 'wave':
-                wave_data = data
-            elif name == 'scope':
-                display = json.loads(data)
-            else:
-                images[name] = base64.b64encode(data).decode('ascii')
+        wave_data, display = self._evidence(row, assets, detail=True)
+        missing = (bool(info.get('wave')) and wave_data is None) or ('scope' in assets and display is None)
         wave = info.get('wave') if wave_data is not None else None
         reconstructed = False
         if display is None and wave and info['profile'].get('projection'):
@@ -295,23 +305,36 @@ class IncidentStore:
                 db.execute("UPDATE incidents SET evidence='partial' WHERE id=? AND evidence='complete'",
                            (event_id,))
         return dict(id=event_id, at=row['at'], source=row['source'], outcome=row['outcome'],
-                    ended=row['ended'], duration=row['duration'], evidence=state, images=images,
+                    ended=row['ended'], duration=row['duration'], evidence=state,
                     continuity_unverified=info.get('continuity_unverified', False),
                     raw_check=info.get('raw_check'), actor=info.get('actor'), rules=info['profile']['rules'], operations=audit.near(row['at']),
-                    wave={k:v for k,v in wave.items() if k != 'cuts'} if wave else None,
+                    wave={k:v for k,v in wave.items() if k not in ('cuts','breaks')} if wave else None,
                     display=display, reconstructed=reconstructed and display is not None,
                     layout=info.get('active_layout') or info['profile'].get('layout'),
                     baseline_bad=info.get('baseline_bad', 7 in info['regions']),
                     **{k: info[k] for k in ('hits','regions','pairs','time_s','frame','version',
                                              'reference','signal','abnormal_s','reports','baseline_pixels')})
 
+    def _evidence(self, row, assets, *, detail):
+        if 'tar.zst' in assets:
+            payload = self._read(row, 'tar.zst', assets['tar.zst'])
+            if payload:
+                try:
+                    return read_event(payload, detail=detail)
+                except (ValueError, KeyError, TypeError):
+                    pass
+            return None, None
+        # 旧记录只读数值文件，不再读取存档图。
+        wave = self._read(row, 'wave', assets['wave']) if 'wave' in assets else None
+        scope = self._read(row, 'scope', assets['scope']) if detail and 'scope' in assets else None
+        return wave, json.loads(scope) if scope else None
+
     def view(self, event_id, start, count, mode, cursor):
         with self.connection() as db:
             row = db.execute('SELECT * FROM incidents WHERE id=?', (event_id,)).fetchone()
         if row is None:
             raise LookupError
-        spec = json.loads(row['assets']).get('wave')
-        data = self._read(row, 'wave', spec) if spec else None
+        data, _ = self._evidence(row, json.loads(row['assets']), detail=False)
         if data is None:
             raise LookupError
         return wave_plot(json.loads(row['info']), row['source'], data, start, count, mode, cursor)

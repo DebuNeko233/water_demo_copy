@@ -315,3 +315,22 @@ def test_csv_display_uses_playhead_when_analysis_freezes(tmp_path, monkeypatch):
 def test_import_window_rejects_invalid_values(value):
     with pytest.raises(ValidationError):
         VideoSourceSettings(kind='csv', import_window_ms=value)
+
+
+def test_gated_display_extent_before_thinning_does_not_recalibrate_detector():
+    source = VideoSourceSettings(kind='hantek', auto_expand=False, ttlb_channel='X2')
+    pipe = SimpleNamespace(rate=1250000, columns=(0, 1), ttl=2)
+    values = np.zeros((10000, 3))
+    values[1:5000, :2] = (4, 3)
+    values[0, :2] = (10, 12)
+    values[-1] = (99, 99, .2)
+    chunk = SimpleNamespace(received=1., start=0, samples=values)
+    cap = SimpleNamespace(previous=chunk, quality='', pipeline=pipe, source=source)
+    view = DisplayWindow()
+    view.ingest(cap)
+    packet = view.live(cap, 1.01)
+    assert packet['viewport'] == {'auto': False, 'span': .25}
+    assert packet['bounds'] == [-3, 3, -.2, 2.2]
+    assert packet['batches'][0]['ranges'] == [[0, 10, 0, 12, 0, 4, 0, 3, 9999]]
+    assert len(unpack(packet['batches'][0]['paths'][0])[0]) == 4096
+    assert source.beam_max == 2.2 and values[-1, 0] == 99

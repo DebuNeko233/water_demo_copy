@@ -499,3 +499,50 @@ test('retain an isolated fragment crossing a continuous line but remove a tangen
     assert.deepEqual([...(scope.history.at(-1).hidden??[])],crosses?[]:[0,1,2])
   }
 })
+
+test('only two distinct overflowing windows expand one edge, without automatic shrink',()=>{
+  const scope=new Scope({getContext(){}})
+  const base=[-3,3,-.2,2.2], normal=[-2,2,0,2], high=[-2,2,0,3], flat=[-5,5,0,.02]
+  function show(end,stable,full=stable,reset=false,auto=true){
+    scope.update({format:'xy-f32le-link-v1',bounds:base,viewport:{span:1,auto},
+      begin:end-1,end,reset,batches:[{stop:end,paths:[],ranges:[[...full,...stable,300]]}]})
+    return scope.viewBounds
+  }
+  assert.deepEqual(show(1,normal,high),base)
+  assert.deepEqual(show(2,normal,high),base)
+  assert.deepEqual(show(3,high),base)
+  assert.deepEqual(show(3.2,normal),base)
+  assert.deepEqual(show(4,flat),base)
+  assert.deepEqual(show(5,flat),base)
+  assert.equal(scope.fitView(),false)
+  assert.deepEqual(show(6,high),base)
+  assert.deepEqual(show(7,high,high,true),base)
+  const expanded=[-3,3,-.2,3.3]
+  assert.deepEqual(show(8,high),expanded)
+  assert.deepEqual(show(9,normal),expanded)
+  assert.deepEqual(show(10,normal),expanded)
+  assert.ok(scope.fitView())
+  assert.deepEqual(scope.viewBounds,[-2.4,2.4,-.2,2.2])
+  show(11,high,high,false,false)
+  assert.deepEqual(show(12,high,high,false,false),[-2.4,2.4,-.2,2.2])
+  assert.ok(scope.fitView())
+  assert.deepEqual(scope.viewBounds,[-2.4,2.4,-.30000000000000004,3.3])
+})
+
+test('manual fit restores gated offscreen points in a paused frame, without mutating packets',()=>{
+  globalThis.window={devicePixelRatio:1}
+  const ctx={createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),putImageData(){}}
+  const scope=new Scope({getBoundingClientRect:()=>({width:150,height:80}),getContext:()=>ctx})
+  scope.resize()
+  const data={format:'xy-f32le-link-v1',bounds:[-1,1,0,1],viewport:{span:1,auto:false},
+    begin:0,end:1,reset:true,batches:[{stop:1,paths:[path([2,2,3,3],[0,0])],
+    ranges:[[2,3,2,3,2,3,2,3,100]]}]}
+  scope.update(data)
+  assert.ok(!scope.sum.some(Boolean))
+  assert.ok(scope.fitView())
+  assert.ok(scope.sum.some(Boolean))
+  assert.deepEqual(data.bounds,[-1,1,0,1])
+  scope.update({...data,begin:1,end:2,reset:false,batches:[]})
+  assert.equal(scope.fitView(),false)
+  assert.ok(!scope.sum.some(Boolean))
+})

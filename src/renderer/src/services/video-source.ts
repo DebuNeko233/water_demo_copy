@@ -17,6 +17,7 @@ export interface VideoSourceSettings {
   raw_window_s: number
   recording_start_s: number
   recording_duration_s: number
+  auto_expand: boolean
   scan_min: number
   scan_max: number
   beam_min: number
@@ -37,7 +38,7 @@ export const DEFAULT_VIDEO_SOURCE: VideoSourceSettings = {
   device_rate: 1250000, capture_window_ms: 250, import_window_ms: 250, device_ranges: [8, 8, 8, 8],
   demo_case: 'normal', demo_seed: 42, demo_duration: 6, demo_sample_rate: 20000,
   recording_start_s: 0, recording_duration_s: 0,
-  raw_window_s: .5, scan_min: -3, scan_max: 3, beam_min: -.2, beam_max: 2.2,
+  auto_expand: true, raw_window_s: .5, scan_min: -3, scan_max: 3, beam_min: -.2, beam_max: 2.2,
   scan_channel: 'X1', beam_channel: 'Y1', ttlb_channel: '', raw_id: '', raw_collector: false,
   kind: 'csv',
 }
@@ -69,7 +70,7 @@ export function inspectRecording(adminToken: string, path: string, part?: string
   })
 }
 
-// csvPath 兼容原字段名，接受 CSV、ZWRAW 和录制清单。
+// csvPath 兼容原字段名，接受 CSV、ZWRAW、录制清单和 Zstd 录制包。
 export function saveVideoSource(source: VideoSourceSettings, adminToken: string, csvText?: string, csvPath?: string,
   recordingPart?: string, manualChannels = false): Promise<{ source: VideoSourceSettings; reference_invalidated: boolean }> {
   return window.desktop.backend.request('POST', '/api/video/source/save', {

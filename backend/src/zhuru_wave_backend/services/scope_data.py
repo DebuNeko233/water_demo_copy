@@ -79,6 +79,21 @@ def timed_path(x, y, visible, rate, *, start=0, previous=None, triggers=None,
     return path, b64encode(delta.astype('<u2').tobytes()).decode('ascii'), int(pos[-1])
 
 
+def _extent(x, y, valid):
+    """手动填满保留完整范围。自动扩展去掉每端孤点，统计在显示抽稀之前完成。"""
+    n = int(valid.sum())
+    if n < 8:
+        return []
+    trim = max(1, n // 500)
+    full, stable = [], []
+    for axis in (x, y):
+        values = axis[valid]
+        full.extend((float(values.min()), float(values.max())))
+        values.partition((trim, n-1-trim))
+        stable.extend((float(values[trim]), float(values[-1-trim])))
+    return full + stable + [n]
+
+
 def _bounds(source):
     return [source.scan_min, source.scan_max, source.beam_min, source.beam_max]
 
@@ -131,11 +146,14 @@ class DisplayWindow:
             self.protect_pending = False
         return display
 
-    def _section(self, pipe, lo, hi, budget, bounds):
+    def _section(self, pipe, lo, hi, budget, bounds, analysis):
+        ranges = []
         paths, steps, thinned, seams = [], [], [], []
         for block in pipe.blocks(lo, hi):
             x, y, valid = pipe.gated(block)
-            visible = pipe._visible(x, y, valid)
+            visible = pipe._visible(x, y, valid) if analysis else valid
+            if not analysis and (extent := _extent(x, y, valid)):
+                ranges.append(extent)
             # 文件分段保持连续。采集断点和独立触发边界分别由链接和步长标记。
             cuts = ()
             if self.gaps.size:
@@ -151,7 +169,7 @@ class DisplayWindow:
                 self.join = True
             if len(cuts) and not visible[cuts[-1]:].any():
                 self.join = False
-        return paths, steps, thinned, seams
+        return paths, steps, thinned, seams, ranges
 
     def offline(self, cap, *, analysis=False):
         pipe = cap.pipeline
@@ -176,10 +194,17 @@ class DisplayWindow:
         for a in range(start, hi, step):
             b = min(a+step, hi)
             limit = max(1, round(MAX_POINTS*(b-a)/(hi-start)))
-            paths, steps, thinned, seams = self._section(pipe, a, b, min(limit, 12000), _bounds(cap.source))
+            paths, steps, thinned, seams, ranges = self._section(
+                pipe, a, b, min(limit, 12000), _bounds(cap.source), analysis)
             batches.append(dict(start=a, stop=b, paths=paths, steps=steps, thinned=thinned, seams=seams))
+            if not analysis:
+                batches[-1]['ranges'] = ranges
         self.last = hi
-        return self._publish(packet(cap.source, batches, reset=reset, begin=lo, end=hi, rate=pipe.rate))
+        result = packet(cap.source, batches, reset=reset, begin=lo, end=hi, rate=pipe.rate)
+        if not analysis:
+            seconds = cap.source.import_window_ms / 1000 if cap.source.kind == 'csv' else cap.source.raw_window_s
+            result['viewport'] = dict(auto=cap.source.auto_expand, span=seconds * pipe.rate)
+        return self._publish(result)
 
     def ingest(self, cap):
         chunk = cap.previous
@@ -199,13 +224,15 @@ class DisplayWindow:
         hardware = cap.source.kind == 'hantek'
         thinned, seams = [], []
         path, steps, self.last_point = timed_path(
-            x, y, pipe._visible(x, y, valid), pipe.rate,
+            x, y, valid, pipe.rate,
             start=chunk.start, previous=self.last_point, hardware=hardware, seams=seams,
             join=self.join and not hardware, budget=4096, bounds=_bounds(cap.source), thinned=thinned)
         if not path:
             return
         self.join = True
-        self.pending.append(dict(start=chunk.received, stop=chunk.received, paths=[path], steps=[steps], thinned=thinned, seams=seams))
+        extent = _extent(x, y, valid)
+        self.pending.append(dict(start=chunk.received, stop=chunk.received, paths=[path], steps=[steps],
+                                 thinned=thinned, seams=seams, ranges=[extent] if extent else []))
 
     def live(self, cap, now):
         # 使用接收时间裁剪显示批次，不改变触发、检测或录制数据。
@@ -216,5 +243,6 @@ class DisplayWindow:
         self.pending.clear()
         result = packet(cap.source, items, reset=self.reset, begin=lo, end=now,
                         rate=getattr(cap.pipeline, 'rate', 0), live=True)
+        result['viewport'] = dict(auto=source.auto_expand, span=span)
         self.reset = False
         return self._publish(result)

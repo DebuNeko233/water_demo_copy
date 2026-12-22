@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from zhuru_wave_backend.core.config import data_directory
 from .wave_errors import InvalidFrame
+from .recording_bundle import recording_path as unpack_path
 from .recording_session import RecordingSession, save_recording, discard_recording
 
 
@@ -33,6 +34,7 @@ class VideoSourceSettings(BaseModel):
     raw_window_s: float = Field(default=.5, ge=.02, le=2, allow_inf_nan=False)
     recording_start_s: float = Field(default=0, ge=0, le=86400, allow_inf_nan=False)
     recording_duration_s: float = Field(default=0, ge=0, le=86400, allow_inf_nan=False)
+    auto_expand: bool = True
     scan_min: float = Field(default=-3, ge=-1e6, le=1e6, allow_inf_nan=False)
     scan_max: float = Field(default=3, ge=-1e6, le=1e6, allow_inf_nan=False)
     beam_min: float = Field(default=-.2, ge=-1e6, le=1e6, allow_inf_nan=False)
@@ -95,11 +97,11 @@ class VideoSourceStore:
 
     def save(self, settings: VideoSourceSettings, csv_text: str | None = None, csv_path: str | None = None,
              *, recording_part: str | None = None, manual_channels: bool = False) -> VideoSourceSettings:
-        with self._lock:
-            if csv_text is not None and csv_path is not None:
-                raise ValueError('CSV 内容和文件路径不能同时提供')
-            if csv_path is not None and settings.kind != 'csv':
-                raise ValueError('请先选择导入数据来源')
+        if csv_text is not None and csv_path is not None:
+            raise ValueError('CSV 内容和文件路径不能同时提供')
+        if csv_path is not None and settings.kind != 'csv':
+            raise ValueError('请先选择导入数据来源')
+        with unpack_path(csv_path) as csv_path, self._lock:
             previous_raw_id = self._source.raw_id
             created = None
             recording_copy = None
@@ -129,7 +131,17 @@ class VideoSourceStore:
                                            whole=info['part'] == '*', manual=manual_channels,
                                            manifest_selected=bool(info['parts']))
                             acquisition = {'format': 'zwraw-v1'}
-                            np.savez_compressed(created, collector=True, zwraw=True)
+                            # 仅本程序的连续模拟/普通 CSV 异常片段可沿用连续处理。硬件仍须按触发索引判定。
+                            continuous = False
+                            manifest = recording_copy.with_suffix('.session') / 'metadata.json'
+                            if manifest.is_file():
+                                meta = json.loads(manifest.read_text(encoding='utf-8-sig'))
+                                continuous = (meta.get('incident_version') == 1
+                                              and meta.get('source') in ('live_demo', 'incident')
+                                              and meta.get('continuity') == 'CONTINUOUS'
+                                              and not meta.get('break_offsets')
+                                              and not manifest.with_name('capture_index.bin').exists())
+                            np.savez_compressed(created, collector=not continuous, zwraw=True)
                         else:
                             if csv_path is not None:
                                 from .raw_signal_file import read_signal_file

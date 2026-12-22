@@ -8,11 +8,32 @@ import { REGION_COLORS } from '../utils/waveform-colors.mjs'
 
 const props=defineProps<{display:ScopeDisplay;layout?:WaveLayout|null;bad?:number[];baselineBad?:boolean|null}>()
 const canvas=ref<HTMLCanvasElement>()
+const view=ref<number[]>()
+function fitView(){
+  if(!scope?.fitView())return false
+  view.value=scope.viewBounds
+  return true
+}
+defineExpose({fitView})
+function update(display:ScopeDisplay){
+  scope?.update(display)
+  view.value=scope?.viewBounds
+}
 const boxes=computed(()=>{
   if (!props.layout) return []
   const items=rectangles(props.layout)
   if(props.layout.baseline) items.push({...props.layout.baseline,id:7})
-  return items.map(box=>({...box,color:(box.id===7?props.baselineBad:props.bad?.includes(box.id))
+  // 沿用 XY 投影的 3.75% 横向边距和 5% 纵向边距。只变换矩形，标签保持原字号。
+  let sx=1,sy=1,tx=0,ty=0
+  if(view.value && props.display.format==='xy-f32le-link-v1'){
+    const [l,r,b,t]=props.display.bounds
+    const [x0,x1,y0,y1]=view.value
+    sx=(r-l)/(x1-x0)
+    sy=(t-b)/(y1-y0)
+    tx=props.layout.width*(.0375*(1-sx)+.925*(l-x0)/(x1-x0))
+    ty=props.layout.height*(.95*(1-sy)-.9*(b-y0)/(y1-y0))
+  }
+  return items.map(box=>({...box,x:box.x*sx+tx,y:box.y*sy+ty,width:box.width*sx,height:box.height*sy,color:(box.id===7?props.baselineBad:props.bad?.includes(box.id))
     ?'#ff5568':REGION_COLORS[box.id-1]??'#f6d586'}))
 })
 let scope:Scope|undefined, observer:ResizeObserver|undefined
@@ -20,13 +41,13 @@ function resize(){scope?.resize()}
 onMounted(()=>{
   scope=new Scope(canvas.value!,fitLevel.value)
   resize()
-  scope.update(props.display)
+  update(props.display)
   observer=new ResizeObserver(resize)
   observer.observe(canvas.value!)
   window.addEventListener('resize',resize)
 })
 watch(fitLevel,level=>scope?.setFit(level))
-watch(()=>props.display,d=>scope?.update(d))
+watch(()=>props.display,update)
 onBeforeUnmount(()=>{
   observer?.disconnect()
   window.removeEventListener('resize',resize)

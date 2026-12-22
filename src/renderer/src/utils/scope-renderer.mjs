@@ -1,3 +1,4 @@
+import { ScopeViewport } from './scope-viewport.mjs'
 import { floatingFragments } from './scope-fragments.mjs'
 import { drawArcs, matchArcs } from './scope-arcs.mjs'
 import { Trail, extent, moved } from './scope-trail.mjs'
@@ -130,9 +131,9 @@ export class Scope {
    }
  }
  apply(i,dir) {
-   const {points,link,hidden}=this.history[i]
+   const {points,link,hidden,outside}=this.history[i]
    for(let j=0;j<link.length;j++) {
-     if(hidden?.has(j))continue
+     if(outside?.[j] || hidden?.has(j))continue
      this.edge(i,j,dir)
      this.stamp(points[2*j],points[2*j+1],dir)
    }
@@ -143,7 +144,7 @@ export class Scope {
      const p=this.history[i],indices=masks.get(p)
      if(!indices)continue
      for(const j of indices){
-       if(p.hidden?.has(j))continue
+       if(p.outside?.[j] || p.hidden?.has(j))continue
        this.stamp(p.points[2*j],p.points[2*j+1],dir)
        this.edge(i,j,dir)
        const k=j+1<p.link.length?i:i+1
@@ -170,6 +171,16 @@ export class Scope {
    if (this.fitLevel===level) return
    this.fitLevel=level
    if (!this.data || this.data.format==='time-f32le-v1') return
+   this.reframe(this.data.bounds)
+ }
+ get viewBounds(){return this.viewport?.bounds}
+ fitView(){
+   if(!this.viewport?.fit())return false
+   this.reframe(this.viewport.bounds)
+   return true
+ }
+ reframe(bounds){
+   this.data={...this.data,bounds}
    // Redraw the retained raw samples, including on a paused or frozen frame.
    for (let i=0;i<this.history.length;i++) this.prepare(this.history[i],this.history[i-1])
    this.repaint()
@@ -180,6 +191,19 @@ export class Scope {
    // Decide discontinuities on the original voltages, before smoothing.
    path.bridges=undefined
    traceLinks(path,previous,this.data)
+   if(this.data.viewport){
+     // 保留视野外原值供手动重投影，但不得从遮挡区跨边连线。
+     const [left,right,low,high]=this.data.bounds.map(Math.fround)
+     path.outside=undefined
+     let last=previous?.outside?.at(-1)
+     for(let i=0;i<path.link.length;i++){
+       const x=path.xy[2*i],y=path.xy[2*i+1]
+       const out=x<left||x>right||y<low||y>high
+       if(out)(path.outside??=new Uint8Array(path.link.length))[i]=1
+       if(out||last)path.link[i]=0
+       last=out
+     }
+   }
    path.xy=smoothPath(path.xy,path.link,path.steps,this.data.sample_rate,this.fitLevel)
    if (path.xy!==path.raw.xy) checkFitted(path,previous,this.data.bounds)
  }
@@ -236,6 +260,14 @@ export class Scope {
    }
  }
  update(data) {
+   if(data.viewport){
+     if(!this.viewport || String(this.viewport.original)!==String(data.bounds)){
+       this.viewport=new ScopeViewport(data.bounds)
+     }
+     const bounds=this.viewport.update(data)
+     if(!data.reset && this.data?.viewport && this.data.bounds!==bounds)this.reframe(bounds)
+     data={...data,bounds}
+   }else this.viewport=undefined
    const reset=data.reset || !this.data || this.data.format!==data.format ||
      this.data.sample_rate!==data.sample_rate || this.data.trail_span!==data.trail_span ||
      String(this.data.bounds)!==String(data.bounds) || data.begin<this.data.begin

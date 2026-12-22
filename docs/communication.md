@@ -25,7 +25,7 @@ SCAN/BEAM 通过原有源设置、标定、播放和检测接口接入；扩展�
 | POST /api/users/password | 开发者提交 admin_token 和 password 修改本人密码 |
 | POST /api/users/operations | 设备账号或开发者提交 admin_token、可选 before 和 limit（1 至 100），返回 rows 和 more。记录含 id、at（UTC）、role、username、account_id、action、status |
 | POST /api/incidents/list | 设备账号或开发者提交 admin_token、可选 before 和 limit（1 至 50），按事件 ID 倒序分页 |
-| POST /api/incidents/detail | 同上权限，提交 admin_token、id，返回事件详情和邻近操作，含可选的 display、layout、baseline_bad、reconstructed 与原有 images |
+| POST /api/incidents/detail | 同上权限，提交 admin_token、id，返回事件详情和邻近操作，含可选的 display、layout、baseline_bad、reconstructed |
 | POST /api/incidents/view | 同上权限，提交 admin_token、id，可选 start、count、cursor 和 mode（split 或 xy），仅限该事件的波形 |
 | GET /api/waveform/algorithms | 返回 key、title、requires、default、decision_allowed。配置使用 v5 settings.algorithm_modes，按稳定 ID 选择 decide、observe 或 off。缺省使用目录默认值，未标定第七区的旧配置默认停用基线 |
 | POST /api/waveform/open | 开启检测用 detecting=true、start_time_s=0。三个角色均可启动检测。只预览或指定非零起点需开发者 admin_token |
@@ -176,7 +176,9 @@ Vue 组件
 
 主监控的打开、跳转和下一帧响应在 XY 显示包中增加可选布尔字段 `display.protect_crossings`。例如 `"protect_crossings": true` 表示该包覆盖的结果中有 NG 或内部交叉命中，画布应保留完整实测轨迹。观察模式也生效。批量回放和实时队列在发送前合并保护标记，发送后清除。缺省时按显示点检查交叉，旧客户端可以忽略此字段。接口路径、权限和检测结果结构不变。
 
-见[传输格式与跨批次连线](scope-data.md)。XY 的首个链接标记可指向前一批末点，可选的 display.sample_rate 与 batches[].steps 提供原始采样时间，步长 0 强制断开。batches[].thinned 与 paths 逐条对应，标明显示抽稀。可选 batches[].seams 是与 paths 对齐的二维整数数组，每个索引指向触发交界右端点。步长仍为 0，原始折线始终断开，渲染器可另画候选弧线。字段缺失时不推算。可选的 display.trail_span 与 begin 同单位，缺省不额外保留余辉。时域数据按采样时间连线并用 cuts 标记实际缺口。主监控、标定、回放和异常详情均使用 display 字段。异常详情的 reconstructed 为真时，数据来自归档判定窗。缺少可绘制样点时 display 为空，可直接读取 images。异常 XY 设置 protect_crossings，分轨游标仍按全量样点定位。旧水流、工位和视频打开接口已移除。
+主监控 XY 包提供 `display.viewport`，其中 `auto` 对应来源设置 `auto_expand`（默认开启），`span` 与 begin、end 同单位。各批次 `ranges` 的每行依次为 SCAN 和 BEAM 的最小值、最大值，剔除极端值后的四个同序边界，以及有效样点数。门控后超出初始范围的点也会传输，客户端按当前视野裁剪。标定、历史快照和独立回放不使用该扩展。
+
+见[传输格式与跨批次连线](scope-data.md)。XY 的首个链接标记可指向前一批末点，可选的 display.sample_rate 与 batches[].steps 提供原始采样时间，步长 0 强制断开。batches[].thinned 与 paths 逐条对应，标明显示抽稀。可选 batches[].seams 是与 paths 对齐的二维整数数组，每个索引指向触发交界右端点。步长仍为 0，原始折线始终断开，渲染器可另画候选弧线。字段缺失时不推算。可选的 display.trail_span 与 begin 同单位，缺省不额外保留余辉。时域数据按采样时间连线并用 cuts 标记实际缺口。主监控、标定、回放和异常详情均使用 display 字段。异常详情的 reconstructed 为真时，数据来自归档判定窗。缺少可绘制样点时 display 为空。详情接口不返回 images。异常 XY 设置 protect_crossings，分轨游标仍按全量样点定位。旧水流、工位和视频打开接口已移除。
 
 ## 检测配置版本
 
@@ -205,6 +207,7 @@ V5 默认由 `settings.raw_check.mode = "decide"` 决定总状态和异常事件
 
 管理员在数据来源中选择本机录制文件。沿用 `getPathForFile` 和受限 HTTP 桥，只传路径与所选分段名。
 
+- `/api/video/source/recording-info` 的 path、`/api/video/source/save` 的 csv_path 和 `/api/recordings/open` 的 selected 支持 .zst、.zstd、.tzst。可直接选 `event.tar.zst` 或单个 `part_0001.zwraw.zst`。压缩文件与解压后数据各限 1 GiB。tar 仅接受根目录白名单普通文件，拒绝链接、重复名称和路径跳转。预览和保存完成后清理临时文件，独立回放在句柄淘汰或退出时清理。
 - POST `/api/video/source/recording-info` 接收 `{admin_token, path, part?, manual_channels?}`。选择 `metadata.json` 或其任一成员文件时默认预览整次录制。指定 `part` 为清单内的文件名可预览单段。无清单的独立 ZWRAW 文件只预览该文件。返回 `parts`、`part`、`channels`、`rate_hz`、`duration_s`、`mapping` 和 `ranges`。无可靠自动映射时 `mapping` 为 null，冲突返回 422。单段预览只读 JSON 和文件头。整次录制还会核对所有分段与可选的采集索引。
 - POST `/api/video/source/save` 保留 `source.kind="csv"` 和 `csv_path`，增加 `recording_part` 和 `manual_channels`。保存时重新解析映射。显式设置的坐标范围优先，未提供的轴采用元数据建议范围。手动匹配时使用 `source` 中的通道，跳过自动通道匹配。使用有效清单时始终验证所选范围的分段和头部。
 - JSON 单文件最多 2 MiB。清单分段只接受同目录中由 `part_`、数字和 `.zwraw` 构成的文件名，拒绝重复项、路径跳转和链接。验证采样率、通道掩码、首采样索引和帧数。三路映射成功不代表跨触发窗口的连续性已验证。

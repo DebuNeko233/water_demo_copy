@@ -67,6 +67,7 @@ async def lifespan(app: FastAPI):
         await run_in_threadpool(app.state.recorder.shutdown)
         app.state.wave_stream.close()
         await run_in_threadpool(app.state.incidents.shutdown)
+        await run_in_threadpool(app.state.playback.close)
         await app.state.jobs.close()
         await app.state.events.close()
         logger.info("FastAPI is shutting down")

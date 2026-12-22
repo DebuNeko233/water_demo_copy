@@ -188,7 +188,7 @@ export function matchArcs(paths) {
     for(const i of p.seams??[]){
       if(!Number.isInteger(i) || i<0 || i>=p.link.length || p.link[i] || p.steps?.[i]!==0) continue
       const prev=i?p:paths[k-1]
-      if(!prev) continue
+      if(!prev || p.outside?.[i] || prev.outside?.[i?i-1:prev.link.length-1]) continue
       seams.push({prev,j:i?i-1:prev.link.length-1,p,i})
     }
   }

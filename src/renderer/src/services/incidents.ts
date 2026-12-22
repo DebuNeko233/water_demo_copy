@@ -23,7 +23,6 @@ export interface IncidentDetail extends Incident {
   time_s: number
   abnormal_s: number
   baseline_pixels: number|null
-  images: { original?: string; annotated?: string }
   display?: XYDisplay|null
   reconstructed?: boolean
   layout?: WaveLayout|null

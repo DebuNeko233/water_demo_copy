@@ -6,6 +6,7 @@ import numpy as np
 
 from .display_sampling import legacy_stride
 from .incident_store import now
+from .live_wave_capture import VOLTS
 from .sample_check.clipped import SIDE_QUALITIES
 from .scope_data import snapshot_data
 
@@ -97,8 +98,10 @@ class IncidentCapture:
             self.store.submit_followup(self.store.save_wave, uid, {'truncated': True}, None)
             return
         values = np.empty((stop - first, 3), dtype='<f8')
-        gate = np.empty(stop-first, dtype=bool) if pipe.ttl is not None else None
-        cuts = set(getattr(pipe.recording, 'break_offsets', ()))
+        ttl = np.empty(stop-first, dtype="<f4") if pipe.ttl is not None else None
+        gaps = set(getattr(pipe.recording, 'break_offsets', ()))
+        cuts = gaps.copy()
+        triggers = {}
         stride = 0 if live else legacy_stride(pipe.recording)
         if stride:
             cuts.update(range((first//stride + 1)*stride, stop, stride))
@@ -114,18 +117,27 @@ class IncidentCapture:
             rows = block.samples[pos - block.start:end - block.start]
             if live:
                 cuts.add(block.start)
+                triggers[block.start] = (len(block.samples), int(block.host_ms))
             elif block.triggers is not None:
                 cuts.update(map(int, block.triggers[:, 0]))
-            if gate is not None:
-                gate[pos-first:end-first] = rows[:, pipe.ttl] < .2
+                for start, count, stamp in block.triggers:
+                    triggers[int(start)] = (int(count), int(stamp))
+            if ttl is not None:
+                ttl[pos-first:end-first] = rows[:, pipe.ttl]
             for k, column in enumerate(pipe.columns, 1):
                 values[pos - first:end - first, k] = rows[:, column]
             pos = end
         values[:pos-first, 0] = np.arange(first, pos) / pipe.rate
         meta = dict(first=first, rate=pipe.rate, geometry=[lo, hi], truncated=first != lo or pos != hi)
         meta['cuts'] = sorted(i-first for i in cuts if first < i < pos)
+        meta['breaks'] = sorted(i-first for i in gaps if first < i < pos)
+        index = []
+        for start, (count, stamp) in sorted(triggers.items()):
+            a, b = max(first, start), min(pos, start+count)
+            if a < b:
+                index.append((a-first, b-a, stamp))
         self.store.submit_followup(self.store.save_wave, uid, meta, values[:pos-first] if pos > first else None,
-                                   gate[:pos-first] if gate is not None else None)
+                                   ttl[:pos-first] if ttl is not None else None, index)
 
     def _signal(self, uid, cap, live, raw):
         summary = cap.summary
@@ -133,7 +145,7 @@ class IncidentCapture:
         hi = lo+int(summary['geometry_samples'])
         if raw:
             lo, hi = raw['first_sample'], raw['end_sample']
-        if cap.pipeline.recording is not None and cap.continuity_unverified:
+        if cap.pipeline.recording is not None and (not live or cap.continuity_unverified):
             self._trigger_wave(uid, cap, live, lo, hi)
             return
         rate = float(cap.pipeline.rate)
@@ -153,7 +165,7 @@ class IncidentCapture:
                     truncated=first>lo-pad or stop<hi+pad)
         self.store.submit_followup(self.store.save_wave, uid, meta, values)
 
-    def observe(self, source, cap, detector, result, frame, live):
+    def observe(self, source, cap, detector, result, live):
         if not self.store.enabled or not self.store.worker:
             return
         try:
@@ -180,21 +192,31 @@ class IncidentCapture:
             if self.in_ng:
                 return
             self.in_ng = True
-            # 批处理的中间帧可能只投影了掩码，必须在推进到下一帧前还原。
-            image = cap.preview() if frame is None else frame.copy()
             self.started = self.last
             projection = None
             display = None
             if result.get('signal'):
                 projection = {k:getattr(cap.source, k) for k in (
                     'scan_min','scan_max','beam_min','beam_max','raw_window_s')}
+                pipe = cap.pipeline
+                if pipe.recording is not None and (not live or cap.continuity_unverified):
+                    projection.update(scan_channel=cap.source.scan_channel, beam_channel=cap.source.beam_channel,
+                                      ttlb_channel=cap.source.ttlb_channel)
+                    metadata = pipe.recording.metadata
+                    if not live and metadata.get('continuity') == 'UNVERIFIED_vendor_normal_trigger_windows_may_have_gaps':
+                        projection['continuity'] = metadata['continuity']
+                    projection['origin'] = 'hantek_sdk_direct_normal' if live else metadata.get('source', 'incident')
+                    projection['volts_per_div'] = ([VOLTS[n] for n in cap.source.device_ranges] if live
+                                                   else metadata.get('hardware_volts_per_div'))
+                elif source in ('demo','live_demo'):
+                    projection['origin'] = 'live_demo'
                 # 判定窗可能早于首个 NG 帧。趁当前投影尚未推进，取与标定预览相同的独立快照。
                 try:
                     display = snapshot_data(cap)
                     display['protect_crossings'] = True
                 except Exception:
                     self.store.failure()
-            self.active = self.store.begin(source, detector, result, image, self.actor, projection, display)
+            self.active = self.store.begin(source, detector, result, self.actor, projection, display)
             if self.active and result.get('signal'):
                 try:
                     self._signal(self.active, cap, live, raw)
