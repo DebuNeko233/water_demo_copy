@@ -5,7 +5,9 @@
 
 ## Active task
 
-2026-12-22 [Windows 构建加固](getting-started.md#正式版校验)。默认 `pnpm build` 编译后端、混淆两个 Electron 入口、清理并核验发行包，失败即停止。`pnpm build:plain` 保留内部对照路径。未改业务代码。Linux 原生编译验证了 63 个生产模块、21 项规则和 102 个窗口。Windows x64 交叉打包已核验 EXE 与 ASAR，尚需 Windows 完整构建及现场硬件验收。
+2026-12-22 [Windows 构建加固](getting-started.md#正式版校验)。默认 `pnpm build` 编译后端、混淆两个 Electron 入口、清理并核验发行包，失败即停止。`pnpm build:plain` 保留内部对照路径。未改业务代码。[Windows x64 验证记录](https://github.com/DebuNeko233/water_demo_copy/actions/runs/51016491284)对应 9173378。MSVC 编译 63 个生产模块，21 项规则、102 个模拟窗口在编译前、编译后和打包后结果一致。五项安全开关、28 个 ASAR 文件、打包版启动与退出验证均通过。未连接采集硬件。
+
+Windows 全量回归仍有 3 项失败，未放行发布。硬件归档测试及 200、250 ms 两个稀疏窗口测试在连续帧时间戳相同时触发 InvalidFrame。Linux 将单调时钟量化到 1/64 秒可复现这三项，正常时钟下 415 项通过、3 项跳过。业务层时间戳处理留待单独修复。
 
 2026-12-22 [异常记录](incidents-accounts.md)的标注图与原图共用 WaveScope，新增首个 NG 帧的数值快照，旧档可按判定窗重绘。同步 XY 支持分段平滑和交叉保护。实测 112242 的 28 个 NG 窗口（含 4 个交叉命中）及 110942 的 8 个交叉观察窗口。后者仅在测试时触发归档。同窗同尺寸下，36 个窗口的波形像素和拟合弧线均与主渲染器一致。待 Windows 实机验收。
 

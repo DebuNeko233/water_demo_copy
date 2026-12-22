@@ -111,6 +111,8 @@ pnpm build
 Python 测试、TypeScript、构建、打包的 Python 通信测试、打包的 Electron
 通信和菜单测试、强制结束 Electron 后 Python 清理测试。
 
+在 `refactor/waveform-data-pipeline` 分支上，可在提交说明中加入 `[build-check]` 触发 Windows 验证。该分支验证不上传软件包。主分支和拉取请求仍需完整回归通过后才上传。
+
 ## 5. 切换 Python 版本
 
 先关闭单独运行的 Python 开发终端，再执行：
