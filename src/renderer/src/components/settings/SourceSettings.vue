@@ -65,9 +65,14 @@ const rates = [50000,125000,250000,500000,1250000,2500000,5000000,12500000]
   <section v-else>
     <template v-if="kind==='hantek'">
       <h3>HT6004BX <small class="warn">独立触发连续性未验证</small></h3>
-      <label>采样档位 (Sa/s)<select v-model.number="source.device_rate">
-        <option v-for="rate in rates" :key="rate" :value="rate">{{rate.toLocaleString()}}</option>
-      </select></label>
+      <div class="form-grid two">
+        <label>采样档位 (Sa/s)<select v-model.number="source.device_rate">
+          <option v-for="rate in rates" :key="rate" :value="rate">{{rate.toLocaleString()}}</option>
+        </select></label>
+        <label title="主画面叠加轨迹的时长，数值越小，波形越稀疏">采集窗口 (ms)
+          <input v-model.number="source.capture_window_ms" type="number" min="20" max="2000" step="1"/>
+        </label>
+      </div>
     </template>
     <template v-else>
       <label class="file-pick" title="选择 metadata.json 或任一分段，默认打开整次录制">

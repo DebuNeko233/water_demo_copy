@@ -7,6 +7,7 @@ export type VideoSourceKind = 'demo' | 'csv' | 'live_demo' | 'hantek'
 export interface VideoSourceSettings {
   kind: VideoSourceKind
   device_rate: number
+  capture_window_ms: number
   device_ranges: [number, number, number, number]
   demo_case: string
   demo_seed: number
@@ -32,7 +33,7 @@ export interface VideoSourceStatus {
 }
 
 export const DEFAULT_VIDEO_SOURCE: VideoSourceSettings = {
-  device_rate: 1250000, device_ranges: [8, 8, 8, 8],
+  device_rate: 1250000, capture_window_ms: 250, device_ranges: [8, 8, 8, 8],
   demo_case: 'normal', demo_seed: 42, demo_duration: 6, demo_sample_rate: 20000,
   recording_start_s: 0, recording_duration_s: 0,
   raw_window_s: .5, scan_min: -3, scan_max: 3, beam_min: -.2, beam_max: 2.2,

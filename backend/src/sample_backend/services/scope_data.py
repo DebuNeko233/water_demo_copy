@@ -201,7 +201,10 @@ class DisplayWindow:
         self.pending.append(dict(start=chunk.received, stop=chunk.received, paths=[path], steps=[steps], thinned=thinned, seams=seams))
 
     def live(self, cap, now):
-        lo = now - cap.source.raw_window_s
+        # 使用接收时间裁剪显示批次，不改变触发、检测或录制数据。
+        source = cap.source
+        span = source.capture_window_ms / 1000 if source.kind == 'hantek' else source.raw_window_s
+        lo = now - span
         items = [b for b in self.pending if b['stop'] >= lo]
         self.pending.clear()
         result = packet(cap.source, items, reset=self.reset, begin=lo, end=now,

@@ -236,3 +236,35 @@ def test_display_protects_any_crossing_or_ng_until_delivery(result):
     cap.previous = None
     view.ingest(cap)
     assert 'protect_crossings' not in view.live(cap, 4)
+
+
+def test_capture_window_is_independent_of_saved_file_window(tmp_path):
+    path = tmp_path / 'source.json'
+    path.write_text(json.dumps({'kind': 'hantek', 'raw_window_s': .04}))
+    store = VideoSourceStore(path)
+    assert store.current().capture_window_ms == 250
+    store.save(store.current().model_copy(update={'capture_window_ms': 375}))
+    restored = VideoSourceStore(path).current()
+    assert restored.capture_window_ms == 375
+    assert restored.raw_window_s == .04
+
+
+@pytest.mark.parametrize('kind,window_ms,span,count', [
+    ('hantek', 20, .02, 1), ('hantek', 250, .25, 3), ('hantek', 500, .5, 4),
+    ('hantek', 2000, 2., 5), ('live_demo', 250, .04, 1),
+])
+def test_capture_window_only_crops_live_hardware_display(kind, window_ms, span, count):
+    source = VideoSourceSettings(kind=kind, raw_window_s=.04, capture_window_ms=window_ms)
+    pipe = SimpleNamespace(rate=1250000, columns=(0, 1), ttl=None, _visible=lambda x, y, valid: valid)
+    cap = SimpleNamespace(quality='', pipeline=pipe, source=source)
+    view = DisplayWindow()
+    times = [1.1, 1.6, 1.8, 1.9, 1.99]
+    for i, received in enumerate(times):
+        cap.previous = SimpleNamespace(received=received, start=i*2, samples=np.array([[0., 1.], [1., 2.]]))
+        view.ingest(cap)
+    packet = view.live(cap, 2.)
+    assert packet['end'] - packet['begin'] == pytest.approx(span)
+    assert [b['stop'] for b in packet['batches']] == times[-count:]
+    assert packet['trail_span'] == .15
+    assert packet['sample_rate'] == 1250000
+    assert source.raw_window_s == .04

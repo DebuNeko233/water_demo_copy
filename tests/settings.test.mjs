@@ -61,3 +61,16 @@ test('both contour and legacy entropy profiles retain valid settings', () => {
   assert.match(detectorProblem({...base,baseline_min_pixels:1.2}),/区域 7/)
   assert.match(detectorProblem({...base,ng_hold_s:''}),/确认/)
 })
+
+test('hardware capture window uses whole milliseconds and stays independent across source changes', () => {
+  assert.equal(saved.capture_window_ms, 250)
+  const hw = { ...saved, kind:'hantek', capture_window_ms:375, raw_window_s:.04 }
+  const value = sourceForSave(saved,hw)
+  assert.equal(value.capture_window_ms,375)
+  assert.equal(value.raw_window_s,saved.raw_window_s)
+  for (const n of [20,250,375,2000]) assert.equal(problem({...hw,capture_window_ms:n}),'')
+  for (const n of [19,2001,250.1,'',null]) assert.match(problem({...hw,capture_window_ms:n}),/采集窗口/)
+  const demo = sourceForSave(value,{...hw,kind:'demo',capture_window_ms:''})
+  assert.equal(demo.capture_window_ms,375)
+  assert.equal(demo.raw_window_s,.04)
+})

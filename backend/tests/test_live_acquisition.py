@@ -393,3 +393,18 @@ def test_live_clock_does_not_count_burst_as_alarm_duration(monkeypatch):
     with pytest.raises(InvalidFrame):
         stream._live_frame_time(10.125)
     assert stream._live_frame_time(11.) == 1.
+
+
+def test_capture_window_save_keeps_calibration_and_rejects_invalid_values():
+    with TestClient(create_app()) as client:
+        dev, post = configure(client, 'hantek')
+        source = post('video/source/config', admin_token=dev)
+        assert source['capture_window_ms'] == 250
+        source['capture_window_ms'] = 120
+        saved = post('video/source/save', admin_token=dev, source=source)
+        assert not saved['reference_invalidated']
+        assert saved['source']['raw_window_s'] == .08
+        for value in (19, 2001, 250.5, '', None, True):
+            bad = dict(source, capture_window_ms=value)
+            assert client.post('/api/video/source/save', json=dict(admin_token=dev, source=bad)).status_code == 422
+        assert post('video/source/config', admin_token=dev) == source
