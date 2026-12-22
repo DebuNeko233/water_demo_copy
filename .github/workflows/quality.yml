@@ -25,7 +25,6 @@ jobs:
       - run: corepack enable
       - run: pnpm install --no-lockfile
       - run: uv sync --project backend --group dev
-      - run: uv run --project backend pytest -q
       - run: pnpm test:scripts
       - name: Verify automatic uv download with no global uv
         run: node --test scripts/tests/uv-bootstrap.test.mjs
@@ -68,6 +67,8 @@ jobs:
           Remove-Item -LiteralPath (Join-Path $site 'sample_backend/__pycache__') -Recurse -Force -ErrorAction SilentlyContinue
           & $python -IB scripts/lib/compile-backend.py audit $site
           if ($LASTEXITCODE -ne 0) { throw "Unexpected files in compiled backend" }
+      # 先获得独立的打包验证结果；全部源码回归仍是上传的必要条件。
+      - run: uv run --project backend pytest -q
       - name: Upload portable Windows application
         if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4

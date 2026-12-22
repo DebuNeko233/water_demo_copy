@@ -61,6 +61,8 @@ def verify_report(report, expected):
 
 
 def audit_package(site):
+    # Windows 临时目录可能使用 RUNNER~1 等短路径。先统一父路径，再检查包本身的链接。
+    site = site.resolve(strict=True)
     package = site / PACKAGE
     binaries = [site / (PACKAGE + suffix) for suffix in EXTENSION_SUFFIXES]
     binary, = [f for f in binaries if f.is_file()]
@@ -132,4 +134,4 @@ def compile_backend(site):
 
 if __name__ == '__main__':
     action, directory = sys.argv[1:]
-    {'compile': compile_backend, 'audit': audit_package}[action](Path(directory).resolve(strict=True))
+    {'compile': compile_backend, 'audit': audit_package}[action](Path(directory))

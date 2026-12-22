@@ -37,16 +37,19 @@ class PackageTests(unittest.TestCase):
         (self.package / '__main__.py').write_bytes(helpers['LAUNCHER'])
         audit = helpers['audit_package']
         audit(self.site)
+        audit(self.package / '..')
         for name in ['development.py', 'services/rule.pyc', 'backup.zip', 'services/other.dll']:
             with self.subTest(name=name):
                 leak = self.package / name
                 leak.touch()
                 with self.assertRaises(RuntimeError):
                     audit(self.site)
+        audit(self.package / '..')
                 leak.unlink()
         (self.package / '__main__.py').write_bytes(b'pass')
         with self.assertRaisesRegex(RuntimeError, 'launcher'):
             audit(self.site)
+        audit(self.package / '..')
 
     def test_compiler_report_must_cover_exactly_the_production_modules(self):
         for name in ['__init__.py', '__main__.py', 'development.py']:
