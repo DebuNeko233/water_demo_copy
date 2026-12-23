@@ -18,7 +18,7 @@ from loguru import logger
 import numpy as np
 
 from .scope_render import render
-from .incident_replay import pack_replay, unpack_replay
+from . import replay_storage
 from .wave_storage import output_folder
 from .recording_bundle import MAX_ARCHIVE, pack_event, read_event
 
@@ -100,6 +100,7 @@ class IncidentStore:
         self.worker = None
         self.snapshots = {}
         self.replaying = set()
+        self.shared = replay_storage.ReplayStorage(self)
         self.compressors = ThreadPoolExecutor(max_workers=2, thread_name_prefix='incident-zstd')
         self.slots = BoundedSemaphore(2)
         try:
@@ -110,10 +111,12 @@ class IncidentStore:
                     source TEXT NOT NULL, outcome TEXT NOT NULL DEFAULT 'active',
                     ended TEXT, duration REAL, evidence TEXT NOT NULL DEFAULT 'writing',
                     info TEXT NOT NULL, assets TEXT NOT NULL DEFAULT '{}')''')
+                replay_storage.initialize(db)
                 # 启动后没有可继续的旧会话，不能把进程中断推断为恢复正常。
                 db.execute("UPDATE incidents SET outcome='interrupted' WHERE outcome='active'")
                 db.execute("UPDATE incidents SET evidence='partial' WHERE evidence='writing'")
             if enabled:
+                self.shared.collect()
                 self.worker = Thread(target=self._run, name='incident-writer', daemon=True)
                 self.worker.start()
         except (OSError, sqlite3.Error):
@@ -148,7 +151,7 @@ class IncidentStore:
     def _run(self):
         while True:
             job = self.jobs.get()
-            if job is not None and job[0] in (self.save_wave, self.save_replay):
+            if job is not None and job[0] in (self.save_wave, self.save_replays):
                 # 只在归档调度线程等空位。最多两个包同时压缩，队列 join 包含写盘和索引提交。
                 self.slots.acquire()
                 try:
@@ -266,29 +269,24 @@ class IncidentStore:
             db.execute('UPDATE incidents SET info=?,assets=json_patch(assets,?),evidence=? WHERE uid=?',
                        (encode(info), encode(assets), state, uid))
 
-    def queue_replay(self, uid, anchor, frames):
-        if len(frames) > 1:
-            # 保留已接受事件的同步采样和结束状态所需的队列位置。
-            if (self.jobs.qsize() + self.reserved < self.jobs.maxsize
-                    and self._submit(self.save_replay, uid, anchor, frames)):
-                return
-            self.failure()
-        self.replaying.discard(uid)
+    def queue_replays(self, clips):
+        # 保留已接受事件的同步采样和结束状态所需的队列位置。
+        if (self.jobs.qsize() + self.reserved < self.jobs.maxsize
+                and self._submit(self.save_replays, clips)):
+            return
+        self.failure()
+        self.replaying.difference_update(uid for uid, _, _ in clips)
 
-    def save_replay(self, uid, anchor, frames):
-        try:
-            with self.connection() as db:
-                row = db.execute('SELECT assets FROM incidents WHERE uid=?', (uid,)).fetchone()
-            if row is None:
-                return
-            location = json.loads(row['assets']).get('location')
-            payload = pack_replay(anchor, frames, encode)
-            spec = self._write(uid, 'replay.zst', payload, location)
-            with self.connection() as db:
-                db.execute('UPDATE incidents SET assets=json_patch(assets,?) WHERE uid=?',
-                           (encode({'replay.zst': spec}), uid))
-        finally:
-            self.replaying.discard(uid)
+    def save_replays(self, clips):
+        for uid, anchor, frames in clips:
+            try:
+                if len(frames) > 1:
+                    self.shared.save(uid, anchor, frames, encode)
+            except Exception:
+                # 单条失败不阻断本批剩余事件，未提交的块会在下次写入时重新生成。
+                self.failure()
+            finally:
+                self.replaying.discard(uid)
 
     def replay(self, event_id):
         with self.connection() as db:
@@ -298,7 +296,7 @@ class IncidentStore:
         spec = json.loads(row['assets']).get('replay.zst')
         if not spec:
             return b'{"pending":true}' if row['uid'] in self.replaying else b'{"pending":false}'
-        return unpack_replay(self._read(row, 'replay.zst', spec))
+        return self.shared.read(row, spec)
 
     def finish(self, uid, outcome, ended, duration):
         with self.connection() as db:

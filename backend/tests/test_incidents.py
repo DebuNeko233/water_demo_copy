@@ -395,14 +395,18 @@ def test_replay_stops_at_seek_and_keeps_first_display(root):
 
 
 def test_replay_bounds_overlapping_events_and_deduplicates():
-    from zhuru_wave_backend.services.incident_replay import ReplayBuffer, pack_replay, unpack_replay
+    from zhuru_wave_backend.services.incident_replay import ReplayBuffer, split_replay
     clips = {}
 
     def save(uid, anchor, frames):
-        payload = pack_replay(anchor, frames, json.dumps)
-        clips[uid] = json.loads(unpack_replay(payload))
+        timeline, batches = split_replay(anchor, frames)
+        clips[uid] = dict(timeline, batches=[b.data for b in batches])
 
-    buffer = ReplayBuffer(SimpleNamespace(queue_replay=save))
+    def submit(clips):
+        for clip in clips:
+            save(*clip)
+
+    buffer = ReplayBuffer(SimpleNamespace(queue_replays=submit))
     batch = dict(paths=['A'*12])
     for i in range(270):
         trigger = {120:'a', 150:'b'}.get(i)

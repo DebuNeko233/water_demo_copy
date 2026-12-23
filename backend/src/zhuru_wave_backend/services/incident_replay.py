@@ -1,5 +1,6 @@
 """异常前后各三秒的显示轨迹。会话锁内只保留已有显示块的引用。"""
 from collections import deque
+from dataclasses import dataclass, field
 
 import zstandard as zstd
 
@@ -13,6 +14,15 @@ MAX_FRAMES = 240
 MAX_POINTS = 3_500_000
 
 
+@dataclass(eq=False)
+class DisplayBatch:
+    # 同一显示块只在当前会话的相邻窗口间复用，不用时间戳猜测两个样点是否相同。
+    data: dict
+    users: int = 0
+    # 仅由归档线程在回放写锁内访问。切换数据目录后各目录独立可读。
+    stored: dict = field(default_factory=dict)
+
+
 class ReplayBuffer:
     def __init__(self, store):
         self.store = store
@@ -23,20 +33,23 @@ class ReplayBuffer:
 
     def _drop(self):
         for batch in self.frames.popleft()['display']['batches']:
-            key = id(batch)
-            self.refs[key] -= 1
-            if not self.refs[key]:
-                del self.refs[key]
-                self.points -= sum(map(len, batch['paths'])) // 12
+            batch.users -= 1
+            if not batch.users:
+                del self.refs[id(batch.data)]
+                self.points -= sum(map(len, batch.data['paths'])) // 12
 
-    def _flush(self):
-        uid, anchor = self.pending.popleft()
-        frames = [f for f in self.frames if -SECONDS-PRE_ROLL-EPS <= f['time'] - anchor <= SECONDS+EPS]
-        self.store.queue_replay(uid, anchor, frames)
+    def _flush(self, count=1):
+        jobs = []
+        for _ in range(count):
+            uid, anchor = self.pending.popleft()
+            frames = [f for f in self.frames if -SECONDS-PRE_ROLL-EPS <= f['time'] - anchor <= SECONDS+EPS]
+            jobs.append((uid, anchor, frames))
+        self.store.queue_replays(jobs)
 
     def reset(self):
-        while self.pending:
-            self._flush()
+        # 文件结尾或停检时，多条相邻事件同时收尾，只占一个后台队列位置。
+        if self.pending:
+            self._flush(len(self.pending))
         self.frames.clear()
         self.refs.clear()
         self.points = 0
@@ -56,11 +69,16 @@ class ReplayBuffer:
         start = (self.pending[0][1] if self.pending else t) - SECONDS - PRE_ROLL - EPS
         while self.frames and self.frames[0]['time'] < start:
             self._drop()
+        batches = []
         for batch in display['batches']:
             key = id(batch)
             if key not in self.refs:
                 self.points += sum(map(len, batch['paths'])) // 12
-            self.refs[key] = self.refs.get(key, 0) + 1
+                self.refs[key] = DisplayBatch(batch)
+            ref = self.refs[key]
+            ref.users += 1
+            batches.append(ref)
+        display = dict(display, batches=batches)
         self.frames.append(dict(time=t, trigger=bool(uid), frame=result['frame_index'], ng=result['status'] == 'NG',
                                 layout=result.get('active_layout') or layout, regions=result['bad_regions'],
                                 baseline_bad=result.get('baseline_bad'), display=display))
@@ -73,20 +91,22 @@ class ReplayBuffer:
             self._drop()
 
 
-def pack_replay(anchor, frames, encode):
+def split_replay(anchor, frames):
     batches, lookup, timeline = [], {}, []
     for frame in frames:
         header = frame['display'].copy()
         indices = []
         for batch in header.pop('batches'):
-            key = id(batch)
-            if key not in lookup:
-                lookup[key] = len(batches)
+            if batch not in lookup:
+                lookup[batch] = len(batches)
                 batches.append(batch)
-            indices.append(lookup[key])
+            indices.append(lookup[batch])
         timeline.append(dict(frame, time=round(frame['time'] - anchor, 8), display=header, indices=indices))
     first = next(i for i, frame in enumerate(timeline) if frame['time'] >= -SECONDS-EPS)
-    data = encode(dict(frames=timeline[first:], warmup=timeline[:first], batches=batches)).encode()
+    return dict(frames=timeline[first:], warmup=timeline[:first]), batches
+
+
+def compress(data):
     if len(data) > MAX_ARCHIVE:
         raise ValueError('回放超出大小上限')
     return zstd.ZstdCompressor(level=3, threads=0, write_checksum=True).compress(data)
