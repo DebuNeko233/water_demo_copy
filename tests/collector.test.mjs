@@ -64,7 +64,7 @@ test('shared preview preserves remapping, low TTL threshold, delayed gates and b
 })
 
 import { createRequire } from 'node:module'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { EventEmitter, once } from 'node:events'
@@ -89,12 +89,24 @@ test('developer IPC uses the native mock, blocks a second device owner and can r
     const main={}
     new Function('exports','require',compiled)(main,key=>modules[key]??require(key))
     const sender={isDestroyed:()=>false,webContents:{send:(_,data)=>events.emit('native:'+data.type,data)}}
-    main.registerCollector(()=>sender,e=>assert.equal(e,sender),async token=>assert.equal(token,'dev'),async()=>true)
+    const storage={directory:temp,custom:false,available:true,invalid:false}
+    main.registerCollector(()=>sender,e=>assert.equal(e,sender),async token=>assert.equal(token,'dev'),async()=>true,
+      async token=>{assert.equal(token,'dev');return storage})
     t.after(async()=>{await main.stopCollector();rmSync(temp,{recursive:true,force:true})})
     const call=(key,...args)=>commands.get('collector:'+key)(sender,'dev',...args)
     await assert.rejects(commands.get('collector:status')(sender,''))
     await assert.rejects(commands.get('collector:status')({},'dev'))
-    const {defaultOutput:output}=await call('status')
+    const defaults=await call('status')
+    assert.equal(defaults.defaultOutput,path.join(temp,'ZhuruWaveRecordings'))
+    assert.equal(defaults.defaultExport,defaults.defaultOutput)
+    storage.custom=true
+    storage.available=false
+    assert.equal((await call('status')).defaultOutput,'')
+    storage.available=true
+    mkdirSync(path.join(temp,'recordings','exports'),{recursive:true})
+    const {defaultOutput:output,defaultExport}=await call('status')
+    assert.equal(output,path.join(temp,'recordings'))
+    assert.equal(defaultExport,path.join(output,'exports'))
     const cfg={source:'mock',mask:7,rate:20000,names:['SCAN','BEAM','TTLB','Y2'],unit:'V',
       output,segmentSeconds:1,segmentMb:1,injector:{...injectorDefaults,ttlMode:'active_low',ttlThresholdV:.2}}
     await assert.rejects(call('record',{...cfg,source:'hantek'}),/监控正在使用/)
@@ -114,7 +126,7 @@ test('developer IPC uses the native mock, blocks a second device owner and can r
     assert.ok(existsSync(path.join(folder,'metadata.json')))
     assert.ok(existsSync(path.join(folder,'crt_display_settings.json')))
     assert.equal((await call('replay',{input:folder,ttlChannel:2,ttlDelaySamples:0,injector:cfg.injector})).complete,true)
-    const result=await call('export',{input:folder,output,unit:'mV',mask:3,start:0,count:256,pointsPerFile:256})
+    const result=await call('export',{input:folder,output:defaultExport,unit:'mV',mask:3,start:0,count:256,pointsPerFile:256})
     assert.equal(result.frames,256)
 })
 
