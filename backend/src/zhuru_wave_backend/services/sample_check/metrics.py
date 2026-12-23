@@ -73,7 +73,7 @@ def group_checks(levels, counts, reports, cfg, step, out, other_hit):
     return double_hit or many_hit
 
 
-def evaluate(blocks, steps, cfg):
+def evaluate(blocks, steps, cfg, prepared=None):
     """每块是独立触发，或已验证的连续采样段。门控沿用数据层。"""
     out = {'hit': None, 'quality': 'invalid'}
     usable = [(x, y, v) for x, y, v in blocks if v.any()]
@@ -125,7 +125,8 @@ def evaluate(blocks, steps, cfg):
         shape = measurements(profile(x, y, base, height), cfg)
         out.update(shape)
     step = steps[0] if steps else 0.
-    points = extract(usable, cfg)
+    # 削顶在上方按整窗统一高度处理，只有常规独立触发可复用逐块交点。
+    points = extract(usable, cfg) if prepared is None else prepared
     pairs = pairs_only(points)
     levels = [pairs[h] for h in cfg.core]
     flags = [shape.get('shape_hit', False)]

@@ -34,12 +34,15 @@ def test_queue_drops_oldest_and_rejects_expired():
         reader.publish(signal(i))
     first, stats = reader.take(0)
     assert first.sequence==22 and stats['queued']==2 and stats['dropped']==22
+    assert stats['received_blocks']==25 and stats['queue_peak']==stats['capacity']==3
+    assert stats['dropped_full']==22 and stats['dropped_expired']==stats['dropped_restart']==0
     reader.take(0)
     reader.take(0)
     from dataclasses import replace
     reader.publish(replace(signal(25),received=time.monotonic()-1))
     missing, stats = reader.take(0)
     assert missing is None and stats['dropped']==23
+    assert stats['dropped_expired']==1 and stats['queue_peak']==3 and stats['queued']==0
     reader.close()
 
 
@@ -81,6 +84,7 @@ def test_producer_recovers_without_replaying_buffer(monkeypatch):
         block, stats = reader.take()
         assert block.sequence==0 and stats['restarts']==1 and stats['dropped']==1
         assert not stats['offline']
+        assert stats['dropped_restart']==1 and stats['dropped_full']==stats['dropped_expired']==0
     finally:
         reader.close()
     assert not reader.worker.is_alive()
@@ -181,6 +185,9 @@ def test_background_detection_without_pull_and_reopen(tmp_path,monkeypatch):
             time.sleep(.05)
         assert status['frame_index']>=5 and not status['failed']
         assert status['detecting'] and status['sample_rate']==20000
+        assert 1 <= status['queue_peak'] <= status['capacity'] == 16
+        assert status['received_blocks'] >= status['queue_peak']
+        assert status['dropped'] == sum(status[k] for k in ('dropped_full','dropped_expired','dropped_restart'))
         packet=post('video/next',session_id=sid)
         assert packet['display']['batches'] and packet['result']['signal']['samples']==round(status['sample_rate']/30)
         assert packet['result']['acquisition']['analyzed_ms']>=status['received_ms']
@@ -408,3 +415,18 @@ def test_capture_window_save_keeps_calibration_and_rejects_invalid_values():
             bad = dict(source, capture_window_ms=value)
             assert client.post('/api/video/source/save', json=dict(admin_token=dev, source=bad)).status_code == 422
         assert post('video/source/config', admin_token=dev) == source
+
+
+def test_queue_peak_survives_drain_and_resets_per_session():
+    source = VideoSourceSettings(kind='live_demo')
+    with pytest.raises(ValueError):
+        Acquisition(source, capacity=0)
+    reader = Acquisition(source)
+    for i in range(20):
+        reader.publish(signal(i))
+    assert [reader.take(0)[0].sequence for _ in range(16)] == list(range(4, 20))
+    stats = reader.stats()
+    assert stats['queued'] == 0 and stats['queue_peak'] == 16
+    assert stats['received_blocks'] == 20 and stats['dropped_full'] == stats['dropped'] == 4
+    reader.close()
+    assert Acquisition(source).stats()['queue_peak'] == 0

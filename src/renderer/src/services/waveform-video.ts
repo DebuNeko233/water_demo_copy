@@ -173,6 +173,11 @@ export interface AcquisitionStatus {
   queue_ms: number | null
   processing_ms: number | null
   queued: number
+  queue_peak: number
+  received_blocks: number
+  dropped_full: number
+  dropped_expired: number
+  dropped_restart: number
   capacity: number
   dropped: number
   gaps: number

@@ -815,7 +815,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
           </div>
           <div v-if="result?.raw_check?.mode==='observe'" class="algorithm-note">原始波形 · 仅观察 · {{rawLabel}}</div>
           <div v-for="a in alerts" :key="a.key" class="algorithm-note">{{a.title}} · {{a.status}}</div>
-          <div v-if="isAdmin && acquisition?.dropped" class="algorithm-note">丢块 {{acquisition.dropped}}</div>
+          <div v-if="isAdmin && acquisition?.dropped" class="algorithm-note">丢块 {{acquisition.dropped}} / {{acquisition.received_blocks}}</div>
           <SignalDiagnostics v-if="isAdmin && (result?.signal || result?.raw_check || acquisition || observing.length || observationHits.length)"
             :crossing-alarm="state==='NG' && result?.raw_check?.mode==='decide' && result.raw_check.hit===true && result.raw_check.multi_hit===true"
             :signal="showTrace?result?.signal:undefined" :source="source.kind" :collector="result?.continuity_unverified" :hits="observationHits">
@@ -837,8 +837,10 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
               </template>
             </template>
             <template v-if="acquisition">
-              <div>采样 {{acquisition.sample_rate?.toLocaleString()??'—'}} · 排队 {{acquisition.queued}}/{{acquisition.capacity}}</div>
-              <div>判定延迟 {{fmt(acquisition.processing_ms,1)}} · 重连 {{acquisition.restarts}}</div>
+              <div>采样 {{acquisition.sample_rate?.toLocaleString()??'—'}} · 重连 {{acquisition.restarts}}</div>
+              <div>检测队列 {{acquisition.queued}}/{{acquisition.capacity}} · 峰值 {{acquisition.queue_peak}}</div>
+              <div>排队 {{fmt(acquisition.queue_ms,1)}} ms · 判定延迟 {{fmt(acquisition.processing_ms,1)}} ms</div>
+              <div v-if="acquisition.dropped">队满 {{acquisition.dropped_full}} · 过期 {{acquisition.dropped_expired}} · 重连清空 {{acquisition.dropped_restart}}</div>
             </template>
             <div v-for="a in observing" :key="a.key">{{a.title}} · {{a.status}}</div>
             <template v-if="result?.signal">

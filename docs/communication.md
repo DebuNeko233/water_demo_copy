@@ -277,7 +277,11 @@ POST /api/waveform/acquisition/status 请求体为 {"session_id":"wave-…"}。�
 | host_ms、received_ms、analyzed_ms | 主机完成 Unix 毫秒，接收与分析完成为本会话单调时钟毫秒。不同时间基准不能直接相减 |
 | queue_ms、processing_ms | 从接收到开始消费、从接收到分析完成的毫秒数。显示端另记帧请求与解码耗时，两者不代表采样到屏幕的端到端测量 |
 | queued、capacity、dropped、gaps、restarts、offline | 排队块数、容量、丢块、断点、重试次数、断线状态 |
+| received_blocks、queue_peak | 当前会话已发布给检测队列的总块数、入队后深度的历史最大值。默认容量 16 块 |
+| dropped_full、dropped_expired、dropped_restart | 队满淘汰、超过 500 ms 过期、重连清空的累计块数，三项之和等于 dropped。与录制队列分开计数 |
 | quality | 正常可用时为空。等待为 ACQUISITION_WAITING，离线为 ACQUISITION_OFFLINE，缺口为 ACQUISITION_GAP，窗口未满为 ACQUISITION_FILLING，触发连续性未证实为 ACQUISITION_CONTINUITY_UNVERIFIED。停检显示 PAUSED |
+
+例如，接收 20 块后因队满淘汰 4 块，随即消费 1 块，此时 `received_blocks=20`、`queue_peak=16`、`queued=15`、`dropped_full=4`、`dropped=4`。状态查询返回实时深度，帧内为该块出队时的快照。
 
 帧结果的 `continuity_unverified` 标记独立触发或采集端导入数据。该标记不覆盖 `status`、`reason`、异常计时或归档。结果导出包含此类数据时，追加同名 CSV 列。真实缺口 ACQUISITION_GAP 会重置检测历史。
 

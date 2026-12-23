@@ -77,7 +77,9 @@ def simulated(source, stop):
 
 class Acquisition:
     """采集从不等待检测。满队列保留最新块，以丢弃计数和序号共同判定缺口。"""
-    def __init__(self, source, capacity=8):
+    def __init__(self, source, capacity=16):
+        if capacity < 1:
+            raise ValueError('检测队列容量必须大于零')
         self.source = source
         self.hardware = source.kind == 'hantek'
         names = (source.scan_channel, source.beam_channel, source.ttlb_channel)
@@ -85,7 +87,8 @@ class Acquisition:
         self.cv = threading.Condition()
         self.stop = threading.Event()
         self.pending = deque(maxlen=capacity)
-        self.dropped = self.restarts = 0
+        self.received_blocks = self.queue_peak = self.restarts = 0
+        self.dropped_full = self.dropped_expired = self.dropped_restart = 0
         self.offline = False
         self.recorder = None
         self.process = None
@@ -136,7 +139,7 @@ class Acquisition:
                     logger.warning('Wave acquisition interrupted, retrying')
             with self.cv:
                 self.offline = True
-                self.dropped += len(self.pending)
+                self.dropped_restart += len(self.pending)
                 self.pending.clear()
                 self.restarts += 1
                 self.cv.notify_all()
@@ -149,8 +152,10 @@ class Acquisition:
             self.recorder.offer(self, chunk)
         with self.cv:
             self.offline = False
-            self.dropped += int(len(self.pending) == self.pending.maxlen)
+            self.received_blocks += 1
+            self.dropped_full += int(len(self.pending) == self.pending.maxlen)
             self.pending.append(chunk)
+            self.queue_peak = max(self.queue_peak, len(self.pending))
             self.cv.notify()
 
     def take(self, timeout=.25):
@@ -160,13 +165,21 @@ class Acquisition:
                 self.process.kill()
             while self.pending and time.monotonic()-self.pending[0].received > .5:
                 self.pending.popleft()
-                self.dropped += 1
+                self.dropped_expired += 1
             chunk = self.pending.popleft() if self.pending else None
             return chunk, self.stats()
 
+    @property
+    def dropped(self):
+        return self.dropped_full + self.dropped_expired + self.dropped_restart
+
     def stats(self):
         with self.cv:
+            # 出队后深度可能已经回落，保留入队峰值和各类丢块便于现场排查。
             return dict(queued=len(self.pending), capacity=self.pending.maxlen,
+                        queue_peak=self.queue_peak, received_blocks=self.received_blocks,
+                        dropped_full=self.dropped_full, dropped_expired=self.dropped_expired,
+                        dropped_restart=self.dropped_restart,
                         dropped=self.dropped, restarts=self.restarts, offline=self.offline)
 
     def close(self):

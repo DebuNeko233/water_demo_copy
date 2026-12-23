@@ -4,19 +4,67 @@ import numpy as np
 from ..dual_trace import contours
 
 
+# 每窗只保留有限数量的交点。超过预算时用完整样点重算，绝不截短后判定。
+MAX_CACHED_POINTS = 32768
+MAX_PREPARE_SAMPLES = 32768
+
+
+def _empty(cfg):
+    heights = cfg.sections if cfg.enabled('inner_cross') or cfg.enabled('dispersion') else cfg.core
+    return {h: [] for h in heights}
+
+
+def _append(points, axes, start, bounds, triggers=None):
+    x, y, valid = axes
+    # 保持旧版索引语义：被跳过的短块不计入后续交点偏移。
+    if valid.sum() < 32:
+        return start
+    scale = np.percentile(y[valid], [5, 95])
+    for h, rows in points.items():
+        rows.extend(contours(x, y, valid, start, triggers, fraction=h / 100, bounds=bounds, scale=scale))
+    return start + len(x)
+
+
 def extract(blocks, cfg, *, triggers=None):
-    need_cross = cfg.enabled('inner_cross')
-    heights = cfg.sections if need_cross or cfg.enabled('dispersion') else cfg.core
-    points = {h: [] for h in heights}
+    points = _empty(cfg)
     start = 0
-    for x, y, valid in blocks:
-        if valid.sum() < 32:
-            continue
-        scale = np.percentile(y[valid], [5, 95])
-        for h in heights:
-            points[h].extend(contours(x, y, valid, start, triggers, fraction=h / 100, bounds=need_cross, scale=scale))
-        start += len(x)
+    for axes in blocks:
+        start = _append(points, axes, start, cfg.enabled('inner_cross'), triggers)
     return points
+
+
+class TriggerSections:
+    """只在独立触发完整到达后提取，生命周期与所属秒窗相同。"""
+
+    def __init__(self, cfg):
+        self.points = _empty(cfg)
+        self.bounds = cfg.enabled('inner_cross')
+        self.length = 0
+
+    def add(self, axes):
+        if self.points is None:
+            return
+        x, y, _ = axes
+        # 大型导入块走整窗路径，避免为一个触发预分配过多交点。非有限值由质量检查处理。
+        if len(x) > MAX_PREPARE_SAMPLES or not (np.isfinite(x).all() and np.isfinite(y).all()):
+            self.points = None
+            return
+        self.length = _append(self.points, axes, self.length, self.bounds)
+        if sum(map(len, self.points.values())) > MAX_CACHED_POINTS:
+            self.points = None
+
+    def merge(self, other):
+        # 只平移后窗的时间边界，电压交点与每块局部幅度保持不变。
+        if (self.points is None or other.points is None or
+                sum(map(len, self.points.values())) + sum(map(len, other.points.values())) > MAX_CACHED_POINTS):
+            self.points = None
+            return
+        for h, rows in other.points.items():
+            if self.bounds:
+                self.points[h].extend((c, w, a + self.length, b + self.length) for c, w, a, b in rows)
+            else:
+                self.points[h].extend(rows)
+        self.length += other.length
 
 
 def pairs_only(points):

@@ -9,6 +9,7 @@ from loguru import logger
 from . import legacy
 from .cycle import Decisions
 from .metrics import evaluate, no_merge
+from .sections import TriggerSections
 
 # 限制单窗内存及极端索引的计算量，超出预算不截短后判正常。
 MAX_POINTS = 5_000_000
@@ -34,6 +35,7 @@ class Bucket:
     axes: list = field(default_factory=list)
     times: list = field(default_factory=list)
     error: str = ''
+    sections: TriggerSections | None = None
 
     @property
     def few_triggers(self):
@@ -45,10 +47,13 @@ class Bucket:
         if stop - self.first > MAX_POINTS or len(self.times) >= MAX_TRIGGERS:
             self.error = 'capacity'
             self.axes.clear()
+            self.sections = None
             return
         self.axes.append(axes)
         if host is not None:
             self.times.append(host)
+            if self.sections is not None:
+                self.sections.add(axes)
 
     def check(self, cfg, steps, stop):
         if self.error:
@@ -60,7 +65,7 @@ class Bucket:
             blocks = self.axes
         else:
             blocks = [tuple(np.concatenate(parts) for parts in zip(*self.axes))]
-        return evaluate(blocks, steps, cfg)
+        return evaluate(blocks, steps, cfg, self.sections.points if self.sections else None)
 
 
 class SampleStream:
@@ -99,6 +104,10 @@ class SampleStream:
                 and end - prev.first <= MAX_POINTS
                 and len(prev.times) + len(b.times) <= MAX_TRIGGERS
             ):
+                if prev.sections and b.sections:
+                    prev.sections.merge(b.sections)
+                else:
+                    prev.sections = None
                 prev.axes.extend(b.axes)
                 prev.times.extend(b.times)
                 self._publish(prev, stop, end, prev.check(self.cfg, self.steps, stop))
@@ -141,7 +150,7 @@ class SampleStream:
     def _trigger(self, first, end, stamp, pieces):
         if self.host_origin is None:
             self.host_origin = stamp
-            self.current = Bucket(0, first)
+            self.current = Bucket(0, first, sections=TriggerSections(self.cfg))
         elapsed = stamp - self.host_origin
         second = elapsed // 1000
         if second < self.current.start or (self.current.times and elapsed < self.current.times[-1]):
@@ -159,7 +168,7 @@ class SampleStream:
                 # 跨越整秒的断点只产生一条无效记录，不补造样点或循环填充。
                 self.current = Bucket(previous + 1, first, error='trigger_gap')
                 self._close(second, first)
-            self.current = Bucket(second, first)
+            self.current = Bucket(second, first, sections=TriggerSections(self.cfg))
         if not pieces:
             self.current.error = 'capacity'
             return
