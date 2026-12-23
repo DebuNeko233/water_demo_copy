@@ -8,12 +8,19 @@
 | --- | --- | --- | --- |
 | Vue / Electron / Node 依赖 | `package.json` | **禁用** `pnpm-lock.yaml`（`pnpm-workspace.yaml` 中设置 `lockfile: false`） | `pnpm install` |
 | Python 运行时依赖和测试依赖 | `backend/pyproject.toml` | 不提交 `backend/uv.lock`；uv 项目命令在本地**可能自动生成**，并由 `.gitignore` 忽略 | `uv sync --project backend` |
+| Python 编译工具 | `backend/pyproject.toml` 的 `[dependency-groups].build` | 读取同一次构建生成的本地锁文件 | `pnpm build` 缓存未命中时自动安装至临时环境 |
 | Python 解释器版本 | `backend/.python-version` | 与依赖锁文件无关 | `pnpm python:use 3.12` |
 | 绿色软件 | `scripts/build.mjs` | 采用**构建时解析的依赖集合**；构建期间的 `uv.lock` 只用于保持同一次构建内的解析一致 | `pnpm build` |
 
 `pnpm install` 不读取、也不生成 `pnpm-lock.yaml`。
 `uv sync` / `uv run` / `uv export` 仍是 uv 的标准项目命令，会维护本地 `backend/uv.lock`；它不属于需要提交的源码。
 如果要**连本地 uv.lock 都不生成**，就需要放弃 uv 的项目同步工作流，改用另一套 pip 接口；本模板没有这样做，以免破坏现有版本切换和打包。
+
+### 后端编译环境
+
+Nuitka 的版本只在 `build` 组中维护。普通 `uv sync --project backend` 和测试用的 `--group dev` 都不会安装该组。生产依赖仍包含波形压缩库 `zstandard`。
+
+正式构建用 `uv export --locked --only-group build` 读取编译工具清单，清单参与缓存校验。需要重新编译时，脚本在临时目录创建独立虚拟环境，用 `uv pip sync` 安装这份清单。运行时校验会检查发行包可导入 `zstandard` 且不包含 Nuitka。
 
 ## 添加依赖
 

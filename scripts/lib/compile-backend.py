@@ -101,8 +101,16 @@ def toolchain():
     return options
 
 
-def cache_key(source):
-    # 读取本次实际送给 Nuitka 的源文件和 uv 导出的生产依赖，避免时间戳误命中。
+def build_requirements(uv):
+    # 与生产依赖使用同一次构建的本地锁。去掉命令行头，避免绝对路径影响缓存。
+    return subprocess.check_output([
+        uv, 'export', '--project', BUILD.parent / 'backend', '--locked', '--only-group', 'build',
+        '--no-emit-project', '--no-header', '--format', 'requirements-txt',
+    ])
+
+
+def cache_key(source, requirements=b''):
+    # 即使 pyproject.toml 没变，构建组解析出的依赖变化也需要重编。
     root = BUILD.parent
     files = [Path(__file__), root / 'scripts/build.mjs', root / 'backend/pyproject.toml',
              root / 'backend/.python-version', BUILD / 'backend/requirements.txt', Path(sys.executable)]
@@ -111,6 +119,7 @@ def cache_key(source):
     inputs = {
         'python': [sys.version, sys.platform, EXTENSION_SUFFIXES],
         'compiler': toolchain(),
+        'build_dependencies': sha256(requirements).hexdigest(),
         'files': [(str(p), sha256(p.read_bytes()).hexdigest()) for p in files],
         'sources': [(p.relative_to(source).as_posix(), sha256(p.read_bytes()).hexdigest())
                     for p in sorted(source.rglob('*.py'))],
@@ -152,12 +161,12 @@ def restore_native(work, key, expected):
         return None
 
 
-def run_nuitka(work, uv):
+def run_nuitka(work, uv, requirements):
     # 缓存未命中才准备独立编译环境，发行解释器不安装 Nuitka。
     tools = work / 'tools'
     compiler = tools / 'Scripts/python.exe'
     subprocess.run([uv, 'venv', '--python', sys.executable, tools], check=True)
-    subprocess.run([uv, 'pip', 'install', '--python', compiler, 'Nuitka==4.4.4'], check=True)
+    subprocess.run([uv, 'pip', 'sync', '--python', compiler, '-'], input=requirements, check=True)
     args = [compiler, '-I', '-m', 'nuitka', '--mode=package', '--jobs=4',
             '--output-dir=out', '--report=report.xml', '--msvc=latest']
     subprocess.run([*args, PACKAGE], cwd=work, check=True)
@@ -200,15 +209,16 @@ def compile_backend(site, uv='uv', *, force=False):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(file, target)
         (source / '__main__.py').rename(source / '_entry.py')
+        requirements = build_requirements(uv)
         try:
-            key = cache_key(source)
+            key = cache_key(source, requirements)
         except (OSError, subprocess.SubprocessError, UnicodeError) as exc:
             print('[build] Cannot identify toolchain, compiling without cache:', exc)
             key = None
         binary = restore_native(path, key, expected) if key and not force else None
         if binary is None:
             print('[build] Native rebuild requested' if force else '[build] Native cache miss')
-            binary = run_nuitka(path, uv)
+            binary = run_nuitka(path, uv, requirements)
             verify_report(path / 'report.xml', expected)
             if key:
                 try:

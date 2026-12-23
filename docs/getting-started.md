@@ -89,7 +89,7 @@ pnpm test:scripts
 pnpm build
 ~~~
 
-正式版只交付构建成功后的完整 `dist/win-unpacked/` 目录，入口为 `ZeboVision.exe`。开发方式和工位启动命令保持不变。构建机经过 uv 安装隔离的 Nuitka 4.4.4，工位无需安装 Python、编译器或 Node.js。首次构建需联网，测试会启动隐藏的 Electron 窗口。
+正式版只交付构建成功后的完整 `dist/win-unpacked/` 目录，入口为 `ZeboVision.exe`。开发方式和工位启动命令保持不变。构建机按 `backend/pyproject.toml` 的 `build` 依赖组在临时环境安装 Nuitka，工位无需安装 Python、编译器或 Node.js。首次构建需联网，测试会启动隐藏的 Electron 窗口。
 
 | 命令 | 输出 | 用途 |
 | --- | --- | --- |
@@ -103,7 +103,7 @@ pnpm build
 
 `pnpm build` 默认复用本机上一次通过正式版校验的后端扩展。仅修改 Vue、样式或 Electron 代码时，日志应显示 `Native cache hit: skipping Nuitka and MSVC`，跳过临时编译环境、Nuitka 和该扩展的 C 编译与链接。每次仍重新组装 Python 运行时、复制资源、编译前端、打包并执行全部正式版校验。可选的 C++ 驱动和加速模块沿用原构建方式。
 
-缓存位于项目的 `build/native-cache/`，只保留一份扩展、编译报告和摘要，不随发行包分发。生产 Python 源码、解释器、生产依赖清单、编译脚本或已识别的编译选项发生变化时会重编。缓存缺件、摘要不符或报告覆盖不完整也会重编。后端仍为单个扩展，修改 Python 时由原有 C 编译缓存复用未变部分。
+缓存位于项目的 `build/native-cache/`，只保留一份扩展、编译报告和摘要，不随发行包分发。生产 Python 源码、解释器、生产依赖清单、编译工具清单、编译脚本或已识别的编译选项发生变化时会重编。缓存缺件、摘要不符或报告覆盖不完整也会重编。后端仍为单个扩展，修改 Python 时由原有 C 编译缓存复用未变部分。
 
 只使用本机可信的构建目录。更换工具链或需要排查缓存时使用 `pnpm build:full`，该命令仍允许编译器自身的缓存。`pnpm clean` 会清除项目缓存及已有构建输出。`pnpm build:plain` 不读写正式版缓存。
 

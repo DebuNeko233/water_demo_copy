@@ -43,7 +43,7 @@ for (const item of [
 }
 
 const verification = loadedDllPython + `
-import os, sys, json, importlib, pathlib, tempfile
+import os, sys, json, importlib.util, pathlib, tempfile
 sys.dont_write_bytecode = True
 expected = tuple(int(part) for part in sys.argv[1].split('.'))
 actual = tuple(sys.version_info[:len(expected)])
@@ -59,9 +59,10 @@ expected_dll = pathlib.Path(sys.argv[2]).resolve()
 assert loaded == expected_dll and loaded.is_relative_to(base), (
     "Python loaded an unexpected or external DLL: " + str(loaded)
 )
+assert importlib.util.find_spec('nuitka') is None, 'Nuitka leaked into the packaged runtime'
 modules = (
     'encodings', 'ctypes', '_ssl', '_sqlite3', 'ssl', 'bz2', 'lzma',
-    'numpy', 'cv2', 'pydantic_core', 'fastapi', 'uvicorn', 'loguru',
+    'numpy', 'cv2', 'pydantic_core', 'fastapi', 'uvicorn', 'loguru', 'zstandard',
     'zhuru_wave_backend', 'zhuru_wave_backend.main', 'zhuru_wave_backend.services.video_stream',
 )
 for name in modules:
