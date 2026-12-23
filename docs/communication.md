@@ -25,7 +25,8 @@ SCAN/BEAM 通过原有源设置、标定、播放和检测接口接入；扩展�
 | POST /api/users/password | 开发者提交 admin_token 和 password 修改本人密码 |
 | POST /api/users/operations | 设备账号或开发者提交 admin_token、可选 before 和 limit（1 至 100），返回 rows 和 more。记录含 id、at（UTC）、role、username、account_id、action、status |
 | POST /api/incidents/list | 设备账号或开发者提交 admin_token、可选 before 和 limit（1 至 50），按事件 ID 倒序分页 |
-| POST /api/incidents/detail | 同上权限，提交 admin_token、id，返回事件详情和邻近操作，含可选的 display、layout、baseline_bad、reconstructed |
+| POST /api/incidents/detail | 同上权限，提交 admin_token、id，返回事件详情和邻近操作，含可选的 display、layout、baseline_bad、reconstructed 和 replay（pending、ready 或 null） |
+| POST /api/incidents/replay | 同上权限，仅提交 admin_token、id。例如 `{"admin_token":"<当前凭据>","id":1}`。写入中返回 `{"pending":true}`，无片段返回 `{"pending":false}`。完成后返回 frames、warmup、batches。time 为相对首次 NG 的秒数，indices 指向共享显示块。warmup 只初始化余辉。文件损坏或离线返回 404 |
 | POST /api/incidents/view | 同上权限，提交 admin_token、id，可选 start、count、cursor 和 mode（split 或 xy），仅限该事件的波形 |
 | GET /api/waveform/algorithms | 返回 key、title、requires、default、decision_allowed。配置使用 v5 settings.algorithm_modes，按稳定 ID 选择 decide、observe 或 off。缺省使用目录默认值，未标定第七区的旧配置默认停用基线 |
 | POST /api/waveform/open | 开启检测用 detecting=true、start_time_s=0。三个角色均可启动检测。只预览或指定非零起点需开发者 admin_token |

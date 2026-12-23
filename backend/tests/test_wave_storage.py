@@ -82,6 +82,8 @@ def test_incident_destination_fixed_before_queue_and_survives_restart(tmp_path, 
         def read(number):
             return post(client,'incidents/detail',admin_token=token,id=number)
         assert read(1)['display'] and read(2)['display']
+        for number in (1, 2):
+            assert post(client,'incidents/replay',admin_token=token,id=number)['frames']
         unplugged = disk.rename(tmp_path/'offline')
         assert read(1)['evidence'] == 'partial' and read(2)['display']
         unplugged.rename(disk)

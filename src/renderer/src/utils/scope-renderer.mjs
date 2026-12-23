@@ -265,6 +265,8 @@ export class Scope {
    }
  }
  update(data) {
+   // 回放起点的余辉只在首次绘制时恢复，浏览器在本次更新结束后统一显示。
+   if(data.warmup)for(const prior of data.warmup)this.update(prior)
    if(data.viewport){
      // 异常首帧自带全部在窗显示块。主画面和历史从同一视野继续双窗确认。
      if(data.capture || !this.viewport || String(this.viewport.original)!==String(data.bounds)){

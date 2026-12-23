@@ -2,7 +2,7 @@
 import sqlite3
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .users import execute
@@ -59,3 +59,9 @@ def detail(body: Event, request: Request):
 @router.post('/view')
 def view(body: Window, request: Request):
     return read(request, body, lambda store: store.view(body.id, body.start, body.count, body.mode, body.cursor))
+
+
+@router.post('/replay')
+def replay(body: Event, request: Request):
+    payload = read(request, body, lambda store: store.replay(body.id))
+    return Response(payload, media_type='application/json')

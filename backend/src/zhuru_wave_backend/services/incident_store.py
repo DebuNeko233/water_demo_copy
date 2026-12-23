@@ -18,6 +18,7 @@ from loguru import logger
 import numpy as np
 
 from .scope_render import render
+from .incident_replay import pack_replay, unpack_replay
 from .wave_storage import output_folder
 from .recording_bundle import MAX_ARCHIVE, pack_event, read_event
 
@@ -98,6 +99,7 @@ class IncidentStore:
         self.reserved = 0
         self.worker = None
         self.snapshots = {}
+        self.replaying = set()
         self.compressors = ThreadPoolExecutor(max_workers=2, thread_name_prefix='incident-zstd')
         self.slots = BoundedSemaphore(2)
         try:
@@ -146,14 +148,14 @@ class IncidentStore:
     def _run(self):
         while True:
             job = self.jobs.get()
-            if job is not None and job[0] == self.save_wave:
+            if job is not None and job[0] in (self.save_wave, self.save_replay):
                 # 只在归档调度线程等空位。最多两个包同时压缩，队列 join 包含写盘和索引提交。
                 self.slots.acquire()
                 try:
-                    self.compressors.submit(self._pack_job, job[1])
+                    self.compressors.submit(self._pack_job, *job)
                 except RuntimeError:
                     # 工作线程无法启动时仍由后台调度线程收尾，不阻塞检测线程。
-                    self._pack_job(job[1])
+                    self._pack_job(*job)
                 job = None
                 continue
             try:
@@ -167,9 +169,9 @@ class IncidentStore:
                 job = args = None
                 self.jobs.task_done()
 
-    def _pack_job(self, args):
+    def _pack_job(self, task, args):
         try:
-            self.save_wave(*args)
+            task(*args)
         except Exception:
             self.failure()
         finally:
@@ -192,6 +194,8 @@ class IncidentStore:
         # 在首个 NG 就固定输出根目录，排队、收尾和压缩期间都不能改写目标。
         location = self.storage.current if self.storage else None
         if self._submit(self._begin, uid, now(), source, detector, result, actor, projection, display, location):
+            if display and display.get('capture'):
+                self.replaying.add(uid)
             self.reserved += followups
             return uid
         return None
@@ -256,9 +260,45 @@ class IncidentStore:
                     assets['scope'] = self._write(uid, 'scope', encode(display).encode(), location)
             except Exception:
                 self.failure()
+        # 回放和同步波形可由不同线程先后写完，仅合并本次生成的文件。
+        assets.pop('replay.zst', None)
         with self.connection() as db:
-            db.execute('UPDATE incidents SET info=?,assets=?,evidence=? WHERE uid=?',
+            db.execute('UPDATE incidents SET info=?,assets=json_patch(assets,?),evidence=? WHERE uid=?',
                        (encode(info), encode(assets), state, uid))
+
+    def queue_replay(self, uid, anchor, frames):
+        if len(frames) > 1:
+            # 保留已接受事件的同步采样和结束状态所需的队列位置。
+            if (self.jobs.qsize() + self.reserved < self.jobs.maxsize
+                    and self._submit(self.save_replay, uid, anchor, frames)):
+                return
+            self.failure()
+        self.replaying.discard(uid)
+
+    def save_replay(self, uid, anchor, frames):
+        try:
+            with self.connection() as db:
+                row = db.execute('SELECT assets FROM incidents WHERE uid=?', (uid,)).fetchone()
+            if row is None:
+                return
+            location = json.loads(row['assets']).get('location')
+            payload = pack_replay(anchor, frames, encode)
+            spec = self._write(uid, 'replay.zst', payload, location)
+            with self.connection() as db:
+                db.execute('UPDATE incidents SET assets=json_patch(assets,?) WHERE uid=?',
+                           (encode({'replay.zst': spec}), uid))
+        finally:
+            self.replaying.discard(uid)
+
+    def replay(self, event_id):
+        with self.connection() as db:
+            row = db.execute('SELECT uid,assets FROM incidents WHERE id=?', (event_id,)).fetchone()
+        if row is None:
+            raise LookupError
+        spec = json.loads(row['assets']).get('replay.zst')
+        if not spec:
+            return b'{"pending":true}' if row['uid'] in self.replaying else b'{"pending":false}'
+        return unpack_replay(self._read(row, 'replay.zst', spec))
 
     def finish(self, uid, outcome, ended, duration):
         with self.connection() as db:
@@ -324,6 +364,7 @@ class IncidentStore:
                     continuity_unverified=info.get('continuity_unverified', False),
                     raw_check=info.get('raw_check'), actor=info.get('actor'), rules=info['profile']['rules'], operations=audit.near(row['at']),
                     wave={k:v for k,v in wave.items() if k not in ('cuts','breaks')} if wave else None,
+                    replay='ready' if 'replay.zst' in assets else 'pending' if row['uid'] in self.replaying else None,
                     display=display, reconstructed=reconstructed and display is not None,
                     layout=info.get('active_layout') or info['profile'].get('layout'),
                     baseline_bad=info.get('baseline_bad', 7 in info['regions']),

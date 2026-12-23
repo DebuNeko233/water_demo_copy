@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { historyRoles as roles } from '../services/accounts'
 import WaveScope from './WaveScope.vue'
+import IncidentPlayback from './IncidentPlayback.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { getIncident, getPlot, listIncidents, type Incident, type IncidentDetail, type IncidentPlot } from '../services/incidents'
 
@@ -168,7 +169,8 @@ onBeforeUnmount(()=>{request++;clearTimeout(pending);dialog.value?.close()})
             </label>
           </nav>
           <template v-if="tab==='snapshot'">
-            <div v-if="selected.display" class="picture">
+            <IncidentPlayback v-if="selected.display&&selected.replay" :key="selected.id" :incident="selected" :token="token" :annotated="annotated"/>
+            <div v-else-if="selected.display" class="picture">
               <WaveScope :display="selected.display" :layout="annotated?selected.layout:null"
                          :bad="selected.regions" :baseline-bad="selected.baseline_bad"/>
               <small v-if="selected.reconstructed">判定窗重绘</small>

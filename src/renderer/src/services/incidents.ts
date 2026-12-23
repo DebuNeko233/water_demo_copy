@@ -25,6 +25,7 @@ export interface IncidentDetail extends Incident {
   baseline_pixels: number|null
   display?: XYDisplay|null
   reconstructed?: boolean
+  replay?: "pending"|"ready"|null
   layout?: WaveLayout|null
   baseline_bad?: boolean|null
   signal: boolean
@@ -54,4 +55,24 @@ export function getIncident(admin_token:string,id:number):Promise<IncidentDetail
 }
 export function getPlot(admin_token:string,id:number,start:number,count:number,cursor:number,mode:'split'|'xy'):Promise<IncidentPlot> {
   return window.desktop.backend.request('POST','/api/incidents/view',{admin_token,id,start,count,cursor,mode})
+}
+
+export interface ReplayFrame {
+  time: number
+  frame: number
+  ng: boolean
+  trigger: boolean
+  layout: WaveLayout|null
+  regions: number[]
+  baseline_bad: boolean|null
+  display: Omit<XYDisplay,'batches'>
+  indices: number[]
+}
+export interface ReplayClip {
+  frames: ReplayFrame[]
+  warmup?: ReplayFrame[]
+  batches: XYDisplay['batches']
+}
+export function getReplay(admin_token:string,id:number):Promise<ReplayClip|{pending:boolean}> {
+  return window.desktop.backend.request('POST','/api/incidents/replay',{admin_token,id})
 }

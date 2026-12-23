@@ -151,7 +151,7 @@ class DisplayWindow:
 
     def keyframe(self, display, view):
         # 完整帧同时供主画布和归档使用。保留原投影供七区坐标变换。
-        return dict(display, reset=True, batches=[batch for batch, _ in self.visible],
+        return dict(display, reset=True, batches=[batch for batch, _ in self.visible if batch['stop'] > display['begin']],
                     capture=dict(view=view, restart=display['reset']))
 
     def observe_result(self, result):
@@ -263,16 +263,21 @@ class DisplayWindow:
         span = cap.source.capture_window_ms / 1000 if hardware else cap.source.raw_window_s
         self._retain((batch,), chunk.received - span, False)
 
-    def live(self, cap, now):
+    def live(self, cap, now, *, preview_only=False):
         # 使用接收时间裁剪显示批次，不改变触发、检测或录制数据。
         source = cap.source
         span = source.capture_window_ms / 1000 if source.kind == 'hantek' else source.raw_window_s
         lo = now - span
-        self._retain((), lo, False)
-        items = [b for b in self.pending if b['stop'] >= lo]
-        self.pending.clear()
+        items = [] if preview_only else [b for b in self.pending if b['stop'] >= lo]
         result = packet(cap.source, items, reset=self.reset, begin=lo, end=now,
                         rate=getattr(cap.pipeline, 'rate', 0), live=True)
         result['viewport'] = dict(auto=source.auto_expand, span=span)
+        if preview_only:
+            # 后台回放缓存不消费下一次界面拉帧的增量或交叉保护标志。
+            if self.protect_pending:
+                result['protect_crossings'] = True
+            return result
+        self._retain((), lo, False)
+        self.pending.clear()
         self.reset = False
         return self._publish(result)

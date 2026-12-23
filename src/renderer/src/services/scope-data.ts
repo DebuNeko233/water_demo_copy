@@ -8,6 +8,7 @@ export interface ScopeView {
 }
 
 export interface XYDisplay {
+  warmup?: XYDisplay[]
   capture?: {view:ScopeView|null;restart:boolean}
   format: 'xy-f32le-link-v1'
   mode?: 'crt'|'xy'

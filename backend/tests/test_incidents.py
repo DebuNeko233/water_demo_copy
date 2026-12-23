@@ -117,7 +117,7 @@ def test_reader_boundaries_and_stale_login(root):
         run_file(client, post, sid)
         post('users/accounts/create', username='supervisor', role='supervisor', admin_token=token, password='incident-reader')
         post('users/logout', admin_token=token)
-        for path in ('list','detail','view'):
+        for path in ('list','detail','view','replay'):
             data = {} if path=='list' else {'id':1}
             for invalid in ('operator',token):
                 r = client.post('/api/incidents/'+path,json=dict(data,admin_token=invalid))
@@ -127,6 +127,8 @@ def test_reader_boundaries_and_stale_login(root):
         assert post('incidents/list',admin_token=key)['rows']
         assert post('incidents/detail', **query)['display']
         assert post('incidents/view', **query)['display']
+        assert post('incidents/replay', **query)['frames']
+        assert client.post('/api/incidents/replay',json={**query,'path':'elsewhere'}).status_code==422
         for change, status in [({'id':2},404),({'id':-1},422),({'id':'../foo'},422),
                                ({'path':'elsewhere'},422),({'start':11600},422),
                                ({'count':1000001},422),({'count':1,'cursor':1},422),
@@ -179,6 +181,11 @@ def test_live_background_archives_without_frame_requests(root):
         assert wave['geometry'][0]-wave['first']==5000
         assert wave['count']==11600
         assert post('waveform/acquisition/status',session_id=sid)['detecting']
+        post('video/detection/stop', session_id=sid)
+        store.jobs.join()
+        frames = post('incidents/replay', id=event['id'], admin_token=token)['frames']
+        assert frames[0]['time'] < 0 < frames[-1]['time']
+        assert any(f['time'] == 0 and f['ng'] for f in frames)
 
 
 def test_failed_disk_does_not_change_detection(root, monkeypatch):
@@ -354,3 +361,58 @@ def test_live_keyframe_retains_published_blocks_without_crossing_a_gap():
     fresh = display.keyframe(display.live(cap, .4), None)
     assert [b['stop'] for b in fresh['batches']] == [.4]
     assert len(saved['batches']) == 3
+
+
+def test_replay_stops_at_seek_and_keeps_first_display(root):
+    with TestClient(create_app()) as client:
+        token, post, sid = play(client)
+        store = client.app.state.incidents
+        view = {'level': 3, 'bounds': [-3., 3., -.1, 2.5]}
+        for _ in range(40):
+            trigger = post('video/next', session_id=sid, batch_frames=4, scope_view=view)
+            if trigger['result']['status'] == 'NG':
+                break
+        store.jobs.join()
+        query = dict(admin_token=token, id=1)
+        assert post('incidents/replay', **query) == {'pending': True}
+        last = post('video/next', session_id=sid, scope_view={'level': 1})
+        post('video/seek', session_id=sid, time_s=0, admin_token=token)
+        store.jobs.join()
+        clip = post('incidents/replay', **query)
+        frames = clip['frames']
+        assert frames[0]['time'] < 0 < frames[-1]['time'] < .1
+        assert frames[-1]['frame'] == last['frame_index']
+        assert frames[-1]['display']['capture']['view']['level'] == 1
+        zero, = [f for f in frames if f['time'] == 0]
+        assert zero['ng'] and zero['trigger']
+        assert dict(zero['display'], batches=[clip['batches'][i] for i in zero['indices']]) == trigger['display']
+        # 回放损坏不影响首帧或同步采样。
+        bundle, = store.root.glob('*.replay.zst')
+        bundle.write_bytes(b'bad')
+        assert client.post('/api/incidents/replay', json=query).status_code == 404
+        assert post('incidents/detail', **query)['display'] == trigger['display']
+        assert post('incidents/view', **query)['display']
+
+
+def test_replay_bounds_overlapping_events_and_deduplicates():
+    from zhuru_wave_backend.services.incident_replay import ReplayBuffer, pack_replay, unpack_replay
+    clips = {}
+
+    def save(uid, anchor, frames):
+        payload = pack_replay(anchor, frames, json.dumps)
+        clips[uid] = json.loads(unpack_replay(payload))
+
+    buffer = ReplayBuffer(SimpleNamespace(queue_replay=save))
+    batch = dict(paths=['A'*12])
+    for i in range(270):
+        trigger = {120:'a', 150:'b'}.get(i)
+        result = dict(frame_index=i, status='NG' if trigger else 'OK', bad_regions=[])
+        buffer.add(i/30, result, dict(batches=[batch]), None, trigger)
+    for uid, first in [('a',30), ('b',60)]:
+        frames = clips[uid]['frames']
+        assert [f['frame'] for f in frames] == list(range(first, first+181))
+        assert frames[0]['time'] == -3 and frames[-1]['time'] == 3
+        assert frames[90]['time'] == 0 and frames[90]['ng']
+        assert clips[uid]['batches'] == [batch]
+    buffer.reset()
+    assert not buffer.refs and not buffer.frames and buffer.points == 0

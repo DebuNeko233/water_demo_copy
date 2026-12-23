@@ -60,7 +60,7 @@ test('recording controls require the developer UI and use fixed IPC and POST end
 
 test('account management and read-only incident endpoints are restricted to exact POST paths', () => {
   for (const path of ['users/accounts','users/accounts/create','users/accounts/delete','users/password',
-    'incidents/list','incidents/detail','incidents/view']) {
+    'incidents/list','incidents/detail','incidents/view','incidents/replay']) {
     assert.equal(allowed('POST','/api/'+path),true)
     assert.equal(allowed('GET','/api/'+path),false)
     assert.equal(allowed('POST','/api/'+path+'/'),false)

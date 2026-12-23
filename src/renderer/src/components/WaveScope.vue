@@ -6,7 +6,7 @@ import { Scope } from '../utils/scope-renderer.mjs'
 import { rectangles, type WaveLayout } from '../utils/waveform-layout.mjs'
 import { REGION_COLORS } from '../utils/waveform-colors.mjs'
 
-const props=defineProps<{display:ScopeDisplay;layout?:WaveLayout|null;bad?:number[];baselineBad?:boolean|null}>()
+const props=defineProps<{display:ScopeDisplay;recorded?:boolean;layout?:WaveLayout|null;bad?:number[];baselineBad?:boolean|null}>()
 const canvas=ref<HTMLCanvasElement>()
 const view=ref<number[]>()
 function fitView(){
@@ -16,7 +16,7 @@ function fitView(){
 }
 defineExpose({fitView,viewState:()=>scope?.viewState})
 function update(display:ScopeDisplay){
-  if(display.format==='xy-f32le-link-v1'&&!display.capture)scope?.setFit(fitLevel.value)
+  if(display.format==='xy-f32le-link-v1'&&!display.capture&&!props.recorded)scope?.setFit(fitLevel.value)
   scope?.update(display)
   view.value=scope?.viewBounds
 }
@@ -47,7 +47,7 @@ onMounted(()=>{
   observer.observe(canvas.value!)
   window.addEventListener('resize',resize)
 })
-watch(fitLevel,level=>scope?.setFit(level))
+watch(fitLevel,level=>{if(!props.recorded)scope?.setFit(level)})
 watch(()=>props.display,update)
 onBeforeUnmount(()=>{
   observer?.disconnect()

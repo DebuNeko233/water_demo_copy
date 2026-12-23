@@ -4,7 +4,7 @@ const reads = new Set([
   '/api/waveform/profile/defaults', '/api/waveform/algorithms', '/api/raw-signal/scenarios',
 ])
 const writes = new Set([
-  '/api/incidents/list', '/api/incidents/detail', '/api/incidents/view',
+  '/api/incidents/list', '/api/incidents/detail', '/api/incidents/view', '/api/incidents/replay',
   '/api/video/stop', '/api/recordings/preview',
   '/api/recordings/start', '/api/recordings/stop', '/api/recordings/status', '/api/recordings/list',
   '/api/recordings/open', '/api/recordings/view', '/api/recordings/export',

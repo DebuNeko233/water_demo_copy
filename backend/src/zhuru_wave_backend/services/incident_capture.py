@@ -6,6 +6,7 @@ import numpy as np
 
 from .display_sampling import legacy_stride
 from .incident_store import now
+from .incident_replay import ReplayBuffer
 from .live_wave_capture import VOLTS
 from .sample_check.clipped import SIDE_QUALITIES
 from .scope_data import snapshot_data
@@ -33,6 +34,7 @@ class Pending:
 class IncidentCapture:
     def __init__(self, store):
         self.store = store
+        self.replay = ReplayBuffer(store)
         self.actor = None
         self.active = None
         self.in_ng = False
@@ -54,6 +56,7 @@ class IncidentCapture:
             self._flush(clip)
         self.pending.clear()
         self.recent.clear()
+        self.replay.reset()
 
     def _flush(self, clip):
         last = clip.chunks[-1]

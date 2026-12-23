@@ -5,7 +5,7 @@ import math
 import threading
 import time
 from collections import deque
-from dataclasses import replace
+from dataclasses import asdict, replace
 from uuid import uuid4
 
 from pydantic import BaseModel, Field, FiniteFloat, model_validator
@@ -369,10 +369,15 @@ class PythonVideoStream:
             if 'display' in candidate:
                 break
         if packet is None:
+            if self._incidents:
+                self._incidents.reset()
             return {'ended': True}
         start_preview = time.perf_counter()
         if 'display' not in packet:
             packet['display'] = self._display.offline(self._cap)
+            self._remember_display(packet)
+        if candidate['ended'] and self._incidents:
+            self._incidents.reset()
         packet['performance'] = {
             'frames': count,
             'decode_ms': round(total_decode_ms / count, 2),
@@ -514,6 +519,31 @@ class PythonVideoStream:
     def _view_state(self):
         return self._scope_view.model_dump(mode='json') if self._scope_view else None
 
+    def _remember_display(self, packet):
+        capture = self._incidents
+        if not (capture and self._detecting and capture.store.enabled and capture.store.worker):
+            return
+        result = packet['result']
+        t = packet['time_s']
+        display = packet.get('display')
+        try:
+            if isinstance(self._cap, LiveWaveCapture):
+                if self._cap.quality not in ('', 'ACQUISITION_FILLING', 'ACQUISITION_CONTINUITY_UNVERIFIED'):
+                    return
+                if not display and self._cap.previous is not None and capture.replay.due(t):
+                    display = self._display.live(self._cap, time.monotonic(), preview_only=True)
+            if not display:
+                return
+            uid = capture.active if display.get('capture') else None
+            if not display.get('capture'):
+                display = self._display.keyframe(display, self._view_state())
+            layout = self._detector.layout
+            fallback = asdict(layout) if layout and not result.get('active_layout') else None
+            capture.replay.add(t, result, display, fallback, uid)
+        except Exception:
+            capture.store.failure()
+            capture.replay.reset()
+
     def _next_locked(self, with_preview: bool = True, *, received=False) -> dict:
         started = time.perf_counter()
         cap = self._cap
@@ -523,7 +553,7 @@ class PythonVideoStream:
                 cap.read()
             self._display.ingest(cap)
         elif not cap.advance():
-            if self._incidents:
+            if self._incidents and with_preview:
                 self._incidents.reset()
             return {'ended': True}
         decoded_at = time.perf_counter()
@@ -618,4 +648,5 @@ class PythonVideoStream:
             packet['display'] = (self._display.live(self._cap, time.monotonic()) if realtime
                                  else self._display.offline(self._cap))
             packet['performance']['preview_ms'] = round((time.perf_counter()-analyzed)*1000, 2)
+        self._remember_display(packet)
         return packet
