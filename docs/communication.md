@@ -282,7 +282,7 @@ POST /api/waveform/acquisition/status 请求体为 {"session_id":"wave-…"}。�
 
 ## 第三阶段录制与回放
 
-桌面只允许以下八个 POST，路径均以 `/api/recordings/` 开头。所有请求都要携带当前开发者的 `admin_token`。后端逐次检查，禁止额外参数。查看、打开、列目录和导出共用两个并发名额，满载返回 429。操作审计记录开始、停止、打开和导出请求的岗位、时间、动作和 HTTP 状态。写盘是否完成以录制状态及清单为准。
+通用桌面桥只允许以下八个 POST，路径均以 `/api/recordings/` 开头。所有请求都要携带当前开发者的 `admin_token`。后端逐次检查，禁止额外参数。查看、打开、列目录和导出共用两个并发名额，满载返回 429。操作审计记录开始、停止、打开和导出请求的岗位、时间、动作和 HTTP 状态。写盘是否完成以录制状态及清单为准。
 
 | 操作 | 请求 | 返回与约束 |
 |---|---|---|
@@ -295,8 +295,12 @@ POST /api/waveform/acquisition/status 请求体为 {"session_id":"wave-…"}。�
 | view | handle、start、count、mode 和通道 | split / overlay 用 channels，xy / crt 用 x、y 和可选 ttl。每窗至多 250,000 行，尾窗可短。返回数值 display 和区间摘要 |
 | export | handle、start、count | 每次最多 1,000,000 行，越过文件尾则拒绝。返回文件名和行数，不能指定写入路径 |
 
-区间从所选录制的第 0 行起，包含 start，不含 start + count。CSV 的 sample_index 沿用原始文件头的全局序号，time_s 按当前选择的起点从零折算，block_start 和 host_ms 来自触发索引，缺失时为 -1。各通道按物理顺序输出，后缀为 V 或 au。桌面 `system:open-recordings` 复核发送者和开发者身份，只能打开应用数据目录下固定的 recordings 目录。详见[录制说明](recording-playback.md)。
+区间从所选录制的第 0 行起，包含 start，不含 start + count。CSV 的 sample_index 沿用原始文件头的全局序号，time_s 按当前选择的起点从零折算，block_start 和 host_ms 来自触发索引，缺失时为 -1。各通道按物理顺序输出，后缀为 V 或 au。桌面 `system:open-recordings` 复核发送者和开发者身份，只能打开当前数据文件夹下的 recordings 目录。详见[录制说明](recording-playback.md)。
 
+
+### 数据文件夹
+
+`system:data-folder` 检查发送者和开发者身份，接受 read、choose、open 和 reset。主进程调用 `POST /api/recordings/storage` 读取当前目录，通过 `POST /api/recordings/storage/save` 传入原生选择器返回的 directory，恢复默认时明确传 null。两个接口都需要 admin_token，不加入通用请求白名单。目录配置独立保存，不随检测参数导入导出。见[目录规则](incidents-accounts.md#数据文件夹)。
 
 ### Wave Collector 桌面桥
 

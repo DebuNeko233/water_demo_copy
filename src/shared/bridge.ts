@@ -12,6 +12,13 @@ export type LogLevel = 'info' | 'warn' | 'error'
 export type LogTarget = 'python' | 'electron'
 
 // Preload 的唯一公开契约；新增方法需同步修改 Preload、Main 和调用方。
+export interface DataFolder {
+  directory: string
+  custom: boolean
+  available: boolean
+  invalid: boolean
+}
+
 export interface DesktopBridge {
   collector: import('./collector').CollectorApi
   backend: {
@@ -35,6 +42,7 @@ export interface DesktopBridge {
     saveProfileArchive(token?: string): Promise<string | null>
     /** Native path of the user-picked File; Electron 32+ removes File.path. */
     getPathForFile(file: File): string
+    dataFolder(token:string, action:'read'|'choose'|'reset'|'open'):Promise<DataFolder>
     openRecordings(token: string): Promise<void>
     openLogs(target?: LogTarget, token?: string): Promise<void>
     minimize(): Promise<void>

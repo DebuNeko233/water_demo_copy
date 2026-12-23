@@ -16,7 +16,7 @@ test('desktop exposes only the monitor routes and expected methods', () => {
     assert.equal(allowed(method === 'GET' ? 'POST' : 'GET', path), false)
     for (const suffix of ['/', '?x', '/../open', '%2f']) assert.equal(allowed(method, path+suffix), false)
   }
-  for (const path of ['/api/users/developer/check','/api/video/open','/api/stations','/internal/shutdown',
+  for (const path of ['/api/recordings/storage','/api/recordings/storage/save','/api/users/developer/check','/api/video/open','/api/stations','/internal/shutdown',
     '/api/detection/start','/api/users/settings','/api/raw-signal/analyze']) {
     for (const method of ['GET','POST','DELETE']) assert.equal(allowed(method, path), false)
   }
@@ -24,7 +24,7 @@ test('desktop exposes only the monitor routes and expected methods', () => {
 test('privileged desktop dialogs check the sender and developer role', () => {
   const main = read('src/main/index.ts')
   assert.match(main, /!monitorRequestAllowed\(method, apiPath\)/)
-  for (const name of ['select-file','choose-profile-archive','save-profile-archive','open-logs']) {
+  for (const name of ['select-file','choose-profile-archive','save-profile-archive','open-logs','data-folder','open-recordings']) {
     const block = main.split("ipcMain.handle('system:"+name+"'")[1].split('ipcMain.handle(')[0]
     assert.match(block, /checkSender\(event\)\s+await requireDeveloper\(token\)/)
   }

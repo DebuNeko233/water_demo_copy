@@ -90,7 +90,7 @@ export interface CollectorApi {
   chooseDirectory(): Promise<string|null>
   chooseInput(directory?:boolean): Promise<string|null>
   chooseReplay(): Promise<string|null>
-  status(): Promise<{recording:boolean;available:boolean;platform:string;defaultOutput:string}>
+  status(): Promise<{recording:boolean;available:boolean;platform:string;defaultOutput:string;defaultExport:string}>
   capabilities(source:Source, mask:number): Promise<{rates:number[];recommended:number;note:string}>
   record(cfg:RecordingConfig): Promise<{started:boolean}>
   display(cfg:RecordingConfig): Promise<{started:boolean}>

@@ -6,6 +6,7 @@ import sqlite3
 from zhuru_wave_backend.core.config import data_directory
 
 ACTIONS = {
+    '/api/recordings/storage/save': '更改数据文件夹',
     '/api/recordings/start': '开始原始录制',
     '/api/recordings/stop': '停止原始录制',
     '/api/recordings/open': '打开录制回放',

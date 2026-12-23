@@ -6,6 +6,7 @@ import type { CrtRunConfig } from '../shared/injectorConfig'
 import { defaultHardwareRanges, validHardwareRanges } from '../shared/hardwareRanges'
 
 import type { RecordingConfig, ExportConfig } from '../shared/collector'
+import type { DataFolder } from '../shared/bridge'
 import { CollectorAccess } from './collector-access'
 
 let window: BrowserWindow | null = null
@@ -160,6 +161,7 @@ export function registerCollector(
   checkSender:(e:Electron.IpcMainInvokeEvent)=>void,
   requireDeveloper:(token:unknown)=>Promise<void>,
   monitorUsesDevice:(token:string)=>Promise<boolean>,
+  dataFolder:(token:string)=>Promise<DataFolder>,
 ) {
   function handle<Args extends unknown[]>(name:string, fn:(event:Electron.IpcMainInvokeEvent,...args:Args)=>unknown) {
     ipcMain.handle('collector:'+name,async (e, token:unknown, ...args:Args)=>{
@@ -198,7 +200,22 @@ export function registerCollector(
     })
     return r.canceled ? null : grants.allow(r.filePaths[0], 'input', epoch)
   })
-  handle('status', () => ({ recording, available: existsSync(nativePath()), platform: process.platform, defaultOutput: defaultOutput() }))
+  handle('status', async () => {
+    const epoch = grants.generation
+    const root = await dataFolder(grants.token)
+    if (epoch !== grants.generation) throw new Error('登录状态已变化')
+    let output = defaultOutput(), exports = output
+    if (root.custom) {
+      output = exports = ''
+      if (root.available) {
+        const folder = path.join(root.directory, 'recordings')
+        output = grants.allow(folder, 'output', epoch)
+        exports = grants.allow(path.join(folder, 'exports'), 'output', epoch)
+      }
+    }
+    return { recording, available: existsSync(nativePath()), platform: process.platform,
+      defaultOutput: output, defaultExport: exports }
+  })
   handle('capabilities', async (_, source: 'mock' | 'hantek', mask: number) => {
     if (!['mock','hantek'].includes(source)) throw new Error('未知设备源')
     const args = ['--mode', 'capabilities', '--source', source, '--mask', String(numeric(mask, 1, 15, '通道掩码'))]

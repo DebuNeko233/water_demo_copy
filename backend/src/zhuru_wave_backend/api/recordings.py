@@ -1,4 +1,4 @@
-"""开发者录制与复核接口。所有文件输出由后端生成，不接受客户端写入路径。"""
+"""开发者录制与复核接口。文件名由后端生成，数据根目录经主进程选择。"""
 
 from base64 import b64encode
 from contextlib import contextmanager
@@ -18,6 +18,10 @@ Channel = Literal['X1', 'Y1', 'X2', 'Y2']
 class Developer(BaseModel):
     model_config = ConfigDict(extra='forbid')
     admin_token: str = Field(min_length=1, max_length=128)
+
+
+class StorageChoice(Developer):
+    directory: str | None = Field(min_length=1, max_length=4096)
 
 
 class Start(Developer):
@@ -75,6 +79,21 @@ def authorized(req, request, *, heavy=False):
     except (ValueError, OSError, TypeError, OverflowError, KeyError) as exc:
         # 不把绝对路径、输入值或原始异常带到 IPC 日志。
         raise HTTPException(422, '请检查实时会话、录制完整性、通道和样点区间') from exc
+
+
+@router.post('/storage')
+def storage(req: Developer, request: Request):
+    with authorized(req, request) as app:
+        return app.wave_storage.info()
+
+
+@router.post('/storage/save')
+def save_storage(req: StorageChoice, request: Request):
+    with authorized(req, request) as app:
+        try:
+            return app.wave_storage.select(req.directory)
+        except (ValueError, OSError, RuntimeError):
+            raise HTTPException(422, '数据文件夹不可用，请选择可写入的目录') from None
 
 
 @router.post('/preview')

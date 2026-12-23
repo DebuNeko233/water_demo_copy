@@ -10,7 +10,7 @@ import { monitorRequestAllowed } from './monitor-api'
 import { BackendManager } from './backend-manager'
 import { EventStream } from './event-stream'
 import { installLogging } from './logging'
-import type { BackendStatus } from '../shared/bridge'
+import type { BackendStatus, DataFolder } from '../shared/bridge'
 
 const mainDirectory = path.dirname(fileURLToPath(import.meta.url))
 // One exact user-provided ICO is used for Windows exe, BrowserWindow and favicon.
@@ -78,12 +78,16 @@ async function requireDeveloper(token: unknown): Promise<void> {
   await backend.request('POST', '/api/users/developer/check', { admin_token: token }, token)
 }
 
+function dataFolder(token: string): Promise<DataFolder> {
+  return backend.request('POST', '/api/recordings/storage', {admin_token:token}, token) as Promise<DataFolder>
+}
+
 function registerIpc(): void {
   let opening = 0
   registerCollector(()=>mainWindow, checkSender, requireDeveloper, async token=>{
     const info = await backend.request('POST','/api/recordings/status',{admin_token:token},token) as {hardware_connected:boolean}
     return opening > 0 || info.hardware_connected !== false
-  })
+  }, dataFolder)
   ipcMain.handle('backend:status', (event) => {
     checkSender(event)
     return backend.status
@@ -163,12 +167,35 @@ function registerIpc(): void {
     }
     console[level]('[renderer:' + source + ']', message)
   })
+  // 只接受操作名。自定义路径必须来自本次原生选择器，不能由 Renderer 传入。
+  ipcMain.handle('system:data-folder', async (event, token: string, action: unknown) => {
+    checkSender(event)
+    await requireDeveloper(token)
+    const current = await dataFolder(token)
+    if (action === 'read') return current
+    if (action === 'open') {
+      if (!current.available || await shell.openPath(current.directory)) throw new Error('数据文件夹不可用')
+      return current
+    }
+    if (action !== 'choose' && action !== 'reset') throw new Error('Invalid folder action')
+    let directory: string | null = null
+    if (action === 'choose') {
+      const result = await dialog.showOpenDialog(mainWindow!, {
+        title: '选择数据文件夹', properties: ['openDirectory','createDirectory'],
+        defaultPath: current.available ? current.directory : undefined,
+      })
+      checkSender(event)
+      if (result.canceled || !result.filePaths.length) return current
+      directory = result.filePaths[0]
+    }
+    return backend.request('POST', '/api/recordings/storage/save', {admin_token:token,directory}, token)
+  })
   ipcMain.handle('system:open-recordings', async (event, token: unknown) => {
     checkSender(event)
     await requireDeveloper(token)
-    const root = app.isPackaged ? path.join(app.getPath('userData'), 'data')
-      : process.env.APP_DATA_DIR || path.join(os.homedir(), '.python-electron-vue-sample')
-    const directory = path.join(root, 'recordings')
+    const root = await dataFolder(token as string)
+    if (!root.available) throw new Error('数据文件夹不可用')
+    const directory = path.join(root.directory, 'recordings')
     fs.mkdirSync(directory, { recursive: true })
     if (fs.lstatSync(directory).isSymbolicLink()) throw new Error('Invalid recording directory')
     const error = await shell.openPath(directory)

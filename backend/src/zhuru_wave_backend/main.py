@@ -18,6 +18,7 @@ from .api.waveform import router as waveform_router
 from .api.incidents import router as incidents_router
 from .services.incident_store import IncidentStore
 from .api.recordings import router as recordings_router
+from .services.wave_storage import WaveStorage
 from .services.recording_hub import RecordingHub
 from .services.playback import PlaybackLibrary
 from .api.raw_signal import router as raw_signal_router
@@ -50,10 +51,11 @@ async def lifespan(app: FastAPI):
     app.state.jobs = DemoJobs(app.state.events.publish)
     app.state.video_source = VideoSourceStore()
     app.state.waveform_profile = WaveProfileStore()
+    storage = app.state.wave_storage = WaveStorage(data_directory())
     root = data_directory()/'recordings'
-    app.state.recorder = RecordingHub(root)
-    app.state.playback = PlaybackLibrary(root)
-    app.state.incidents = IncidentStore(data_directory()/'incidents',
+    app.state.recorder = RecordingHub(root, storage=storage)
+    app.state.playback = PlaybackLibrary(root, storage=storage)
+    app.state.incidents = IncidentStore(data_directory()/'incidents', storage=storage,
                                         enabled=os.environ.get('ZV_INCIDENT_ARCHIVE') != '0')
     app.state.wave_stream = PythonVideoStream(recorder=app.state.recorder, incidents=app.state.incidents)
     app.state.audit = OperationAudit()

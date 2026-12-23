@@ -17,6 +17,7 @@ from .recording_metadata import _json, inspect_recording
 from .recording_session import RecordingSession
 from .display_sampling import legacy_stride
 from .recording_writer import check_space
+from .wave_storage import output_folder
 from .video_source import VideoSourceSettings
 
 
@@ -34,13 +35,19 @@ def _display_bounds(meta, info):
 
 
 class PlaybackLibrary:
-    def __init__(self, root):
+    def __init__(self, root, *, storage=None):
+        self.storage = storage
         self.root = root
         self.lock = Lock()
         self.slots = BoundedSemaphore(2)
         self.opened = OrderedDict()
 
+    def libraries(self):
+        return tuple(self.storage.recordings()) if self.storage else (self.folder(),)
+
     def folder(self):
+        if self.storage:
+            return output_folder(self.storage.current, 'recordings')
         self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
         if self.root.is_symlink():
             raise ValueError('录制目录无效')
@@ -48,7 +55,20 @@ class PlaybackLibrary:
 
     def catalog(self, current):
         entries = []
-        for folder in self.folder().iterdir():
+        seen = set()
+        for directory in self.libraries():
+            try:
+                for item in self._entries(directory, current):
+                    if item['id'] not in seen:
+                        entries.append(item)
+                        seen.add(item['id'])
+            except OSError:
+                continue
+        return sorted(entries, key=lambda r: r['created'], reverse=True)
+
+    def _entries(self, directory, current):
+        entries = []
+        for folder in directory.iterdir():
             if (
                 not re.fullmatch('[0-9a-f]{32}', folder.name)
                 or folder.is_symlink()
@@ -81,7 +101,7 @@ class PlaybackLibrary:
                         'readable': False,
                     }
                 )
-        return sorted(entries, key=lambda r: r['created'], reverse=True)
+        return entries
 
     def close(self):
         with self.lock:
@@ -101,14 +121,19 @@ class PlaybackLibrary:
         if key:
             if not re.fullmatch('[0-9a-f]{32}', key):
                 raise ValueError('录制编号无效')
-            path = self.folder() / key / 'metadata.json'
+            for root in self.libraries():
+                if (root / key).is_dir():
+                    path = root / key / 'metadata.json'
+                    break
+            else:
+                raise ValueError('录制不存在或目录不可用')
         else:
             path = Path(selected)
         if not path.is_absolute() or path.is_symlink() or path.parent.is_symlink():
             raise ValueError('录制路径无效')
         # 本机分段不能绕过发布清单，避免未收尾的录制被当作完整外部文件。
         if path.suffix.lower() == '.zwraw' and (
-            path.parent.parent.resolve() == self.root.resolve()
+            path.parent.parent.resolve() in self.libraries()
             or (path.parent / 'source_index.bin').exists()
         ):
             if not path.with_name('metadata.json').is_file():
@@ -233,12 +258,12 @@ class PlaybackLibrary:
             ) + ((stride,) if xy else ())
 
     def export(self, handle, start, count):
+        folder = self.folder() / 'exports'
         data, channels, rate, triggers, first, _, demo = self.read(handle, start, count)
         if len(data) != count:
             raise ValueError('导出终点超过录制范围')
-        folder = self.folder() / 'exports'
         folder.mkdir(exist_ok=True)
-        if folder.is_symlink():
+        if folder.is_symlink() or folder.resolve() != folder:
             raise ValueError('导出目录无效')
         check_space(folder)
         out = folder / f'wave_{start}_{start + count}_{uuid4().hex[:10]}.csv'

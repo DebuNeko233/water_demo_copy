@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import os
+from pathlib import Path
 from queue import Full, Queue
 import sqlite3
 from threading import BoundedSemaphore, Thread
@@ -17,6 +18,7 @@ from loguru import logger
 import numpy as np
 
 from .scope_render import render
+from .wave_storage import output_folder
 from .recording_bundle import MAX_ARCHIVE, pack_event, read_event
 
 
@@ -87,7 +89,8 @@ def wave_plot(info, source, data, start, count, mode, cursor, *, preview=False):
 
 
 class IncidentStore:
-    def __init__(self, root, *, enabled=True):
+    def __init__(self, root, *, enabled=True, storage=None):
+        self.storage = storage
         self.root = root
         self.enabled = enabled
         self.failed = False
@@ -186,29 +189,33 @@ class IncidentStore:
             self.failure()
             return None
         uid = uuid4().hex
-        if self._submit(self._begin, uid, now(), source, detector, result, actor, projection, display):
+        # 在首个 NG 就固定输出根目录，排队、收尾和压缩期间都不能改写目标。
+        location = self.storage.current if self.storage else None
+        if self._submit(self._begin, uid, now(), source, detector, result, actor, projection, display, location):
             self.reserved += followups
             return uid
         return None
 
-    def _begin(self, uid, at, source, detector, result, actor, projection, display):
+    def _begin(self, uid, at, source, detector, result, actor, projection, display, location):
         info = snapshot(detector, result)
         info['actor'] = actor
         info['profile']['projection'] = projection
         info['version'] = digest(info['profile'])
         info['signal'] = bool(result.get('signal'))
         with self.connection() as db:
-            db.execute('INSERT INTO incidents(uid,at,source,info) VALUES(?,?,?,?)',
-                       (uid, at, source, encode(info)))
+            assets = {'location': str(location)} if location and location != self.storage.default else {}
+            db.execute('INSERT INTO incidents(uid,at,source,info,assets) VALUES(?,?,?,?,?)',
+                       (uid, at, source, encode(info), encode(assets)))
         if display and info['signal']:
             self.snapshots[uid] = display
         if not info['signal']:
             with self.connection() as db:
                 db.execute("UPDATE incidents SET evidence='partial' WHERE uid=?", (uid,))
 
-    def _write(self, uid, name, data):
-        path = self.root / (uid + '.' + name)
-        temp = self.root / (path.name + '.tmp')
+    def _write(self, uid, name, data, location=None):
+        root = output_folder(Path(location), 'incidents') if location else self.root
+        path = root / (uid + '.' + name)
+        temp = root / (path.name + '.tmp')
         try:
             with temp.open('xb') as f:
                 f.write(data)
@@ -226,6 +233,7 @@ class IncidentStore:
         if row is None:
             return
         assets, info = json.loads(row['assets']), json.loads(row['info'])
+        location = assets.get('location')
         state = 'partial'
         try:
             if values is not None:
@@ -234,18 +242,18 @@ class IncidentStore:
                 if ttl is not None:
                     info['gate'] = base64.b64encode(np.packbits(ttl < .2)).decode('ascii')
                 payload = pack_event(row, info, values, ttl, index, display)
-                assets['tar.zst'] = self._write(uid, 'tar.zst', payload)
+                assets['tar.zst'] = self._write(uid, 'tar.zst', payload, location)
                 state = 'partial' if meta['truncated'] else 'complete'
             elif display:
-                assets['scope'] = self._write(uid, 'scope', encode(display).encode())
+                assets['scope'] = self._write(uid, 'scope', encode(display).encode(), location)
         except Exception:
             self.failure()
             # 压缩或写盘失败仍尝试保全数值证据，不把失败标为完整。
             try:
                 if isinstance(values, np.ndarray):
-                    assets['wave'] = self._write(uid, 'wave', values.astype('<f8', copy=False).tobytes())
+                    assets['wave'] = self._write(uid, 'wave', values.astype('<f8', copy=False).tobytes(), location)
                 if display:
-                    assets['scope'] = self._write(uid, 'scope', encode(display).encode())
+                    assets['scope'] = self._write(uid, 'scope', encode(display).encode(), location)
             except Exception:
                 self.failure()
         with self.connection() as db:
@@ -258,14 +266,18 @@ class IncidentStore:
                        (outcome, ended, duration, uid))
 
     def _read(self, row, name, spec):
-        path = self.root / (row['uid'] + '.' + name)
+        location = json.loads(row['assets']).get('location')
+        root = Path(location) / 'incidents' if location else self.root
+        path = root / (row['uid'] + '.' + name)
         try:
+            if location and (not root.is_absolute() or root.resolve(strict=True) != root):
+                return None
             if path.is_symlink() or path.stat().st_size != spec['size'] or spec['size'] > MAX_ARCHIVE:
                 return None
             data = path.read_bytes()
             if sha256(data).hexdigest() == spec['sha']:
                 return data
-        except OSError:
+        except (OSError, RuntimeError):
             pass
         return None
 
@@ -299,7 +311,10 @@ class IncidentStore:
         if display and not any(any(batch['paths']) for batch in display['batches']):
             display = None
         state = row['evidence']
-        if missing:
+        if missing and 'location' in assets:
+            # 移动硬盘暂时离线时不永久修改索引，重连后可重新校验。
+            state = 'partial'
+        elif missing:
             state = 'partial'
             with self.connection() as db:
                 db.execute("UPDATE incidents SET evidence='partial' WHERE id=? AND evidence='complete'",

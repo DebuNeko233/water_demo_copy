@@ -90,3 +90,13 @@ test('follow mode reuses the live monitor canvas and keeps transport and playbac
   assert.match(playback,/data.channels.length<2\?'split':'xy'/)
   assert.match(playback,/selected.value.x===x.value && selected.value.y===y.value/)
 })
+
+test('incident review switches annotations on the same waveform and keeps evidence accessible', () => {
+  const view = renderer('components/IncidentHistory.vue')
+  assert.doesNotMatch(view, /仅覆盖已采窗口|连续性未验证|continuity_unverified/)
+  assert.match(view, /v-model="annotated".*role="switch"/)
+  assert.match(view, /:layout="annotated\?selected.layout:null"/)
+  for (const name of ['上一条','下一条','同步波形','判定依据','邻近操作','仅判定窗','样点游标']) {
+    assert.ok(view.includes(name), name)
+  }
+})

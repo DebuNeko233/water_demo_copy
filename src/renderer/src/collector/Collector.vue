@@ -968,7 +968,7 @@ onMounted(async () => {
     const status = await api.status()
     nativeAvailable.value = status.available
     if (!form.output) form.output = status.defaultOutput
-    splitter.output = form.output
+    if (!splitter.output) splitter.output = status.defaultExport
   } catch (e) { log(String(e), 'error') }
 })
 onBeforeUnmount(() => {

@@ -5,6 +5,8 @@
 
 ## Active task
 
+2026-12-23 在「系统设置 → 数据文件夹」选择新录制、异常压缩包和波形导出的保存位置。账号、设置和异常索引留在应用数据目录，切换时保留历史路径。新版[异常记录](incidents-accounts.md)按日期分组浏览，在同一波形上切换七区标注。切换目录、重启和历史读取见 `backend/tests/test_wave_storage.py`。
+
 2026-12-22 主监控增加[适应当前波形](scope-data.md#波形显示范围)，默认仅连续两窗越界后扩展。新[异常记录](incidents-accounts.md#异常录制包)改用两个后台线程写入 Zstd 录制包，移除静态存档图。设置导入和 Wave Collector 回放都可直接选择压缩包。开发环境更新后执行 `uv sync --project backend`。已用三份实采录制抽测视野，用 112242 的 28 个 NG 窗口核对两处导入的采样。现场还需验证接入实机后的显示和写盘负载。
 
 2026-12-22 后端发行包更名为 `zhuru-wave-backend`，Python 模块和 Nuitka 扩展名为 `zhuru_wave_backend`。开发与发行入口、运行时清单、采集驱动路径和编译校验已同步。更新后运行 `uv sync --project backend`，或直接使用 `pnpm dev`、`pnpm build`。新名称首次构建会重新生成原生扩展。应用数据目录和通信协议不变。

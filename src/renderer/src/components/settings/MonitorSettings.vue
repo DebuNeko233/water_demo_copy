@@ -4,6 +4,7 @@ import type { VideoSourceSettings, RecordingInfo } from '../../services/video-so
 import type { WaveProfile } from '../../services/waveform-video'
 import { sourceProblem, sourceForSave, detectorProblem } from './validation'
 import SplineControls from '../SplineControls.vue'
+import StorageSettings from './StorageSettings.vue'
 import AccountSettings from './AccountSettings.vue'
 import './settings.css'
 
@@ -31,6 +32,7 @@ const pages = {
   source: { title:'数据来源', action:'保存来源', icon:'M2 12h5l2-8 5 16 3-8h5' },
   display: { title:'波形显示', action:'', icon:'M3 4h18v14H3z M8 21h8 M5 12h3l2-5 4 8 2-5h3' },
   detector: { title:'检测参数', action:'保存检测参数', icon:'M4 6h6m4 0h6M4 18h10m4 0h2M4 12h2m4 0h10 M10 4h4v4h-4z M6 10h4v4H6z M14 16h4v4h-4z' },
+  storage: { title:'数据文件夹', action:'', icon:'M3 8V5h7l2 2h9v12H3z M3 10h18' },
   access: { title:'账户管理', action:'', icon:'M12 3l8 3v6q0 6-8 9-8-3-8-9V6z M9 12l2 2 4-5' },
   archive: { title:'配置迁移', action:'', icon:'M3 4h18v5H3z M5 9v11h14V9 M10 13h4' },
 }
@@ -47,6 +49,7 @@ const dirty = computed(()=>({
   source: JSON.stringify(saved)!==JSON.stringify(value.value) || (props.source.kind==='csv' && !!props.file),
   detector: props.preset || JSON.stringify(props.profile)!==initialProfile,
   display: false,
+  storage: false,
   access: false,
   archive: false
 }))
@@ -115,6 +118,7 @@ onBeforeUnmount(()=>dialog.value?.close())
             <SplineControls/>
             <slot name="display"/>
           </section>
+          <StorageSettings v-if="page==='storage'" :token="token"/>
           <AccountSettings v-if="page==='access'" :token="token"/>
           <div v-if="page==='archive'" class="stack">
             <section>

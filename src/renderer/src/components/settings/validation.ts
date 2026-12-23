@@ -17,7 +17,7 @@ export function sourceForSave(saved: VideoSourceSettings, edit: VideoSourceSetti
   }
   if (['csv','hantek'].includes(edit.kind)) take('scan_channel','beam_channel','ttlb_channel')
   if (['csv','demo','live_demo','hantek'].includes(edit.kind)) {
-    take('scan_min','scan_max','beam_min','beam_max')
+    take('scan_min','scan_max','beam_min','beam_max','auto_expand')
     if (edit.kind !== 'hantek') take('raw_window_s')
   }
   return result

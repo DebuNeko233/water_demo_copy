@@ -11,11 +11,13 @@ from uuid import uuid4
 from loguru import logger
 
 from .recording_writer import ArchiveWriter
+from .wave_storage import output_folder
 
 
 class RecordingHub:
     # 每块最多 4096 行三通道 float32，按需持有至多 96 MiB，应对分段同步抖动。
-    def __init__(self, root, *, capacity=2048):
+    def __init__(self, root, *, capacity=2048, storage=None):
+        self.storage = storage
         self.root = root
         self.cv = Condition()
         self.reader = self.worker = None
@@ -119,7 +121,8 @@ class RecordingHub:
             }
             self.worker = Thread(
                 target=self._write,
-                args=(reader.source, reader.mask),
+                # 开始录制时固定目录，切换设置不拆分已经在写的会话。
+                args=(reader.source, reader.mask, self.storage.current if self.storage else None),
                 daemon=True,
                 name='ZeboVision-Recording',
             )
@@ -143,11 +146,12 @@ class RecordingHub:
                 disconnected=self._disconnected() and self.info['state'] == 'recording',
             )
 
-    def _write(self, source, mask):
+    def _write(self, source, mask, location=None):
         state = 'error'
         reason = 'write_failed'
         try:
-            with ArchiveWriter(self.root / self.info['id'], source, mask) as writer:
+            root = output_folder(location, 'recordings') if location else self.root
+            with ArchiveWriter(root / self.info['id'], source, mask) as writer:
                 while True:
                     with self.cv:
                         self.cv.wait_for(
