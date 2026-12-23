@@ -165,7 +165,7 @@ class IncidentCapture:
                     truncated=first>lo-pad or stop<hi+pad)
         self.store.submit_followup(self.store.save_wave, uid, meta, values)
 
-    def observe(self, source, cap, detector, result, live):
+    def observe(self, source, cap, detector, result, live, *, freeze=None):
         if not self.store.enabled or not self.store.worker:
             return
         try:
@@ -210,9 +210,9 @@ class IncidentCapture:
                                                    else metadata.get('hardware_volts_per_div'))
                 elif source in ('demo','live_demo'):
                     projection['origin'] = 'live_demo'
-                # 判定窗可能早于首个 NG 帧。趁当前投影尚未推进，取与标定预览相同的独立快照。
+                # 只在首次确认 NG 时固定主画面，原始归档仍独立截取判定窗。
                 try:
-                    display = snapshot_data(cap)
+                    display = freeze() if freeze else snapshot_data(cap)
                     display['protect_crossings'] = True
                 except Exception:
                     self.store.failure()

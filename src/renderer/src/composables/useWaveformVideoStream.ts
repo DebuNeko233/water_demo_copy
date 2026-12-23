@@ -1,6 +1,7 @@
 import { shallowRef } from 'vue'
 import type { ActiveGeometry } from '../utils/waveform-layout.mjs'
-import type { XYDisplay } from '../services/scope-data'
+import type { XYDisplay, ScopeView } from '../services/scope-data'
+import { fitLevel } from '../services/scope-fit'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { waveformCSV } from '../services/waveform-csv'
 import { describeVideoOpenError } from '../utils/video-open-error.mjs'
@@ -13,7 +14,8 @@ import {
 
 export type StreamStatus = 'idle' | 'connecting' | 'warming' | 'running' | 'error'
 
-export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>undefined, signedIn=()=>true) {
+export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>undefined, signedIn=()=>true,
+                                       scopeView:()=>ScopeView|undefined=()=>undefined) {
   const status = ref<StreamStatus>('idle')
   const acquisition = ref<DetectionResult['acquisition']>()
   const result = ref<DetectionResult | null>(null)
@@ -163,7 +165,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     const sid = sessionId
     if (!isPlaying.value || !sid || expectedVersion !== version) return
     const started = performance.now()
-    const reading = readWaveFrame(sid, displayBatchSize())
+    const reading = readWaveFrame(sid, displayBatchSize(), scopeView()??{level:fitLevel.value})
     pendingRead = reading
     try {
       const packet = await reading
@@ -198,7 +200,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     // response from advancing the new waveform session.
     const request = commandChain.then(async () => {
       if (pendingRead) await pendingRead.catch(() => undefined)
-      return openWaveVideo(Math.max(0, timeS), detectOnOpen, developerToken())
+      return openWaveVideo(Math.max(0, timeS), detectOnOpen, developerToken(), {level:fitLevel.value})
     })
     commandChain = request.then(() => undefined, () => undefined)
     try {
@@ -263,7 +265,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     reachedEnd = false
     const request = commandChain.then(async () => {
       if (pendingRead) await pendingRead.catch(() => undefined)
-      return seekWaveVideo(sid, Math.max(0, Math.min(duration.value || timeS, timeS)), developerToken())
+      return seekWaveVideo(sid, Math.max(0, Math.min(duration.value || timeS, timeS)), developerToken(), scopeView()??{level:fitLevel.value})
     })
     commandChain = request.then(() => undefined, () => undefined)
     try {

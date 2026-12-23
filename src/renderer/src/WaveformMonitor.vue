@@ -36,7 +36,9 @@ const isAdmin=computed(()=>user.value?.role==='developer')
 const canDetect=computed(()=>!!token.value && !!user.value)
 const canReview=computed(()=>user.value?.role==='supervisor'||isAdmin.value)
 const {unread,markViewed}=useIncidentNotice(()=>canReview.value?user.value:undefined,incidentsOpen)
-const d=useWaveformVideoStream(()=>isAdmin.value?token.value:undefined,()=>!!token.value)
+const monitorScope=ref<InstanceType<typeof WaveScope>>()
+const d=useWaveformVideoStream(()=>isAdmin.value?token.value:undefined,()=>!!token.value,
+  ()=>monitorScope.value?.viewState())
 const scenarios=ref<RawScenario[]>([])
 const csvFile=ref<File|null>(null)
 const recordingInfo=ref<RecordingInfo|null>(null)
@@ -93,7 +95,6 @@ const chartMode=ref<'entropy'|'symmetry'>('entropy')
 // display 是增量包。切换工作区时直接移动同一个画布，保留已经累积的样点和跟踪框。
 const collectorStage=shallowRef<HTMLElement|null>(null)
 const settingsStage=shallowRef<HTMLElement|null>(null)
-const monitorScope=ref<InstanceType<typeof WaveScope>>()
 function fitMonitor(){
   message.value=monitorScope.value?.fitView()?'':'当前没有可适应的完整波形'
 }

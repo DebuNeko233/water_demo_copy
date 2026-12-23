@@ -1,4 +1,14 @@
+export interface ScopeView {
+  level: number
+  bounds?: number[] | null
+  previous?: number[] | null
+  checked?: number | null
+  end?: number | null
+  min_height?: number
+}
+
 export interface XYDisplay {
+  capture?: {view:ScopeView|null;restart:boolean}
   format: 'xy-f32le-link-v1'
   mode?: 'crt'|'xy'
   unit?: string

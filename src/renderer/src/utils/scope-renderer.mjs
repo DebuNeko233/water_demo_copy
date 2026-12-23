@@ -174,6 +174,11 @@ export class Scope {
    this.reframe(this.data.bounds)
  }
  get viewBounds(){return this.viewport?.bounds}
+ get viewState(){
+   const v=this.viewport
+   return {level:this.fitLevel,bounds:v?.bounds.slice(),previous:v?.previous?.slice(),
+           checked:v?.checked,end:v?.end,min_height:v?.minHeight}
+ }
  fitView(){
    if(!this.viewport?.fit())return false
    this.reframe(this.viewport.bounds)
@@ -261,10 +266,12 @@ export class Scope {
  }
  update(data) {
    if(data.viewport){
-     if(!this.viewport || String(this.viewport.original)!==String(data.bounds)){
-       this.viewport=new ScopeViewport(data.bounds)
+     // 异常首帧自带全部在窗显示块。主画面和历史从同一视野继续双窗确认。
+     if(data.capture || !this.viewport || String(this.viewport.original)!==String(data.bounds)){
+       this.viewport=new ScopeViewport(data.bounds,data.capture?.view)
      }
-     const bounds=this.viewport.update(data)
+     if(data.capture?.view)this.fitLevel=data.capture.view.level
+     const bounds=this.viewport.update(data.capture?{...data,reset:data.capture.restart}:data)
      if(!data.reset && this.data?.viewport && this.data.bounds!==bounds)this.reframe(bounds)
      data={...data,bounds}
    }else this.viewport=undefined

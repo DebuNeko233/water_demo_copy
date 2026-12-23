@@ -8,7 +8,7 @@ from collections import deque
 from dataclasses import replace
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, FiniteFloat, model_validator
 
 from .incident_capture import IncidentCapture
 from .sample_check.stream import SampleStream
@@ -34,13 +34,36 @@ class VideoDimensionsMismatch(InvalidFrame):
             '分辨率不一致，请管理员重新标注')
 
 
+Bounds = tuple[FiniteFloat, FiniteFloat, FiniteFloat, FiniteFloat]
+
+
+class ScopeView(BaseModel):
+    """上一显示帧的视野和拟合状态，仅用于还原画面，不修改采样或检测配置。"""
+    level: int = Field(ge=0, le=3, strict=True)
+    bounds: Bounds | None = None
+    previous: Bounds | None = None
+    checked: FiniteFloat | None = None
+    end: FiniteFloat | None = None
+    min_height: FiniteFloat = Field(default=.05, ge=0)
+
+    @model_validator(mode='after')
+    def valid_view(self):
+        for row in (self.bounds, self.previous):
+            if row and not (row[0] < row[1] and row[2] < row[3] and
+                            all(abs(v) <= 1e12 for v in row)):
+                raise ValueError('无效显示范围')
+        return self
+
+
 class WaveVideoOpenInput(BaseModel):
+    scope_view: ScopeView | None = None
     admin_token: str | None = Field(default=None, max_length=128)
     start_time_s: float = Field(default=0.0, ge=0.0, le=86400, allow_inf_nan=False)
     detecting: bool = False
 
 
 class VideoNextInput(BaseModel):
+    scope_view: ScopeView | None = None
     session_id: str = Field(min_length=1, max_length=64)
     batch_frames: int = Field(default=1, ge=1, le=6)
 
@@ -81,6 +104,8 @@ class PythonVideoStream:
         self._live_cv = threading.Condition(self._lock)
         self._live_thread: threading.Thread | None = None
         self._live_stop = False
+        self._scope_view = None
+        self._live_event = None
         self._live_packet: dict | None = None
         self._live_overlay_result: dict | None = None
         self._live_serial = 0
@@ -92,7 +117,9 @@ class PythonVideoStream:
             self._incidents.reset()
         self._live_stop = True
         self._live_cv.notify_all()
+        self._live_event = None
         self._live_packet = None
+        self._display = DisplayWindow()
         self._live_overlay_result = None
         if self._cap is not None:
             self._cap.release()
@@ -129,6 +156,7 @@ class PythonVideoStream:
                     self._sample_stream.reset()
             if self._detecting != enabled and self._source_kind in LIVE_WAVES:
                 self._live_served = self._live_serial
+                self._live_event = None
                 self._detect_after = time.monotonic()
             self._detecting = enabled
             if not enabled:
@@ -207,6 +235,7 @@ class PythonVideoStream:
                 self._next_index = 0
                 if not live:
                     self._seek_capture(req.start_time_s)
+                self._scope_view = req.scope_view
                 packet = self._next_locked()
                 if packet['ended']:
                     raise InvalidFrame('波形源没有可用样点')
@@ -258,11 +287,13 @@ class PythonVideoStream:
         with self._lock:
             self._verify(req.session_id)
             self._seek_capture(req.time_s)
+            self._scope_view = req.scope_view
             return self._next_locked()
 
     def next(self, req: VideoNextInput) -> dict:
         with self._live_cv:
             self._verify(req.session_id)
+            self._scope_view = req.scope_view
             if self._source_kind in LIVE_SOURCES:
                 deadline = time.monotonic() + 5.0
                 while (self._live_serial <= self._live_served and not self._live_error
@@ -273,8 +304,20 @@ class PythonVideoStream:
                     raise InvalidFrame(self._live_error)
                 if self._live_packet is None or self._live_serial <= self._live_served:
                     raise InvalidFrame('等待实时画面超时，请检查数据源连接')
+                now = time.monotonic()
+                event = self._live_event
+                self._live_event = None
+                # 只暂存一帧。短时间内优先呈现 NG 首帧，暂停后直接恢复最新完整窗。
+                if event:
+                    serial, frame = event
+                    if now - frame['display']['end'] <= .15 and not self._display.reset:
+                        self._live_served = serial
+                        return frame
                 self._live_served = self._live_serial
-                return dict(self._live_packet, display=self._display.live(self._cap, time.monotonic()))
+                display = self._display.live(self._cap, now)
+                if event:
+                    display = self._display.keyframe(display, self._view_state())
+                return dict(self._live_packet, display=display)
             return self._next_file_locked(req)
 
     def preview_recording(self, sid, after):
@@ -322,10 +365,14 @@ class PythonVideoStream:
             total_decode_ms += cost['decode_ms']
             total_analysis_ms += cost['analysis_ms']
             count += 1
+            # 合并回放帧时在异常首帧交付，不能用后续画面覆盖事件。
+            if 'display' in candidate:
+                break
         if packet is None:
             return {'ended': True}
         start_preview = time.perf_counter()
-        packet['display'] = self._display.offline(self._cap)
+        if 'display' not in packet:
+            packet['display'] = self._display.offline(self._cap)
         packet['performance'] = {
             'frames': count,
             'decode_ms': round(total_decode_ms / count, 2),
@@ -371,6 +418,10 @@ class PythonVideoStream:
                     return
                 self._live_packet = packet
                 self._live_serial += 1
+                if 'display' in packet:
+                    self._live_event = (self._live_serial, packet)
+                elif self._display.reset:
+                    self._live_event = None
                 self._live_cv.notify_all()
 
     @staticmethod
@@ -459,6 +510,9 @@ class PythonVideoStream:
         self._last_live_tick = tick
         self._last_live_time = elapsed
         return elapsed
+
+    def _view_state(self):
+        return self._scope_view.model_dump(mode='json') if self._scope_view else None
 
     def _next_locked(self, with_preview: bool = True, *, received=False) -> dict:
         started = time.perf_counter()
@@ -551,10 +605,16 @@ class PythonVideoStream:
                 analyzed_ms=round((time.monotonic()-self._cap.started)*1000, 2),
                 processing_ms=round((time.monotonic()-latest.received)*1000, 2) if latest else None)
         if self._incidents and self._detecting:
-            self._incidents.observe(self._source_kind, self._cap, self._detector, result, realtime)
+            def freeze():
+                delta = (self._display.live(cap, time.monotonic()) if realtime
+                         else self._display.offline(cap))
+                packet['display'] = self._display.keyframe(delta, self._view_state())
+                return packet['display']
+
+            self._incidents.observe(self._source_kind, cap, self._detector, result, realtime, freeze=freeze)
             result['archive_failed'] = self._incidents.store.failed
             result['archive_disabled'] = not self._incidents.store.enabled
-        if with_preview:
+        if with_preview and 'display' not in packet:
             packet['display'] = (self._display.live(self._cap, time.monotonic()) if realtime
                                  else self._display.offline(self._cap))
             packet['performance']['preview_ms'] = round((time.perf_counter()-analyzed)*1000, 2)

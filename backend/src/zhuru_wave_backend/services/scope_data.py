@@ -115,7 +115,7 @@ def snapshot_data(cap):
                                         positions=indices, previous=previous, hardware=True, seams=seams)
             batches.append(dict(start=int(indices[0]), stop=int(indices[-1])+1, paths=[path], steps=[steps], seams=seams))
         return packet(cap.source, batches, reset=True, rate=cap.pipeline.rate, begin=batches[0]['start'], end=batches[-1]['stop'])
-    # 标定和异常证据必须保留判定时的形态窗。
+    # 标定使用形态窗。异常记录从主画面取当前显示窗。
     return DisplayWindow().offline(cap, analysis=True)
 
 
@@ -123,6 +123,9 @@ class DisplayWindow:
     """离线按样点更新，实时按收到时间保留。慢客户端仅丢显示增量。"""
 
     def __init__(self):
+        # 只引用已经编码的显示块。保留滚动窗内的旧增量，避免事件时再次抽稀。
+        self.visible = deque()
+        self.visible_points = 0
         self.protect_pending = False
         self.last = None
         self.last_point = None
@@ -131,6 +134,25 @@ class DisplayWindow:
         self.join = False
         self.gaps = np.empty(0, dtype=np.int64)
         self.stride = 0
+
+    def _retain(self, batches, begin, reset):
+        if reset:
+            self.visible.clear()
+            self.visible_points = 0
+        for batch in batches:
+            # 每点两个 f32 和一个链接字节，Base64 后正好 12 字节。
+            size = sum(map(len, batch['paths'])) // 12
+            if size:
+                self.visible.append((batch, size))
+                self.visible_points += size
+        while self.visible and (self.visible[0][0]['stop'] <= begin or self.visible_points > 1_000_000):
+            _, count = self.visible.popleft()
+            self.visible_points -= count
+
+    def keyframe(self, display, view):
+        # 完整帧同时供主画布和归档使用。保留原投影供七区坐标变换。
+        return dict(display, reset=True, batches=[batch for batch, _ in self.visible],
+                    capture=dict(view=view, restart=display['reset']))
 
     def observe_result(self, result):
         # 一个显示包可能合并多帧、多个已完成的检测窗。观察模式命中也要保留交叉证据。
@@ -204,10 +226,13 @@ class DisplayWindow:
         if not analysis:
             seconds = cap.source.import_window_ms / 1000 if cap.source.kind == 'csv' else cap.source.raw_window_s
             result['viewport'] = dict(auto=cap.source.auto_expand, span=seconds * pipe.rate)
+            self._retain(batches, lo, reset)
         return self._publish(result)
 
     def ingest(self, cap):
         chunk = cap.previous
+        if chunk is None or cap.quality == 'ACQUISITION_GAP':
+            self._retain((), 0, True)
         if (chunk is None or cap.quality == 'ACQUISITION_GAP'
                 or len(self.pending) == self.pending.maxlen):
             self.pending.clear()
@@ -231,14 +256,19 @@ class DisplayWindow:
             return
         self.join = True
         extent = _extent(x, y, valid)
-        self.pending.append(dict(start=chunk.received, stop=chunk.received, paths=[path], steps=[steps],
-                                 thinned=thinned, seams=seams, ranges=[extent] if extent else []))
+        batch = dict(start=chunk.received, stop=chunk.received, paths=[path], steps=[steps],
+                     thinned=thinned, seams=seams, ranges=[extent] if extent else [])
+        self.pending.append(batch)
+        # 后台判定不依赖客户端的拉帧速度。
+        span = cap.source.capture_window_ms / 1000 if hardware else cap.source.raw_window_s
+        self._retain((batch,), chunk.received - span, False)
 
     def live(self, cap, now):
         # 使用接收时间裁剪显示批次，不改变触发、检测或录制数据。
         source = cap.source
         span = source.capture_window_ms / 1000 if source.kind == 'hantek' else source.raw_window_s
         lo = now - span
+        self._retain((), lo, False)
         items = [b for b in self.pending if b['stop'] >= lo]
         self.pending.clear()
         result = packet(cap.source, items, reset=self.reset, begin=lo, end=now,

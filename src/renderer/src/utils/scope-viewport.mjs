@@ -24,10 +24,13 @@ function padded(bounds,i) {
 }
 
 export class ScopeViewport {
-  constructor(bounds){
+  constructor(bounds,view){
     this.original=bounds
-    this.bounds=bounds
-    this.minHeight=.05
+    this.bounds=view?.bounds??bounds
+    this.minHeight=view?.min_height??.05
+    this.checked=view?.checked
+    this.previous=view?.previous
+    this.end=view?.end
     this.parts=[]
   }
   update({begin,end,reset,batches,viewport:{auto,span}}){

@@ -302,3 +302,55 @@ def test_bundle_rejects_bad_names_links_truncation_and_large_output(root, monkey
     path.write_bytes(pack(raw))
     with pytest.raises(ValueError), bundle.recording_path(path):
         pytest.fail('oversize archive')
+
+
+def test_monitor_keyframe_is_the_archived_frame_even_inside_a_batch(root):
+    with TestClient(create_app()) as client:
+        token, post, sid = play(client)
+        view = dict(level=3, bounds=[-3.2, 3.1, -.3, 2.5], previous=[-3., 3., 0., 2.],
+                    checked=0, end=0, min_height=.05)
+        for _ in range(30):
+            frame = post('video/next', session_id=sid, batch_frames=6, scope_view=view)
+            assert not frame['ended']
+            assert not any(row['status'] == 'NG' for row in frame['samples'])
+            if frame['result']['status'] == 'NG':
+                break
+        display = frame['display']
+        assert display['reset'] and display['capture']['view'] == view
+        assert display['protect_crossings'] and display['batches']
+        assert display['begin'] < display['end'] == display['batches'][-1]['stop']
+        # 继续播放且改用别的拟合档位，不能改动首帧。
+        resumed = post('video/next', session_id=sid, scope_view={'level': 0})
+        assert resumed['frame_index'] == frame['frame_index'] + 1
+        assert 'capture' not in resumed['display']
+        client.app.state.incidents.jobs.join()
+        detail = post('incidents/detail', admin_token=token, id=1)
+        assert detail['frame'] == frame['frame_index']
+        assert detail['display'] == display
+        active = frame['result'].get('active_layout') or client.get('/api/waveform/profile').json()['layout']
+        assert detail['layout'] == active
+        assert detail['regions'] == frame['result']['bad_regions']
+        assert detail['baseline_bad'] == frame['result']['baseline_bad']
+
+
+def test_live_keyframe_retains_published_blocks_without_crossing_a_gap():
+    from zhuru_wave_backend.services.scope_data import DisplayWindow
+    from zhuru_wave_backend.services.video_source import VideoSourceSettings
+    from test_live_acquisition import signal
+
+    display = DisplayWindow()
+    cap = SimpleNamespace(source=VideoSourceSettings(kind='hantek', capture_window_ms=250),
+                          quality='', pipeline=SimpleNamespace(rate=10000, columns=(0, 1), ttl=None))
+    for seq in range(4):
+        cap.previous = SimpleNamespace(start=seq*400, samples=signal(seq).samples, received=seq*.1)
+        display.ingest(cap)
+        delta = display.live(cap, seq*.1)
+        assert len(delta['batches']) == 1
+    saved = display.keyframe(delta, {'level': 1})
+    assert [b['stop'] for b in saved['batches']] == pytest.approx([.1, .2, .3])
+    cap.quality = 'ACQUISITION_GAP'
+    cap.previous = SimpleNamespace(start=2000, samples=signal(5).samples, received=.4)
+    display.ingest(cap)
+    fresh = display.keyframe(display.live(cap, .4), None)
+    assert [b['stop'] for b in fresh['batches']] == [.4]
+    assert len(saved['batches']) == 3

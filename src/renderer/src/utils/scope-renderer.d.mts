@@ -1,7 +1,8 @@
-import type { ScopeDisplay } from '../services/scope-data'
+import type { ScopeDisplay, ScopeView } from '../services/scope-data'
 export class Scope {
   constructor(canvas:HTMLCanvasElement, fitLevel?:number)
   setFit(level:number):void
+  readonly viewState: ScopeView
   readonly viewBounds?: number[]
   fitView():boolean
   resize():void

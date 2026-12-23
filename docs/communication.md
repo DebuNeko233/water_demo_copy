@@ -174,6 +174,8 @@ Vue 组件
 
 ## 波形区间与数值绘图
 
+主画面请求 `/api/waveform/open`、`/api/video/next` 和 `/api/video/seek` 可携带 `scope_view`。首次打开可仅发 `{"level":1}`，后续附上当前 bounds、previous、checked、end 和 min_height。level 取 0 至 3，另外五项用于恢复视野和连续越界确认。它们不进入检测配置或原始数据。异常首帧发出 `reset=true` 的完整显示窗，`display.capture.view` 保存上述状态，`display.capture.restart` 标记是否同时重置越界确认。批量回放可在首个 NG 处提前返回，实际帧数见 performance.frames。实时检测独立运行，最近 150 ms 内优先交付未读的异常首帧，超时直接恢复当前显示窗。
+
 主监控的打开、跳转和下一帧响应在 XY 显示包中增加可选布尔字段 `display.protect_crossings`。例如 `"protect_crossings": true` 表示该包覆盖的结果中有 NG 或内部交叉命中，画布应保留完整实测轨迹。观察模式也生效。批量回放和实时队列在发送前合并保护标记，发送后清除。缺省时按显示点检查交叉，旧客户端可以忽略此字段。接口路径、权限和检测结果结构不变。
 
 主监控 XY 包提供 `display.viewport`，其中 `auto` 对应来源设置 `auto_expand`（默认开启），`span` 与 begin、end 同单位。各批次 `ranges` 的每行依次为 SCAN 和 BEAM 的最小值、最大值，剔除极端值后的四个同序边界，以及有效样点数。门控后超出初始范围的点也会传输，客户端按当前视野裁剪。标定、历史快照和独立回放不使用该扩展。

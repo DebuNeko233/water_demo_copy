@@ -1,4 +1,4 @@
-import type { XYDisplay } from './scope-data'
+import type { XYDisplay, ScopeView } from './scope-data'
 /** Reuse the secure desktop HTTP bridge; no video pixels travel back into Python. */
 import type { WaveLayout } from '../utils/waveform-layout.mjs'
 export type AlgorithmMode = 'decide' | 'observe' | 'off'
@@ -244,14 +244,14 @@ export function saveWaveProfile(profile:WaveProfile,adminToken:string):Promise<W
     profile:JSON.parse(JSON.stringify(profile)),admin_token:adminToken
   })
 }
-export function openWaveVideo(time:number,detecting:boolean,admin_token?:string):Promise<WaveSession> {
-  return window.desktop.backend.request('POST','/api/waveform/open',{start_time_s:time,detecting,admin_token})
+export function openWaveVideo(time:number,detecting:boolean,admin_token?:string,scope_view?:ScopeView):Promise<WaveSession> {
+  return window.desktop.backend.request('POST','/api/waveform/open',{start_time_s:time,detecting,admin_token,scope_view})
 }
-export function readWaveFrame(id:string,batch=1):Promise<WaveFrame> {
-  return window.desktop.backend.request('POST','/api/video/next',{session_id:id,batch_frames:batch})
+export function readWaveFrame(id:string,batch=1,scope_view?:ScopeView):Promise<WaveFrame> {
+  return window.desktop.backend.request('POST','/api/video/next',{session_id:id,batch_frames:batch,scope_view})
 }
-export function seekWaveVideo(id:string,time:number,admin_token?:string):Promise<WaveFrame> {
-  return window.desktop.backend.request('POST','/api/video/seek',{session_id:id,time_s:time,admin_token})
+export function seekWaveVideo(id:string,time:number,admin_token?:string,scope_view?:ScopeView):Promise<WaveFrame> {
+  return window.desktop.backend.request('POST','/api/video/seek',{session_id:id,time_s:time,admin_token,scope_view})
 }
 export function setWaveDetection(id:string,enabled:boolean):Promise<{detecting:boolean}> {
   return window.desktop.backend.request('POST',enabled?'/api/video/detection/start':'/api/video/detection/stop',{session_id:id})

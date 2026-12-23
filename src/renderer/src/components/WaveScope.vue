@@ -14,8 +14,9 @@ function fitView(){
   view.value=scope.viewBounds
   return true
 }
-defineExpose({fitView})
+defineExpose({fitView,viewState:()=>scope?.viewState})
 function update(display:ScopeDisplay){
+  if(display.format==='xy-f32le-link-v1'&&!display.capture)scope?.setFit(fitLevel.value)
   scope?.update(display)
   view.value=scope?.viewBounds
 }
