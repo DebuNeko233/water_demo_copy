@@ -32,18 +32,3 @@ class BuildDependencies(unittest.TestCase):
             self.assertEqual(sync.args[0], ['uv', 'pip', 'sync', '--python', python, '-'])
             self.assertEqual(sync.kwargs['input'], requirements)
             self.assertEqual(compile_call.args[0][:4], [python, '-I', '-m', 'nuitka'])
-
-    def test_resolved_build_dependencies_affect_cache_key(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(compiler, 'toolchain', return_value={}):
-            root = Path(folder)
-            for file in ('scripts/build.mjs', 'backend/pyproject.toml', 'backend/.python-version',
-                         'build/backend/requirements.txt'):
-                path = root / file
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.touch()
-            with patch.object(compiler, 'BUILD', root / 'build'):
-                source = root / 'src'
-                source.mkdir()
-                key = compiler.cache_key(source, b'tool==1')
-                self.assertEqual(key, compiler.cache_key(source, b'tool==1'))
-                self.assertNotEqual(key, compiler.cache_key(source, b'tool==2'))

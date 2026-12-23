@@ -34,11 +34,14 @@ class IncrementalTests(unittest.TestCase):
                                          'lib/compile-backend.py'))['compile_backend']
         self.calls = 0
         self.compiler = {'CL': '/O2'}
+        self.build_deps = b'compiler-tool==1\n'
         self.compile.__globals__.update(BUILD=self.build, run_nuitka=self.fake_nuitka,
+                                        build_requirements=lambda uv: self.build_deps,
                                         toolchain=lambda: self.compiler)
         self.binary = 'zhuru_wave_backend' + EXTENSION_SUFFIXES[0]
 
-    def fake_nuitka(self, work, uv):
+    def fake_nuitka(self, work, uv, requirements):
+        self.assertEqual(requirements, self.build_deps)
         self.calls += 1
         report = ('<report completion="yes" mode="package">'
                   '<module name="zhuru_wave_backend" kind="CompiledPythonPackage"/>'
@@ -88,6 +91,13 @@ class IncrementalTests(unittest.TestCase):
         self.assertEqual(self.build_once(), b'binary-5')
         self.assertEqual(self.build_once(force=True), b'binary-6')
         self.assertEqual(self.build_once(), b'binary-6')
+
+    def test_resolved_build_dependencies_invalidate_cache(self):
+        self.build_once()
+        self.build_deps = b'compiler-tool==2\n'
+        self.assertEqual(self.build_once(), b'binary-2')
+        self.assertEqual(self.build_once(), b'binary-2')
+        self.assertEqual(self.calls, 2)
 
     def test_invalid_or_incomplete_cache_triggers_compilation(self):
         self.build_once()
