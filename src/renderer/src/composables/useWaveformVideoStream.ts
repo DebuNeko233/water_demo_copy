@@ -12,7 +12,7 @@ import {
   type WaveFrame as AnnotatedFrame,
 } from '../services/waveform-video'
 
-export type StreamStatus = 'idle' | 'connecting' | 'warming' | 'running' | 'error'
+export type StreamStatus = 'idle' | 'connecting' | 'warming' | 'running' | 'retrying' | 'error'
 
 export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>undefined, signedIn=()=>true,
                                        scopeView:()=>ScopeView|undefined=()=>undefined) {
@@ -35,6 +35,8 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
   const isPlaying = ref(false)
   const hasSession = ref(false)
   const isDetecting = ref(false)
+  const retryDetection = ref(false)
+  let readFailures = 0
   let sessionId: string | null = null
   let reachedEnd = false
   let version = 0
@@ -62,6 +64,8 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     renderedFrame.value = undefined
     error.value = ''
     openIssue.value = null
+    readFailures = 0
+    retryDetection.value = false
   }
 
   function invalidate(): void {
@@ -155,21 +159,35 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
 
   function schedule(expectedVersion: number, delayMs: number): void {
     if (!isPlaying.value || expectedVersion !== version) return
+    if (timer !== null) clearTimeout(timer)
     timer = setTimeout(() => {
       timer = null
       void advance(expectedVersion)
     }, Math.max(0, delayMs))
   }
 
+  function failStream(message: string): void {
+    pause()
+    status.value = 'error'
+    result.value = null
+    error.value = message
+  }
+
   async function advance(expectedVersion: number): Promise<void> {
     const sid = sessionId
     if (!isPlaying.value || !sid || expectedVersion !== version) return
+    // 暂停后立刻恢复或换班时，旧请求可能仍在返回，避免并行推进同一会话。
+    if (pendingRead) {
+      schedule(expectedVersion, displayFrameInterval())
+      return
+    }
     const started = performance.now()
     const reading = readWaveFrame(sid, displayBatchSize(), scopeView()??{level:fitLevel.value})
     pendingRead = reading
     try {
       const packet = await reading
       if (version !== expectedVersion || sid !== sessionId) return
+      readFailures = 0
       if (packet.ended) {
         reachedEnd = true
         currentTime.value = duration.value
@@ -180,11 +198,23 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
       if (expectedVersion !== version || !isPlaying.value) return
       measureThroughput(packet, performance.now() - started)
       schedule(expectedVersion, displayFrameInterval() - (performance.now() - started))
-    } catch (reason) {
-      if (version !== expectedVersion) return
-      pause()
-      status.value = 'error'
-      error.value = 'Python 波形数据读取失败：' + String(reason)
+    } catch {
+      if (version !== expectedVersion || sid !== sessionId) return
+      if (!isLive.value) {
+        failStream('波形读取失败，请检查数据文件')
+        return
+      }
+      // USB 重连由采集端负责。显示端只重试当前会话，不能擅自重开设备、截断录制。
+      result.value = null
+      status.value = 'retrying'
+      const health = await acquisitionStatus(sid).catch(() => null)
+      if (version !== expectedVersion || sid !== sessionId) return
+      if (health) acquisition.value = health
+      if (health?.failed || ++readFailures > 3) {
+        failStream('实时画面读取失败，请重新连接采集源')
+      } else if (isPlaying.value) {
+        schedule(expectedVersion, 250 * 2 ** (readFailures - 1))
+      }
     } finally {
       if (pendingRead === reading) pendingRead = null
     }
@@ -220,6 +250,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     } catch (reason) {
       if (epoch !== version) return
       status.value = 'error'
+      retryDetection.value = detectOnOpen
       const failure = describeVideoOpenError(reason)
       openIssue.value =
         failure.kind === 'mismatch' ? failure.kind : null
@@ -251,7 +282,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     if (sessionId !== sid || epoch !== version) return
     isDetecting.value = state.detecting
     result.value = null
-    status.value = 'idle'
+    if (!error.value) status.value = 'idle'
     // Waveform playback, live acquisition, and CSV records remain untouched.
   }
 
@@ -278,10 +309,9 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
       measuredFrames = 0
       await showFrame(packet, epoch)
       if (epoch === version && resume) play()
-    } catch (reason) {
+    } catch {
       if (epoch !== version) return
-      status.value = 'error'
-      error.value = 'Python 跳转波形失败：' + String(reason)
+      failStream('跳转波形失败，请重新打开数据')
     }
   }
 
@@ -299,18 +329,20 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
   // 画面暂停时只读健康状态，不推进帧序列。旧会话返回值不得覆盖新会话。
   watch([isPlaying, hasSession, sourceKind, signedIn], (_values, _previous, cleanup) => {
     const sid = sessionId
-    if (!signedIn() || !sid || isPlaying.value || !['live_demo','hantek'].includes(sourceKind.value)) return
+    if (!signedIn() || !sid || isPlaying.value || error.value || !['live_demo','hantek'].includes(sourceKind.value)) return
     let cancelled = false
+    let failures = 0
     let poll: ReturnType<typeof setTimeout>
     const check = async () => {
       try {
         const health = await acquisitionStatus(sid)
-        if (cancelled || sessionId !== sid) return
+        if (cancelled || sessionId !== sid || error.value) return
         acquisition.value = health
-        if (health.failed) {status.value='error'; return}
+        failures = 0
+        if (health.failed) {failStream('实时采集失败，请重新连接采集源'); return}
       } catch {
-        if (!cancelled && sessionId === sid) status.value='error'
-        return
+        if (cancelled || sessionId !== sid || error.value) return
+        if (++failures >= 3) {failStream('无法读取采集状态，请重新连接采集源'); return}
       }
       poll = setTimeout(check, 1000)
     }
@@ -321,7 +353,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
   return {
     currentSession: () => sessionId, status, result, acquisition, error, openIssue, records, frameGeometry, renderedFrame, sourceFrameRate,
     currentTime, duration, isLive, sourceKind, videoWidth, videoHeight,
-    actualFrameRate, isPlaying, hasSession, isDetecting,
+    actualFrameRate, isPlaying, hasSession, isDetecting, retryDetection,
     open, seek, play, pause, startDetection, stopDetection, suspendDisplay, invalidate, exportCSV,
   }
 }

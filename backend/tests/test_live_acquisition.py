@@ -268,6 +268,87 @@ def test_hardware_region_mode_keeps_verdict_and_releases_on_close(monkeypatch,tm
         assert c.post('/api/waveform/open',json={'detecting':True}).status_code==422
 
 
+def test_reconnect_discards_old_position_samples():
+    from zhuru_wave_backend.services.raw_signal_simulation import generate
+
+    src = VideoSourceSettings(kind='hantek')
+    cap = LiveWaveCapture(src, start=False)
+    samples = generate('normal', 42, 1, 10000)[:, 1:3].astype('<f4')
+    clock = time.monotonic()
+    stats = cap.reader.stats()
+    try:
+        cap.accept(Chunk(0, 0, 10000, samples[:4000], 0, clock), stats)
+        assert cap.pipeline.points.fit(src) is not None
+        cap.accept(None, dict(stats, restarts=1, offline=True))
+        # 短于定位窗的断线。首个新触发不足以定框，不能借用旧块。
+        resumed = dict(stats, restarts=1)
+        cap.accept(Chunk(0, 0, 10000, samples[:100], 320, clock + .32), resumed)
+        assert cap.pipeline.points.fit(src) is None
+        assert len(cap.pipeline.points.blocks) == 1
+        cap.accept(Chunk(1, 100, 10000, samples[100:4000], 350, clock + .35), resumed)
+        assert len(cap.pipeline.points.blocks) == 2
+        assert cap.pipeline.points.fit(src) is not None
+    finally:
+        cap.release()
+
+
+@pytest.mark.parametrize('stop_while_offline', [False, True])
+def test_hardware_reconnect_respects_detection_state(monkeypatch, tmp_path, stop_while_offline):
+    from zhuru_wave_backend.services.raw_signal_simulation import generate
+
+    monkeypatch.setenv('APP_DATA_DIR', str(tmp_path))
+    monkeypatch.setattr(acquisition, 'check_capture', lambda: None)
+    samples = generate('normal', 42, 4, 10000)[:, 1:3].astype('<f4')
+    unplug, reconnect = threading.Event(), threading.Event()
+
+    def packets(reader):
+        # 只模拟硬件读管道。重试、检测和 API 仍走原会话。
+        if reader.restarts:
+            while not reconnect.is_set():
+                if reader.stop.wait(.02):
+                    return
+        i = 0
+        while not reader.stop.wait(.025):
+            if not reader.restarts and unplug.is_set():
+                raise EOFError()
+            first = i * 1000 % len(samples)
+            yield Chunk(i, i * 1000, 10000, samples[first:first+1000], i * 100, time.monotonic())
+            i += 1
+
+    monkeypatch.setattr(Acquisition, '_device', packets)
+    with TestClient(create_app()) as client:
+        dev, post = configure(client, 'hantek')
+        post('waveform/profile/save', admin_token=dev, profile={})
+        sid = post('waveform/open', detecting=True)['session_id']
+
+        def wait_for(predicate):
+            deadline = time.monotonic() + 5
+            while True:
+                packet = post('video/next', session_id=sid)
+                result = packet['result']
+                assert result['session_id'] == sid
+                if predicate(result):
+                    return packet
+                assert time.monotonic() < deadline, result['reason']
+
+        wait_for(lambda r: r['status'] == 'OK')
+        unplug.set()
+        lost = wait_for(lambda r: r['reason'] == 'ACQUISITION_OFFLINE')
+        assert lost['detecting'] and lost['result']['status'] == 'UNKNOWN'
+        assert lost['result']['abnormal_run_s'] == 0 and not lost['display']['batches']
+        if stop_while_offline:
+            post('video/detection/stop', session_id=sid)
+        reconnect.set()
+        resumed = wait_for(lambda r: not r['acquisition']['offline'])
+        assert resumed['detecting'] == (not stop_while_offline)
+        assert resumed['result']['status'] == ('PAUSED' if stop_while_offline else 'WARMUP')
+        if not stop_while_offline:
+            wait_for(lambda r: r['status'] == 'OK')
+        health = post('waveform/acquisition/status', session_id=sid)
+        assert health['restarts'] == 1 and not health['failed'] and not health['offline']
+        assert health['detecting'] == (not stop_while_offline)
+
+
 def test_reference_invalidated_by_device_range_change(monkeypatch,tmp_path):
     monkeypatch.setenv('APP_DATA_DIR',str(tmp_path))
     with TestClient(create_app()) as c:

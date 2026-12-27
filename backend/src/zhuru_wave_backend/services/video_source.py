@@ -66,10 +66,35 @@ class VideoSourceSettings(BaseModel):
         return self
 
 
+def _group(source: VideoSourceSettings) -> str:
+    return 'demo' if source.kind == 'live_demo' else source.kind
+
+
+def _profiles(source: VideoSourceSettings, saved: dict) -> dict[str, VideoSourceSettings]:
+    # 旧版只有一份坐标与通道，不能把录制的映射猜成硬件接线。保留可确定归属的专用字段。
+    dedicated = {
+        'hantek': {'device_rate', 'device_ranges', 'capture_window_ms'},
+        'demo': {'demo_case', 'demo_seed', 'demo_duration', 'demo_sample_rate'},
+        'csv': {'import_window_ms', 'recording_start_s', 'recording_duration_s', 'raw_id', 'raw_collector'},
+    }
+    profiles = {_group(source): source}
+    for key, fields in dedicated.items():
+        if key in profiles:
+            continue
+        if key in saved:
+            candidate = VideoSourceSettings.model_validate(saved[key])
+            if _group(candidate) == key:
+                profiles[key] = candidate
+                continue
+        profiles[key] = VideoSourceSettings(kind=key, **source.model_dump(include=fields))
+    return profiles
+
+
 class VideoSourceStore:
     def __init__(self, path: Path | None = None):
         self.path = path or data_directory() / 'video' / 'source.json'
         self._lock = threading.RLock()
+        saved = {}
         self._source = VideoSourceSettings()
         if self.path.is_file():
             saved = json.loads(self.path.read_text(encoding='utf-8'))
@@ -77,6 +102,12 @@ class VideoSourceStore:
             if saved.get('kind') in ('file', 'usb', 'rtsp'):
                 saved = {'kind': 'csv'}
             self._source = VideoSourceSettings.model_validate(saved)
+        self._profiles = _profiles(self._source, saved.get('profiles', {}))
+
+    def editor(self) -> dict:
+        with self._lock:
+            return {'active': _group(self._source),
+                    'profiles': {key: item.model_dump() for key, item in self._profiles.items()}}
 
     def current(self) -> VideoSourceSettings:
         with self._lock:
@@ -96,13 +127,15 @@ class VideoSourceStore:
             return result
 
     def save(self, settings: VideoSourceSettings, csv_text: str | None = None, csv_path: str | None = None,
-             *, recording_part: str | None = None, manual_channels: bool = False) -> VideoSourceSettings:
+             *, recording_part: str | None = None, manual_channels: bool = False,
+             keep_import: bool = False) -> VideoSourceSettings:
         if csv_text is not None and csv_path is not None:
             raise ValueError('CSV 内容和文件路径不能同时提供')
         if csv_path is not None and settings.kind != 'csv':
             raise ValueError('请先选择导入数据来源')
         with unpack_path(csv_path) as csv_path, self._lock:
-            previous_raw_id = self._source.raw_id
+            imported = self._profiles['csv']
+            previous_raw_id = imported.raw_id
             created = None
             recording_copy = None
             if settings.kind == 'csv':
@@ -158,11 +191,11 @@ class VideoSourceStore:
                         raise
                     settings = settings.model_copy(update={'raw_id': raw_id, 'raw_collector': acquisition is not None})
                 else:
-                    if not settings.raw_id or settings.raw_id != self._source.raw_id:
+                    if not settings.raw_id or settings.raw_id != previous_raw_id:
                         raise ValueError('请先导入 CSV 或 ZWRAW 文件')
-                    if (settings.scan_channel, settings.beam_channel) != (self._source.scan_channel, self._source.beam_channel):
+                    if (settings.scan_channel, settings.beam_channel) != (imported.scan_channel, imported.beam_channel):
                         raise ValueError('更改通道后请重新选择数据文件')
-                    settings = settings.model_copy(update={'raw_collector': self._source.raw_collector})
+                    settings = settings.model_copy(update={'raw_collector': imported.raw_collector})
                     recording_path = data_directory() / 'video' / 'raw' / (settings.raw_id + '.zwraw')
                     if recording_path.is_file() or recording_path.with_suffix('.session').is_dir():
                         rec = RecordingSession(recording_path, settings)
@@ -170,12 +203,23 @@ class VideoSourceStore:
                             rec.frame_range(settings.recording_start_s, settings.recording_duration_s)
                         finally:
                             rec.close()
+            else:
+                # 旧客户端用原 raw_id 保留导入副本，空值表示释放。新版切换时显式保留，副本只挂在导入配置下。
+                keep_import = keep_import or bool(settings.raw_id and settings.raw_id == previous_raw_id)
+                settings = settings.model_copy(update={'raw_id': '', 'raw_collector': False})
+            active = _group(settings)
+            profiles = {**self._profiles, active: settings}
+            if active != 'csv' and not keep_import:
+                profiles['csv'] = imported.model_copy(update={'raw_id': '', 'raw_collector': False})
+            # 当前来源仍放在顶层。其余两组在同一文件原子替换，失败时内存与磁盘都保留上一份。
+            saved = settings.model_dump()
+            saved['profiles'] = {key: item.model_dump() for key, item in profiles.items() if key != active}
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.path.with_name(uuid4().hex + '.tmp')
             try:
                 descriptor = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 with os.fdopen(descriptor, 'w', encoding='utf-8') as output:
-                    output.write(settings.model_dump_json(indent=2))
+                    json.dump(saved, output, indent=2)
                 os.replace(tmp, self.path)
             except OSError:
                 if created is not None:
@@ -186,14 +230,15 @@ class VideoSourceStore:
             finally:
                 tmp.unlink(missing_ok=True)
             self._source = settings.model_copy()
-            if previous_raw_id != settings.raw_id:
+            self._profiles = profiles
+            if previous_raw_id != profiles['csv'].raw_id:
                 self.cleanup_previous(previous_raw_id)
             return self.current()
 
     def cleanup_previous(self, raw_id):
         # Windows 正在回放的映射文件可能暂时不能删除；API 关闭旧会话后再清理一次。
         with self._lock:
-            if not raw_id or raw_id == self._source.raw_id:
+            if not raw_id or raw_id == self._profiles['csv'].raw_id:
                 return
             directory = data_directory() / 'video' / 'raw'
             try:

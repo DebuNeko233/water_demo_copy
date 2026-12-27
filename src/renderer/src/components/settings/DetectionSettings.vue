@@ -64,7 +64,7 @@ const deciding = computed(()=>props.algorithms.filter(a=>s.value.algorithm_modes
             :aria-pressed="effectiveMode(a.key)===key" @click="s.algorithm_modes[a.key]=key">{{title}}</button>
         </div>
       </div>
-      <p v-if="!rawPrimary&&!deciding" class="warn">七区无判定算法 · 七区状态为 UNKNOWN</p>
+      <p v-if="!rawPrimary&&!deciding" class="warn">请至少启用一项七区判定</p>
     </section>
     <section v-if="!rawPrimary">
       <h3>七区状态切换</h3>

@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import type { VideoSourceSettings, RecordingInfo } from '../../services/video-source'
+import { computed } from 'vue'
+import type { VideoSourceSettings, RecordingInfo, SourceGroup } from '../../services/video-source'
 import type { RawScenario } from '../../services/raw-signal'
 
 const props = defineProps<{
   source: VideoSourceSettings
+  initial: VideoSourceSettings
   scenarios: RawScenario[]
   file: File | null
   info: RecordingInfo | null
@@ -14,6 +15,7 @@ const props = defineProps<{
   recording: boolean
 }>()
 const emit = defineEmits<{
+  choose: [key: SourceGroup]
   select: [event: Event]
   preview: [part?: string, manual?: boolean]
   reset: []
@@ -26,15 +28,9 @@ const groups = [
 ] as const
 const kind = computed(()=>props.source.kind)
 const group = computed(()=>kind.value==='live_demo'?'demo':kind.value)
-const demo = ref<'demo'|'live_demo'>(kind.value==='live_demo'?'live_demo':'demo')
-function choose(key:typeof groups[number]['key']) {
-  if (group.value==='demo') demo.value=kind.value==='live_demo'?'live_demo':'demo'
-  props.source.kind = key==='demo' ? demo.value : key
-}
 const displayKeys = ['scan_min','scan_max','beam_min','beam_max','raw_window_s'] as const
-const initialRanges = displayKeys.map(key=>props.source[key])
-const displayChanged = computed(()=>displayKeys.some((key,i)=>
-  (kind.value!=='hantek'||key!=='raw_window_s') && props.source[key]!==initialRanges[i]))
+const displayChanged = computed(()=>displayKeys.some(key=>
+  (kind.value!=='hantek'||key!=='raw_window_s') && props.source[key]!==props.initial[key]))
 const points = computed(()=>Math.round(props.source.demo_sample_rate*props.source.demo_duration))
 const axes = [['scan_channel','SCAN'],['beam_channel','BEAM'],['ttlb_channel','TTLB < 0.2 V']] as const
 const volts = [.002,.005,.01,.02,.05,.1,.2,.5,1,2,5,10]
@@ -43,7 +39,7 @@ const rates = [50000,125000,250000,500000,1250000,2500000,5000000,12500000]
 
 <template>
   <div class="source-options" role="group" aria-label="输入类型">
-    <button v-for="item in groups" :key="item.key" :title="item.note" :aria-pressed="group===item.key" @click="choose(item.key)">
+    <button v-for="item in groups" :key="item.key" :title="item.note" :aria-pressed="group===item.key" @click="emit('choose',item.key)">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="item.icon"/></svg>
       <strong>{{item.title}}</strong>
       <svg v-if="group===item.key" class="tick" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 10 3 3 7-7"/></svg>

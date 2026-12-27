@@ -22,7 +22,7 @@ after(async () => { await vite?.close() })
 
 function source(kind) {
   return renderToString(h(Source, {
-    source: { ...defaults, kind }, scenarios: [], file: null, info: null,
+    source: { ...defaults, kind }, initial: { ...defaults, kind }, scenarios: [], file: null, info: null,
     previewError: '', manual: false, recording: false,
   }))
 }
@@ -54,7 +54,7 @@ function renderTiming(props) {
   }},{...props,advanced:true}))
 }
 
-test('observation hints remain on the controls and UNKNOWN only appears without a decision rule', async () => {
+test('observation hints remain on the controls and missing decision rules are actionable', async () => {
   const render = mode => renderTiming({
     settings: { algorithm_modes: { example: mode }, ng_hold_s: 1, recover_hold_s: 1 },
     algorithms: [{ key: 'example', title: '测试算法', decision_allowed: true }],
@@ -62,8 +62,12 @@ test('observation hints remain on the controls and UNKNOWN only appears without 
   })
   const active = await render('decide')
   assert.match(active, /title="只显示结果，不影响总判定"/)
-  assert.doesNotMatch(active, /无判定算法|仅观察的算法会显示结果/)
-  for (const mode of ['observe', 'off']) assert.match(await render(mode), /无判定算法.*UNKNOWN/)
+  assert.doesNotMatch(active, /请至少启用一项七区判定|仅观察的算法会显示结果/)
+  for (const mode of ['observe', 'off']) {
+    const html = await render(mode)
+    assert.match(html, /请至少启用一项七区判定/)
+    assert.doesNotMatch(html, /UNKNOWN/)
+  }
 })
 
 test('signed-out startup shows the monitor with disabled controls and no login overlay', async () => {
@@ -80,9 +84,14 @@ test('signed-out startup shows the monitor with disabled controls and no login o
 
 test('verdict hides OK and NG explanations but keeps pending and invalid hints', async () => {
   const Monitor = (await vite.ssrLoadModule('/src/renderer/src/WaveformMonitor.vue')).default
-  for (const [status,phase,hint] of [
-    ['OK','measuring',null], ['NG','measuring',null], ['NG','timeout',null],
-    ['WARMUP','confirming','正在确认'], ['UNKNOWN','invalid','有效样点不足'],
+  for (const [status,phase,quality,title,hint] of [
+    ['OK','measuring','ok','OK',null], ['NG','measuring','ok','NG',null], ['NG','timeout','flat','NG',null],
+    ['WARMUP','confirming','ok','准备中','正在确认'],
+    ['WARMUP','standby','flat','准备中','仅有基线'],
+    ['WARMUP','changeover','flat','准备中','换片等待'],
+    ['UNKNOWN','invalid','few_points','等待波形','有效样点不足'],
+    ['UNKNOWN','invalid','gate','检查门控','无有效门控样点'],
+    ['UNKNOWN','invalid','algorithm_error','检测失败','计算失败'],
   ]) {
     const html = await renderToString(h({...Monitor, setup(props, ctx) {
       const state = Monitor.setup(props, ctx)
@@ -90,16 +99,37 @@ test('verdict hides OK and NG explanations but keeps pending and invalid hints',
       state.token.value = 'test'
       state.result.value = {
         status, abnormal_run_s:2, bad_pairs:[], symmetry:[],
-        raw_check:{mode:'decide',status,phase,quality:hint?'few_points':'ok',hit:status==='NG',multi_hit:true},
+        raw_check:{mode:'decide',status,phase,quality,baseline_s:2,hit:status==='NG',multi_hit:true},
       }
       return state
     }}))
     const verdict = html.match(/<section class="panel wave-verdict".*?<\/section>/s)?.[0] ?? ''
-    assert.ok(verdict.includes('>'+status+'<'))
+    assert.ok(verdict.includes('>'+title+'<'), verdict)
+    assert.doesNotMatch(verdict, /UNKNOWN|WARMUP/)
     assert.match(verdict, /异常持续时间.*2\.00/s)
     if (hint) assert.ok(verdict.includes(hint))
     else assert.doesNotMatch(verdict, /status-description|原始波形判定|交叉|换片等待超时/)
   }
+})
+
+test('verdict labels preserve source errors, ignore observation-only checks and leave export codes intact', async () => {
+  const {verdictLabel} = await vite.ssrLoadModule('/src/renderer/src/utils/verdict-label.ts')
+  const raw = Object.freeze({mode:'decide',phase:'invalid',quality:'gate'})
+  for (const [reason, title] of [
+    ['ACQUISITION_GAP','采集中断'], ['ACQUISITION_WAITING','等待采样'], ['ACQUISITION_FILLING','等待确认'],
+    ['ACQUISITION_OFFLINE','离线'], ['NO_DECISION_RULE','未设判定'], ['ALGORITHM_ERROR','检测失败'],
+    ['REFERENCE_REQUIRED','缺少参考'], ['HEIGHT_UNAVAILABLE','等待波形'],
+  ]) {
+    const result = Object.freeze({status:'UNKNOWN',reason,raw_check:raw})
+    assert.equal(verdictLabel(result), title)
+    assert.equal(result.status, 'UNKNOWN')
+  }
+  const label = changes => verdictLabel({status:'UNKNOWN',reason:'RAW_INVALID',raw_check:{...raw,...changes}})
+  assert.equal(label({mode:'observe'}), '无法判定')
+  assert.equal(label({quality:'top_clipped'}), '检查量程')
+  assert.equal(label({quality:'ok',phase:'invalid_scan'}), '检查扫描')
+  assert.equal(label({quality:'unknown_quality'}), '无法判定')
+  assert.equal(verdictLabel(null), '--')
 })
 
 test('only developers see diagnostics when the monitor has signal and observation data', async () => {
@@ -144,7 +174,7 @@ test('raw decision settings show effective region modes without competing verdic
 test('a selected ZWRAW part exposes the full duration and individual segments', async () => {
   const parts=['part_0001.zwraw','part_0002.zwraw','part_0003.zwraw']
   const html=await renderToString(h(Source,{
-    source: {...defaults,kind:'csv'}, scenarios:[], file:{name:parts[1]},
+    source: {...defaults,kind:'csv'}, initial: defaults, scenarios:[], file:{name:parts[1]},
     info:{parts,part:'*',channels:['X1','Y1'],duration_s:10,rate_hz:10000,mapping:null},
     part:'*',previewError:'',manual:false,recording:true,
   }))
@@ -385,4 +415,46 @@ test('real-time and imported sources have separate 250 ms capture windows', asyn
     assert.doesNotMatch(other,/采集窗口/)
     assert.match(other,/形态统计窗口/)
   }
+})
+
+test('source drafts isolate imported axes, hardware ranges and live simulation until save', async () => {
+  const Monitor = (await settingsModule('MonitorSettings.vue')).default
+  const profiles = {
+    csv: {...defaults,raw_id:'a'.repeat(32),scan_channel:'X2',beam_channel:'X1',ttlb_channel:'Y1',beam_max:.39},
+    hantek: {...defaults,kind:'hantek',scan_min:-5,ttlb_channel:'X2',device_ranges:[1,2,3,4],capture_window_ms:320},
+    demo: {...defaults,kind:'live_demo',demo_case:'intermittent',demo_duration:9},
+  }
+  const saved=structuredClone(profiles)
+  const source=reactive(structuredClone(profiles.hantek))
+  let state, submitted
+  const html=await renderToString(h({...Monitor,setup(props,ctx){
+    state=Monitor.setup(props,ctx)
+    return state
+  }},{source,profiles,sourceLabel:'HT6004BX',profile:{settings:{}},file:null,info:null,previewError:'',
+    preset:false,token:'test',liveSession:false,message:'',busy:false,onSourceSave:value=>{submitted=value}},
+  {source:({chooseSource,initialSource})=>{
+    assert.equal(typeof chooseSource,'function')
+    assert.deepEqual(initialSource,profiles.hantek)
+    return h(Source,{initial:initialSource,source,scenarios:[],file:null,info:null,previewError:'',manual:false,recording:false})
+  }}))
+  assert.match(html,/HT6004BX/)
+  state.chooseSource('csv')
+  assert.deepEqual(toRaw(source),profiles.csv)
+  assert.equal(state.issue.value,'')
+  state.chooseSource('hantek')
+  assert.equal(state.dirty.value.source,false)
+  source.device_ranges[1]=10
+  source.scan_min=''
+  state.chooseSource('demo')
+  assert.deepEqual(toRaw(source),profiles.demo)
+  assert.equal(state.issue.value,'')
+  assert.equal(state.otherSourcesEdited.value,true)
+  state.chooseSource('hantek')
+  assert.equal(source.scan_min,'')
+  assert.equal(source.device_ranges[1],10)
+  assert.match(state.issue.value,/SCAN/)
+  source.scan_min=-7
+  state.save()
+  assert.deepEqual(submitted,{...profiles.hantek,scan_min:-7,device_ranges:[1,10,3,4]})
+  assert.deepEqual(profiles,saved)
 })

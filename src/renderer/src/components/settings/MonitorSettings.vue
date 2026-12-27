@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import type { VideoSourceSettings, RecordingInfo } from '../../services/video-source'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import type { VideoSourceSettings, RecordingInfo, SourceGroup, SourceProfiles } from '../../services/video-source'
 import type { WaveProfile } from '../../services/waveform-video'
-import { sourceProblem, sourceForSave, detectorProblem } from './validation'
+import { sourceProblem, sourceForSave, detectorProblem, sourceGroup, switchSourceDraft } from './validation'
 import SplineControls from '../SplineControls.vue'
 import StorageSettings from './StorageSettings.vue'
 import AccountSettings from './AccountSettings.vue'
@@ -10,6 +10,7 @@ import './settings.css'
 
 const props = defineProps<{
   source: VideoSourceSettings
+  profiles?: SourceProfiles
   sourceLabel: string
   profile: WaveProfile
   file: File | null
@@ -44,9 +45,21 @@ const dialog = ref<HTMLDialogElement>()
 const body = ref<HTMLElement>()
 const saved = JSON.parse(JSON.stringify(props.source)) as VideoSourceSettings
 const initialProfile = JSON.stringify(props.profile)
-const value = computed(()=>sourceForSave(saved,props.source))
+const group = computed(()=>sourceGroup(props.source.kind))
+const initialSource = computed(()=>props.profiles?.[group.value] ?? saved)
+const drafts = reactive<Partial<SourceProfiles>>({})
+function chooseSource(next: SourceGroup) {
+  if (props.busy || !props.profiles || next===group.value) return
+  switchSourceDraft(props.source, next, props.profiles, drafts)
+  emit('clear')
+}
+const value = computed(()=>sourceForSave(initialSource.value,props.source))
+const selectedChanged = computed(()=>JSON.stringify(saved)!==JSON.stringify(value.value) || (group.value==='csv' && !!props.file))
+const otherSourcesEdited = computed(()=>Object.entries(drafts).some(([key,draft])=>
+  key!==group.value && ((key==='csv' && !!props.file) || JSON.stringify(draft)!==JSON.stringify(props.profiles?.[key as SourceGroup]))
+))
 const dirty = computed(()=>({
-  source: JSON.stringify(saved)!==JSON.stringify(value.value) || (props.source.kind==='csv' && !!props.file),
+  source: selectedChanged.value || otherSourcesEdited.value,
   detector: props.preset || JSON.stringify(props.profile)!==initialProfile,
   display: false,
   storage: false,
@@ -55,10 +68,12 @@ const dirty = computed(()=>({
 }))
 const edits = computed(()=>(Object.keys(pages) as Page[]).filter(k=>dirty.value[k]))
 const issue = computed(()=>{
-  if (page.value==='source') return props.source.kind==='csv' && props.previewError ? '请核对录制文件或手动匹配通道' : sourceProblem(value.value,saved,props.file,props.info)
+  if (page.value==='source') return props.source.kind==='csv' && props.previewError ? '请核对录制文件或手动匹配通道' : sourceProblem(value.value,initialSource.value,props.file,props.info)
   if (page.value==='detector') return detectorProblem(props.profile.settings)
   return ''
 })
+const canSave = computed(()=>!props.busy && !issue.value &&
+  (page.value==='source' ? selectedChanged.value : dirty.value[page.value]))
 function navigate(key:Page, now=performance.now()) {
   if (props.busy) return
   // 计入首次进入和已选中时的重复点击，仅在本次停留期间展开。
@@ -77,13 +92,14 @@ function navigate(key:Page, now=performance.now()) {
 }
 function discard(except?:Page) {
   const names=edits.value.filter(k=>k!==except).map(k=>pages[k].title)
+  if (except==='source' && otherSourcesEdited.value) names.push('其他数据来源')
   return !names.length || window.confirm('继续将放弃「'+names.join('、')+'」中未保存的更改。确定继续吗？')
 }
 function close() {
   if (!props.busy && discard()) emit('close')
 }
 function save() {
-  if (props.busy || issue.value || !dirty.value[page.value] || !discard(page.value)) return
+  if (!canSave.value || !discard(page.value)) return
   if (page.value==='source') emit('sourceSave',value.value)
   else if (page.value==='detector') emit('detectorSave')
 }
@@ -111,7 +127,7 @@ onBeforeUnmount(()=>dialog.value?.close())
       </header>
       <div ref="body" class="settings-scroll">
         <fieldset :disabled="busy" @input="emit('clear')">
-          <div v-show="page==='source'" class="stack"><slot name="source"/></div>
+          <div v-show="page==='source'" class="stack"><slot name="source" :choose-source="chooseSource" :initial-source="initialSource"/></div>
           <div v-show="page==='detector'" class="stack"><slot name="detector" :advanced="advanced"/></div>
           <section v-if="page==='display'">
             <h3>SCAN / BEAM</h3>
@@ -141,10 +157,11 @@ onBeforeUnmount(()=>dialog.value?.close())
       <footer>
         <div role="status">
           <span v-if="issue || message" class="warn">{{issue || message}}</span>
+          <span v-else-if="page==='source' && otherSourcesEdited && !selectedChanged" class="warn">其他来源有未保存的修改</span>
           <span v-else-if="liveSession && dirty[page] && page!=='access'" class="warn">保存将关闭当前采集会话</span>
         </div>
         <button @click="close" :disabled="busy">{{edits.length?'取消':'关闭'}}</button>
-        <button v-if="pages[page].action" class="save" @click="save" :disabled="busy||!!issue||!dirty[page]">{{busy?'处理中…':pages[page].action}}</button>
+        <button v-if="pages[page].action" class="save" @click="save" :disabled="!canSave">{{busy?'处理中…':pages[page].action}}</button>
       </footer>
     </div>
   </dialog>

@@ -1,7 +1,19 @@
-import type { VideoSourceSettings, RecordingInfo } from '../../services/video-source'
+import type { VideoSourceSettings, RecordingInfo, SourceGroup, SourceProfiles } from '../../services/video-source'
 import type { WaveSettings } from '../../services/waveform-video'
 
 const range = (n: number, min: number, max: number) => Number.isFinite(n) && n >= min && n <= max
+
+export const sourceGroup = (kind:VideoSourceSettings['kind']): SourceGroup => kind==='live_demo' ? 'demo' : kind
+
+// 各组保留本次编辑的草稿。复制量程数组，避免选择档位时直接改写已保存的值。
+export function switchSourceDraft(current: VideoSourceSettings, next: SourceGroup, profiles: SourceProfiles,
+  drafts: Partial<SourceProfiles>) {
+  const group = sourceGroup(current.kind)
+  if (next===group) return
+  drafts[group] = { ...current, device_ranges: [...current.device_ranges] }
+  const target = drafts[next] ?? profiles[next]
+  Object.assign(current, target, {device_ranges: [...target.device_ranges]})
+}
 
 // 后端验证整个来源对象。切到另一种输入时，不提交隐藏表单里的半成品。
 export function sourceForSave(saved: VideoSourceSettings, edit: VideoSourceSettings) {

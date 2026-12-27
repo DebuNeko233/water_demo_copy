@@ -53,6 +53,15 @@ export function adminVideoSource(adminToken: string): Promise<VideoSourceSetting
   })
 }
 
+export type SourceGroup = Exclude<VideoSourceKind, 'live_demo'>
+export type SourceProfiles = Record<SourceGroup, VideoSourceSettings>
+
+export function adminSourceProfiles(adminToken: string): Promise<{active: SourceGroup, profiles: SourceProfiles}> {
+  return window.desktop.backend.request('POST', '/api/video/source/config', {
+    admin_token: adminToken, include_profiles: true,
+  })
+}
+
 export type RecordingMapping = Pick<VideoSourceSettings, 'scan_channel'|'beam_channel'|'ttlb_channel'>
 export interface RecordingInfo {
   parts: string[]
@@ -76,7 +85,7 @@ export function saveVideoSource(source: VideoSourceSettings, adminToken: string,
   return window.desktop.backend.request('POST', '/api/video/source/save', {
     // 通道量程是 Vue 响应式数组，跨 Electron 隔离边界前转成普通数组。
     source: JSON.parse(JSON.stringify(source)), admin_token: adminToken, csv_text: csvText, csv_path: csvPath,
-    recording_part: recordingPart, manual_channels: manualChannels,
+    recording_part: recordingPart, manual_channels: manualChannels, keep_import: true,
   })
 }
 

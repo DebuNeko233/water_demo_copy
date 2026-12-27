@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { regionFeatures, rawHitLabel, isSideCheck, sideLabel } from './utils/region-features'
+import { verdictLabel } from './utils/verdict-label'
 import WaveScope from './components/WaveScope.vue'
 import SignalDiagnostics from './components/SignalDiagnostics.vue'
 import { shallowRef } from 'vue'
@@ -24,7 +25,7 @@ import { useWaveformVideoStream } from './composables/useWaveformVideoStream'
 import { activeLayout, defaultLayout, validateLayout, withBaseline, rectangles, type WaveLayout } from './utils/waveform-layout.mjs'
 import { loadWaveProfile, loadWaveDefaults, saveWaveProfile, exportWaveArchive, importWaveArchive, type WaveProfile, type WaveSettings, type WaveDefaults } from './services/waveform-video'
 import { loadUserStatus, logoutAdministrator } from './services/user-management'
-import { publicVideoSource, adminVideoSource, saveVideoSource, inspectRecording, type RecordingInfo, waveformSnapshot, DEFAULT_VIDEO_SOURCE, type VideoSourceSettings, type VideoSourceStatus, type AutoCalibration } from './services/video-source'
+import { publicVideoSource, adminVideoSource, adminSourceProfiles, type SourceProfiles, saveVideoSource, inspectRecording, type RecordingInfo, waveformSnapshot, DEFAULT_VIDEO_SOURCE, type VideoSourceSettings, type VideoSourceStatus, type AutoCalibration } from './services/video-source'
 import brandIconUrl from './assets/brand-icon.ico?url'
 
 const token=ref('')
@@ -59,6 +60,7 @@ const defaults=ref<WaveDefaults|null>(null)
 const usingDefaults=ref(false)
 const source=ref<VideoSourceStatus>({kind:'csv'})
 const sourceDraft=ref<VideoSourceSettings>({...DEFAULT_VIDEO_SOURCE})
+const sourceProfiles=shallowRef<SourceProfiles>()
 const configured=ref<boolean|null>(null)
 const loginBusy=ref(false), loginError=ref('')
 const loginOpen=ref(false)
@@ -149,13 +151,17 @@ const sourceLabel=computed(()=>({live_demo:'实时模拟',hantek:'HT6004BX',demo
 const sourceIsLive=computed(()=>isWaveLive.value)
 const openSourceLabel=computed(()=>isWaveLive.value?'连接采集源':'打开数据')
 const frozen=computed(()=>!!token.value&&isWaveLive.value&&hasSession.value&&!isPlaying.value&&isDetecting.value)
-const offline=computed(()=>acquisition.value?.offline ?? (result.value?.reason==='ACQUISITION_OFFLINE'))
+const offline=computed(()=>!error.value && (acquisition.value?.offline ?? (result.value?.reason==='ACQUISITION_OFFLINE')))
+const retryWithDetection=computed(()=>isDetecting.value||d.retryDetection.value)
+const canReopen=computed(()=>canDetect.value&&(isAdmin.value||retryWithDetection.value))
 const state=computed(()=>{
   if(!token.value)return '--'
-  if(status.value==='error')return 'ERROR'
-  if(offline.value)return '离线'
+  if(status.value==='error')return isWaveLive.value?'采集失败':'读取失败'
+  if(offline.value)return '重连中'
   if(status.value==='connecting')return '连接中'
-  return frozen.value?'已冻结':result.value?.status??'--'
+  if(frozen.value)return '已冻结'
+  if(status.value==='retrying')return '重试中'
+  return verdictLabel(result.value)
 })
 const rawLabel=computed(()=>{
   const c=result.value?.raw_check
@@ -170,15 +176,17 @@ const rawLabel=computed(()=>{
     if(c.phase==='invalid_scan')return '扫描幅度不足'
     const labels:Record<string,string>={missing_index:'缺少触发索引',algorithm_error:'计算失败',clipping:'疑似削波',
       gate:'无有效门控样点',trigger_gap:'触发缺口',scan:'扫描幅度不足',capacity:'采样窗过大',
-      no_rules:'未启用判定项',few_contours:'有效轮廓不足',few_points:'有效样点不足'}
+      no_rules:'未启用判定项',few_contours:'有效轮廓不足',few_points:'有效样点不足',
+      coverage:'轮廓覆盖不足',flat:'仅有基线',nonfinite:'采样值无效'}
     return labels[c.quality]??'采样无效'
   }
   return c.status
 })
 const reason=computed(()=>{
   const r=result.value
-  if(offline.value)return ''
+  if(offline.value||error.value||status.value==='connecting')return ''
   if(frozen.value)return '画面已冻结，后台检测继续'
+  if(status.value==='retrying')return '正在恢复实时画面'
   if(!r) return profile.value?.layout||autoOnStart.value?'等待检测':''
   const parts=[]
   if(r.reason==='ACQUISITION_WAITING') return '等待新的采集块'
@@ -327,7 +335,7 @@ function clearIdentity(){
   seekDraft.value=null;chartMode.value='entropy'
   user.value=undefined;token.value='';operationsOpen.value=false;incidentsOpen.value=false
   logoutConfirmOpen.value=false
-  sourceDraft.value={...DEFAULT_VIDEO_SOURCE};csvFile.value=null
+  sourceDraft.value={...DEFAULT_VIDEO_SOURCE};sourceProfiles.value=undefined;csvFile.value=null
   closeModal(false)
   loginError.value=''
 }
@@ -356,18 +364,24 @@ async function authorize(name:string,password:string){
   }finally{loginBusy.value=false}
 }
 async function openVideo(detect=false){
-  if(!canDetect.value||busy.value||(!detect&&!isAdmin.value))return
+  if(!canDetect.value||busy.value||loginBusy.value||status.value==='connecting')return
+  const resume=detect||retryWithDetection.value
+  if(!resume&&!isAdmin.value)return
   message.value=''
-  if(!profile.value?.layout&&!(detect&&autoOnStart.value)){
+  if(!profile.value?.layout&&!(resume&&autoOnStart.value)){
     if(isAdmin.value) await openCalibration()
     else message.value='请开发者先完成七区域标定'
     return
   }
-  await d.open(0,true,detect)
+  busy.value=true
+  try{
+    if(!await confirmSessionChange(isWaveLive.value?'重新连接采集源':'从头打开数据',resume))return
+    await d.open(0,true,resume)
+  }finally{busy.value=false}
 }
 async function runDetection(){
   if(!canDetect.value||busy.value||loginBusy.value)return
-  if(!hasSession.value){await openVideo(true);return}
+  if(!hasSession.value||error.value){await openVideo(true);return}
   busy.value=true
   try{await d.startDetection();if(!isPlaying.value)d.play()}catch{message.value='启动检测失败'}
   finally{busy.value=false}
@@ -394,6 +408,7 @@ function beginModal(name:'settings'|'calibration'){
 function closeModal(resume=true){
   if(modal.value==='settings'){
     sourceDraft.value=copy(DEFAULT_VIDEO_SOURCE)
+    sourceProfiles.value=undefined
     message.value=''
   }
   snapshotVersion++;modal.value=null;draft.value=null;layout.value=null;snapshot.value=undefined
@@ -473,7 +488,7 @@ async function applyCalibration(){
       || JSON.stringify(p.settings.height_anchor)!==JSON.stringify(heightAnchor.value)){
     p.settings.entropy_ranges=[];p.settings.role_reference=[]
   }
-  if(!layout.value.baseline || !window.confirm('请确认当前画面为正常波形，7 号框紧贴基线下方且框内没有波形。'))return
+  if(!layout.value.baseline)return
   p.layout=copy(layout.value)
   p.settings.height_anchor=copy(heightAnchor.value)
   p.settings.center_anchor=centerAnchor.value
@@ -482,6 +497,7 @@ async function applyCalibration(){
   const t=snapshotTime.value
   busy.value=true
   try{
+    if(!await confirmSessionChange('保存标定',false,'请确认当前画面为正常波形，区域7紧贴基线下方且框内没有波形。'))return
     profile.value=await saveWaveProfile(p,token.value)
     closeModal(false);d.invalidate()
     await d.open(sourceIsLive.value?0:t,true,false)
@@ -498,13 +514,14 @@ async function openSettings(){
   busy.value=true
   try{
     const [p,s,preset,catalog,cases]=await Promise.all([
-      loadWaveProfile(),adminVideoSource(identity),loadWaveDefaults(),loadAlgorithms(),rawScenarios()
+      loadWaveProfile(),adminSourceProfiles(identity),loadWaveDefaults(),loadAlgorithms(),rawScenarios()
     ])
     if(!isAdmin.value||token.value!==identity||modal.value)return
     algorithms.value=catalog
     draft.value=copy(p)
     for(const a of catalog) draft.value.settings.algorithm_modes[a.key]??=(a.key==='baseline'&&draft.value.layout&&!draft.value.layout.baseline?'off':a.default)
-    sourceDraft.value=s
+    sourceProfiles.value=s.profiles
+    sourceDraft.value=copy(s.profiles[s.active])
     csvFile.value=null
     requestedPart.value=undefined
     defaults.value=preset
@@ -570,18 +587,25 @@ async function previewRecording(part?:string,manual=false){
     if(csvFile.value===file)previewError.value='无法匹配录制信息，请核对文件。'+String(e)
   }finally{busy.value=false}
 }
-// 这三种保存都可能关闭波形会话。显式提示正在录制的开发者，避免误截断。
-async function confirmSessionChange(){
-  if(!hasSession.value||!isWaveLive.value)return true
-  const identity=token.value
-  let prompt='当前正在录制。继续会结束本次录制并标为部分保存。建议取消并先停止录制。确定继续吗？'
-  try{
-    const state=await recordings(identity,'status')
-    if(state.state!=='recording')return isAdmin.value&&identity===token.value
-  }catch{
-    prompt='无法确认录制状态。继续可能中断正在进行的录制，确定继续吗？'
+// 所有替换会话的入口共享一次确认。检测和跟随录制可以各自运行。
+async function confirmSessionChange(action:string, restart=false, warning=''){
+  const identity=token.value, sid=d.currentSession()
+  if(!identity)return false
+  const notes=warning?[warning]:[]
+  if(sid&&isWaveLive.value){
+    if(isAdmin.value){
+      try{
+        const recorder=await recordings(identity,'status')
+        if(recorder.state==='recording')notes.push('跟随录制将中断并标为部分保存。建议先停止录制。')
+      }catch{
+        notes.push('无法确认录制状态，继续可能中断录制。')
+      }
+    }else notes.push('如有跟随录制，将中断并标为部分保存。')
   }
-  return isAdmin.value&&identity===token.value&&window.confirm(prompt)
+  if(identity!==token.value||sid!==d.currentSession())return false
+  if(isDetecting.value)notes.push(restart?'将重新开始检测。':'当前检测将停止。')
+  if(records.value.length&&isAdmin.value)notes.push('本轮未导出的结果将清空。')
+  return !notes.length||window.confirm(notes.join('\n')+'\n确定'+action+'吗？')
 }
 async function applySource(settings:VideoSourceSettings){
   if(!token.value||busy.value)return
@@ -594,7 +618,6 @@ async function applySource(settings:VideoSourceSettings){
     if(file&&file.size>(isRecording?8_000_000_000:256_000_000))throw new Error(isRecording?'ZWRAW 文件不能超过 8 GB':'CSV 文件不能超过 256 MB')
     let csv:string|undefined, csvPath:string|undefined
     if(file){
-      message.value='正在导入数据，请稍候…'
       // 原生录制只传本机路径；CSV仍保留有界文本兼容，不经IPC复制大文件。
       csvPath=window.desktop.system.getPathForFile?.(file)||undefined
       if(!csvPath){
@@ -604,11 +627,21 @@ async function applySource(settings:VideoSourceSettings){
       }
     }
     const part=isRecording&&recordingInfo.value?.parts.length?recordingInfo.value.part:undefined
-    if(!await confirmSessionChange())return
+    if(!await confirmSessionChange('保存数据来源'))return
+    if(file)message.value='正在导入数据，请稍候…'
     const r=await saveVideoSource(settings,token.value,csv,csvPath,part,isRecording&&mappingChanged.value)
-    source.value=await publicVideoSource()
-    profile.value=await loadWaveProfile()
-    d.invalidate();closeModal(false);message.value=r.reference_invalidated&&profile.value.settings.raw_check.mode!=='decide'?'数据来源已保存，请核对区域并重新建立正常参考':'数据来源已保存'
+    // 保存成功时后端已关闭旧会话，刷新配置失败也不能把画面接回旧来源。
+    d.invalidate();closeModal(false)
+    if(!token.value)return
+    source.value={kind:r.source.kind}
+    try{
+      const identity=token.value
+      const [p,s]=await Promise.all([loadWaveProfile(),publicVideoSource()])
+      if(token.value!==identity)return
+      profile.value=p
+      source.value=s
+      message.value=r.reference_invalidated&&profile.value.settings.raw_check.mode!=='decide'?'数据来源已保存，请核对区域并重新建立正常参考':'数据来源已保存'
+    }catch{message.value='数据来源已保存，读取检测参数失败，请重新登录'}
   }catch(e){message.value='数据来源保存失败：'+String(e)}
   finally{busy.value=false}
 }
@@ -674,7 +707,7 @@ async function applyDetector(){
   const t=currentTime.value,detect=isDetecting.value,resume=resumeModal,opened=hasSession.value
   busy.value=true
   try{
-    if(!await confirmSessionChange())return
+    if(!await confirmSessionChange('保存检测参数',detect))return
     const next=copy(draft.value)
     if(usingDefaults.value&&defaults.value){
       // 使用当前已批准的 CSV，仅更新预设要求的显示参数；不顺带保存来源页的其它草稿。
@@ -703,8 +736,7 @@ async function archive(action:'import'|'export'){
     const path=action==='import'?await window.desktop.system.chooseProfileArchive(token.value):await window.desktop.system.saveProfileArchive(token.value)
     if(!path||!token.value)return
     if(action==='import'){
-      if(!window.confirm('导入将替换七区域标定和检测参数，确定继续？'))return
-      if(!await confirmSessionChange())return
+      if(!await confirmSessionChange('导入配置',false,'导入将替换七区域标定和检测参数。'))return
       profile.value=await importWaveArchive(path,token.value)
       d.invalidate();closeModal(false)
       message.value='配置已导入'
@@ -766,14 +798,17 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
               <WaveScope :display="renderedFrame" ref="monitorScope" :key="d.currentSession()??''" :layout="displayLayout" :bad="result?.bad_regions" :baseline-bad="result?.baseline_bad"/>
             </div>
           </Teleport>
-          <div v-if="token && error" class="video-error"><span>{{error}}</span><button class="btn btn-muted" @click="reconnect">重试后端连接</button></div>
+          <div v-if="token && error" class="video-error" role="alert">
+            <span>{{error}}</span>
+            <button v-if="canReopen" class="btn btn-muted" :disabled="busy||loginBusy" @click="openVideo()">{{isWaveLive?'手动重连':'重新打开数据'}}</button>
+          </div>
           <span v-else-if="token && !renderedFrame" class="data-label">{{!profile?.layout&&!autoOnStart?(isAdmin?'请先完成七区域标定':'等待开发者标定'):isAdmin?openSourceLabel:'等待启动检测'}}</span>
         </div>
         <div v-if="isAdmin" class="video-footer">
           <input v-if="!isLive" class="progress-range" type="range" min="0" :max="duration||1" step=".01" :value="seekDraft??currentTime" :style="{'--progress':progress+'%'}" :disabled="!hasSession||!duration" @input="inputSeek" @change="commitSeek"/>
           <div class="playback"><div class="playback-left">
             <button v-if="!isLive" :disabled="!hasSession" title="后退" @click="jump(-5)">↶</button>
-            <button :disabled="!hasSession" :title="isPlaying?'暂停画面':'继续画面'" @click="togglePlay">{{isPlaying?'Ⅱ':'▶'}}</button>
+            <button :disabled="!hasSession||!!error||busy" :title="isPlaying?'暂停画面':'继续画面'" @click="togglePlay">{{isPlaying?'Ⅱ':'▶'}}</button>
             <button v-if="!isLive" :disabled="!hasSession" title="前进" @click="jump(5)">↷</button>
             <span>{{timeLabel(seekDraft??currentTime)}} {{isLive?' · LIVE':' / '+timeLabel(duration)}}</span>
           </div></div>
@@ -786,8 +821,8 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
            @keydown="keyPanelResize" @dblclick="videoRatio=defaultVideoRatio"><span aria-hidden="true"></span></div>
       <div class="right-column wave-right">
         <section class="panel wave-verdict">
-          <div><div class="data-label">检测结果</div><div class="status-unavailable" :class="{'status-good':state==='OK','status-bad':state==='NG','status-error':state==='ERROR'||offline}">{{state}}</div></div>
-          <div><div class="data-label">异常持续时间</div><strong>{{result?.raw_check?.inferred_blocks?'—':fmt(result?.abnormal_run_s,2)}}</strong></div>
+          <div><div class="data-label">检测结果</div><div class="status-unavailable" :class="{'status-good':state==='OK','status-bad':state==='NG','status-error':status==='error'||offline}">{{state}}</div></div>
+          <div><div class="data-label">异常持续时间</div><strong>{{offline||result?.raw_check?.inferred_blocks?'—':fmt(result?.abnormal_run_s,2)}}</strong></div>
           <p v-if="state!=='OK' && state!=='NG' && reason" class="status-description" role="status">{{reason}}</p>
         </section>
         <section class="panel wave-metrics">
@@ -886,6 +921,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
         <strong>{{sourceLabel}}</strong>
         <span v-if="offline" class="offline" role="alert">采集断开，正在重连</span>
         <span v-else-if="sourceNotice">{{sourceNotice}}</span>
+        <button v-if="offline&&canReopen" class="btn btn-muted" :disabled="busy||loginBusy" @click="openVideo()">手动重连</button>
         <span v-if="result?.archive_failed" class="offline" role="alert">异常归档失败，请检查存储</span>
         <span v-else-if="result?.archive_disabled" class="offline">异常归档已关闭</span>
         <span v-if="videoWidth && isAdmin && !message && !offline">{{videoWidth}} × {{videoHeight}} · 帧率 {{sourceFrameRate.toFixed(1)}}</span>
@@ -930,7 +966,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
         </div>
       </section>
     </div>
-    <MonitorSettings v-if="modal==='settings'&&isAdmin&&draft"
+    <MonitorSettings v-if="modal==='settings'&&isAdmin&&draft" :profiles="sourceProfiles"
       :source="sourceDraft" :source-label="sourceLabel" :profile="draft" :file="csvFile" :info="recordingInfo"
       :preview-error="previewError" :preset="usingDefaults" :token="token"
       :live-session="isWaveLive&&hasSession" :message="message" :busy="busy"
@@ -939,14 +975,14 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
       <template #display>
         <div v-if="renderedFrame" ref="settingsStage" class="fit-preview"/>
       </template>
-      <template #source>
-        <SourceSettings :source="sourceDraft" :scenarios="scenarios" :file="csvFile" :info="recordingInfo"
+      <template #source="{chooseSource, initialSource}">
+        <SourceSettings :source="sourceDraft" :initial="initialSource" @choose="chooseSource" :scenarios="scenarios" :file="csvFile" :info="recordingInfo"
           :part="requestedPart" :preview-error="previewError" :manual="mappingChanged" :recording="selectedRecording"
           @select="selectDataFile" @preview="previewRecording" @reset="resetDisplayRanges"/>
       </template>
       <template #detector="{advanced}">
         <DetectionSettings :advanced="advanced" :defaults="defaults" :settings="draft.settings" :algorithms="algorithms" :csv="source.kind==='csv'"
-          :unverified="source.kind==='hantek'||(source.kind==='csv'&&sourceDraft.raw_collector)"
+          :unverified="source.kind==='hantek'||(source.kind==='csv'&&!!sourceProfiles?.csv.raw_collector)"
           :can-preset="!!defaults&&sourceDraft.kind==='csv'&&!csvFile"
           @ranges="enableRanges" @learn="useNormalSamples" @preset="useSimulationDefaults"/>
       </template>
@@ -976,7 +1012,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
 .wave-baseline b{margin-left:auto}
 .wave-baseline strong{font-size:13px;font-weight:500}
 .wave-verdict strong{display:block;font-size:20px;margin-top:6px}
-.wave-verdict .status-unavailable{font-size:33px}
+.wave-verdict .status-unavailable{font-size:clamp(22px,8cqw,33px);white-space:nowrap}
 .wave-metrics{flex-shrink:0}
 .wave-metrics .panel-heading{min-height:36px;padding:0 12px}
 .wave-metric-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:10px 12px}

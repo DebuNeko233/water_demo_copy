@@ -73,6 +73,10 @@ class VideoSourceAdminInput(BaseModel):
     admin_token: str = Field(min_length=1, max_length=128)
 
 
+class VideoSourceConfigInput(VideoSourceAdminInput):
+    include_profiles: bool = False
+
+
 class VideoSnapshotInput(VideoSourceAdminInput):
     time_s: float = Field(default=0.0, ge=0.0, le=86400, allow_inf_nan=False)
 
@@ -85,6 +89,7 @@ class RecordingInfoInput(VideoSourceAdminInput):
 
 class SaveVideoSourceInput(VideoSourceAdminInput):
     source: VideoSourceSettings
+    keep_import: bool = False
     csv_text: str | None = Field(default=None, max_length=12_000_000)
     recording_part: str | None = Field(default=None, max_length=64)
     manual_channels: bool = False
@@ -98,10 +103,11 @@ def public_video_source(request: Request) -> dict:
 
 
 @router.post('/source/config')
-def admin_video_source(req: VideoSourceAdminInput, request: Request) -> dict:
+def admin_video_source(req: VideoSourceConfigInput, request: Request) -> dict:
     try:
         request.app.state.user_access.require_admin(req.admin_token)
-        return request.app.state.video_source.current().model_dump()
+        store = request.app.state.video_source
+        return store.editor() if req.include_profiles else store.current().model_dump()
     except AccessDenied as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
 
@@ -130,7 +136,7 @@ def save_video_source(req: SaveVideoSourceInput, request: Request) -> dict:
         store = request.app.state.video_source
         before = store.current()
         result = store.save(req.source, req.csv_text, req.csv_path, recording_part=req.recording_part,
-                            manual_channels=req.manual_channels)
+                            manual_channels=req.manual_channels, keep_import=req.keep_import)
         # 换坐标、窗口、通道或输入类型后，旧熵值参考不再可比；七个框仍保留。
         keys = ('kind', 'raw_window_s', 'scan_min', 'scan_max', 'beam_min', 'beam_max',
                 'scan_channel', 'beam_channel', 'ttlb_channel', 'raw_collector', 'demo_sample_rate', 'device_rate', 'device_ranges')

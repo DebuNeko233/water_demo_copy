@@ -96,9 +96,9 @@ uv run --project backend python backend/tools/generate_raw_samples.py --out samp
 | 路径 | 作用 |
 | --- | --- |
 | GET /api/video/source | 返回当前来源类型和模拟/采集连续性提示，不返回文件路径或凭据 |
-| POST /api/video/source/config | 管理员读取完整来源设置 |
+| POST /api/video/source/config | 开发者读取当前来源设置，传 `include_profiles: true` 获取 `active` 和三组 `profiles` |
 | POST /api/video/source/recording-info | `{admin_token, path, part?, manual_channels?}` 预览分段、通道与固定显示范围，不保存来源 |
-| POST /api/video/source/save | `{admin_token, source, csv_text?, csv_path?, recording_part?, manual_channels?}`；保存来源，验证并持久化导入数据；返回 `reference_invalidated` |
+| POST /api/video/source/save | `{admin_token, source, csv_text?, csv_path?, recording_part?, manual_channels?, keep_import?}` 保存来源，验证并持久化导入数据，返回 `reference_invalidated` |
 | POST /api/video/snapshot | 原标定快照接口，也支持模拟和 CSV，使用相同固定坐标 |
 | GET /api/raw-signal/scenarios | 模拟场景目录 |
 | POST /api/waveform/profile/save | 保存原有七区域及检测参数 |

@@ -32,6 +32,8 @@ SCAN/BEAM 通过原有源设置、标定、播放和检测接口接入；扩展�
 | POST /api/waveform/open | 开启检测用 detecting=true、start_time_s=0。三个角色均可启动检测。只预览或指定非零起点需开发者 admin_token |
 | POST /api/video/next、/api/video/seek、/api/video/detection/start、/api/video/detection/stop | 波形 session_id 以 wave- 开头。登录后各角色均可读取数值窗口和启停检测，跳转和关闭会话需开发者。更换来源或配置后重新打开 |
 
+开发者向 `POST /api/video/source/config` 提交 `{"admin_token":"<token>","include_profiles":true}` 可一次读取三组设置。响应中的 `active` 指向 `profiles.hantek`、`profiles.csv` 或 `profiles.demo` 的组名，模拟组的 `kind` 为 `demo` 或 `live_demo`。省略 `include_profiles` 时仍只返回当前来源的完整配置。桌面端通过 `POST /api/video/source/save` 提交选中组的完整 `source` 和 `keep_import:true`。切换至模拟或实机时，导入副本及其映射留在 `profiles.csv`。切回导入可原样提交该组数据，重新导入成功后才清理旧副本。旧调用方省略 `keep_import` 并以空 `raw_id` 切离导入时仍会释放副本。
+
 开发者通过 `POST /api/video/source/config` 读取 `capture_window_ms`，通过 `POST /api/video/source/save` 提交完整来源配置。例如 `{"admin_token":"<token>","source":{"kind":"hantek","capture_window_ms":250}}` 使用其余字段的默认值。该字段只接受 20 至 2000 的整数，旧配置缺省为 250。它只控制 HT6004BX 主画面的显示时长，单独调整不会使参考失效。
 
 同一配置的 `import_window_ms` 独立控制 `kind="csv"` 的主画面，适用于 CSV 和 ZWRAW（含 metadata.json）。同样只接受 20 至 2000 的整数，缺省为 250。修改已导入数据的窗口时，沿用 config 返回的完整 source 和 raw_id，无需重新提交文件。该值不参与参考失效判断，标定快照和异常证据仍使用 `raw_window_s` 对应的形态窗。
