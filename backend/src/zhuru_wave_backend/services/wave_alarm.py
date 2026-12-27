@@ -6,6 +6,8 @@ from datetime import datetime
 from loguru import logger
 
 
+MERGE_SECONDS = 10.0
+
 REGIONS = {
     'left_expansion': (1,), 'right_expansion': (2,),
     'flank': (3, 4), 'dispersion': (3, 4), 'inner_cross': (3, 4),
@@ -55,10 +57,11 @@ class WaveAlarms:
         self.serial = 0
         # 前端只在有新编号时取图。保留最近几次供冻结画面或尚未点已读时补取。
         self.events = deque(maxlen=4)
-        self.active = False
+        self.reset()
 
     def reset(self):
         self.active = False
+        self.recovered_at = None
         self.events.clear()
 
     @property
@@ -67,12 +70,16 @@ class WaveAlarms:
 
     def observe(self, result, layout, live, freeze):
         status = result['status']
-        if status == 'OK':
+        # 用首个 OK 的检测时间计时。后续 OK 不续期，暂停文件回放也不消耗时间。
+        if status == 'OK' and self.active:
             self.active = False
+            self.recovered_at = result['time_s']
         if status != 'NG' or self.active:
             return
-        # 等待、短时缺口及点击已读都不解除本次报警，恢复 OK 后才重新触发。
         self.active = True
+        recovered, self.recovered_at = self.recovered_at, None
+        if recovered is not None and 0 <= result['time_s'] - recovered <= MERGE_SECONDS + 1e-9:
+            return
         self.serial += 1
         titles, regions = describe(result)
         event = dict(id=self.serial, titles=titles, regions=regions, time_s=result['time_s'],

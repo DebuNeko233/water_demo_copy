@@ -1,17 +1,25 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { WaveAlarm } from '../services/waveform-video'
 import WaveScope from './WaveScope.vue'
 
-const props = defineProps<{alarm: WaveAlarm}>()
-const emit = defineEmits<{read: []}>()
+const props = defineProps<{alarm: WaveAlarm; pending: WaveAlarm[]}>()
+const emit = defineEmits<{read: []; select: [id:number]}>()
 const dialog = ref<HTMLDialogElement>()
-const timestamp = computed(() => {
-  if (props.alarm.clock) return props.alarm.clock
-  const tenths = Math.round(props.alarm.time_s * 10)
+function timestamp(alarm: WaveAlarm) {
+  if (alarm.clock) return alarm.clock
+  const tenths = Math.round(alarm.time_s * 10)
   return String(Math.floor(tenths / 600)).padStart(2,'0') + ':' +
     ((tenths % 600) / 10).toFixed(1).padStart(4,'0')
-})
+}
+
+async function moveTab(delta: number) {
+  const items = props.pending
+  const i = items.findIndex(item => item.id === props.alarm.id)
+  emit('select', items[(i + delta + items.length) % items.length]!.id)
+  await nextTick()
+  dialog.value?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus()
+}
 
 // 原生对话框管理焦点，不调用暂停、停止检测或归档已读接口。
 onMounted(() => dialog.value?.showModal())
@@ -20,7 +28,7 @@ onBeforeUnmount(() => dialog.value?.close())
 
 <template>
   <dialog ref="dialog" role="alertdialog" aria-labelledby="wave-alarm-title" aria-describedby="wave-alarm-issue"
-          class="wave-alarm" @cancel.prevent="emit('read')" @keydown.esc.stop>
+          class="wave-alarm" :class="{stacked:pending.length>1}" @cancel.prevent="emit('read')" @keydown.esc.stop>
     <header>
       <svg width="25" height="25" viewBox="0 0 24 24" aria-hidden="true">
         <path d="M10.3 3.4a2 2 0 0 1 3.4 0l9 15.6a2 2 0 0 1-1.7 3H3a2 2 0 0 1-1.7-3Z" fill="#ff6468"/>
@@ -29,29 +37,52 @@ onBeforeUnmount(() => dialog.value?.close())
       <h2 id="wave-alarm-title">波形报警</h2>
       <button class="modal-close" aria-label="关闭报警" @click="emit('read')">×</button>
     </header>
-    <section>
-      <div id="wave-alarm-issue">
-        <strong :class="{multiple:alarm.titles.length>1}">{{alarm.titles.join('、')}}</strong>
-        <span v-if="alarm.regions.length">区域 {{alarm.regions.join('、')}}</span>
+    <div class="body">
+      <div v-if="pending.length>1" class="tabs" role="tablist" aria-label="未读报警" aria-orientation="vertical"
+           @keydown.up.prevent="moveTab(-1)" @keydown.down.prevent="moveTab(1)">
+        <button v-for="item in pending" :id="'alarm-tab-'+item.id" :key="item.id" role="tab"
+                :aria-selected="item.id===alarm.id" :tabindex="item.id===alarm.id?0:-1"
+                aria-controls="alarm-detail" @click="emit('select',item.id)">
+          <b>{{item.titles.join('、')}}</b>
+          <time>{{timestamp(item)}}</time>
+        </button>
       </div>
-      <div class="stamp">{{alarm.clock?'发生时间':'回放位置'}}<time>{{timestamp}}</time></div>
-      <div v-if="alarm.display?.batches.length" class="alarm-wave" aria-label="报警时波形">
-        <WaveScope recorded :display="alarm.display" :layout="alarm.layout"
-                   :bad="alarm.regions" :baseline-bad="alarm.regions.includes(7)"/>
-      </div>
-      <p v-else>报警时无可显示的波形</p>
-    </section>
+      <section id="alarm-detail" :role="pending.length>1?'tabpanel':undefined"
+               :aria-labelledby="pending.length>1?'alarm-tab-'+alarm.id:undefined">
+        <div id="wave-alarm-issue">
+          <strong :class="{multiple:alarm.titles.length>1}">{{alarm.titles.join('、')}}</strong>
+          <span v-if="alarm.regions.length">区域 {{alarm.regions.join('、')}}</span>
+        </div>
+        <div class="stamp">{{alarm.clock?'发生时间':'回放位置'}}<time>{{timestamp(alarm)}}</time></div>
+        <div v-if="alarm.display?.batches.length" class="alarm-wave" aria-label="报警时波形">
+          <WaveScope :key="alarm.id" recorded :display="alarm.display" :layout="alarm.layout"
+                     :bad="alarm.regions" :baseline-bad="alarm.regions.includes(7)"/>
+        </div>
+        <p v-else>报警时无可显示的波形</p>
+      </section>
+    </div>
     <footer><button class="btn btn-primary" autofocus @click="emit('read')">已读</button></footer>
   </dialog>
 </template>
 
 <style scoped>
-.wave-alarm{width:min(600px,92vw,max(420px,calc((100vh - 245px)*4/3 + 48px)));max-height:94vh;margin:auto;
+.wave-alarm{--single:min(600px,max(420px,calc((100vh - 245px)*4/3 + 48px)));width:min(var(--single),92vw);max-height:94vh;margin:auto;
   padding:0 22px;border:1px solid #486881;border-top:4px solid #ff6267;border-radius:10px;
   color:#f3f8ff;background:linear-gradient(145deg,#12293e,#0b1d2e);box-shadow:0 18px 70px #0009;
   -webkit-app-region:no-drag}
 .wave-alarm[open]{display:flex;flex-direction:column}
 .wave-alarm::backdrop{background:#01091299;backdrop-filter:blur(2px)}
+.wave-alarm.stacked{width:min(94vw,calc(var(--single) + 185px))}
+.body{display:grid;grid-template-columns:minmax(0,1fr);min-height:0}
+.stacked .body{grid-template-columns:clamp(115px,20vw,165px) minmax(0,1fr);gap:20px}
+.tabs{min-height:100%;height:0;overflow:auto;padding-top:14px;scrollbar-width:thin}
+.tabs button{display:grid;width:100%;gap:6px;margin-bottom:8px;padding:12px;text-align:left;
+  color:#dae6ef;border:1px solid #34516a;border-radius:6px;background:#132c41;cursor:pointer}
+.tabs b{font-size:15px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.tabs time{margin:0;color:#adc3d5;font-size:13px}
+.tabs button:hover{background:#213e53}
+.tabs button[aria-selected=true]{border-color:#ff7b80;background:#382634;color:#ff999c;box-shadow:inset 3px 0 #ff686c}
+.tabs button:focus-visible{outline:2px solid #69cdfb;outline-offset:-3px}
 header,footer,#wave-alarm-issue{display:flex;align-items:center;gap:12px}
 header{padding:12px 0;border-bottom:1px solid #34516a}
 h2{font-size:19px;margin:0;flex:1}

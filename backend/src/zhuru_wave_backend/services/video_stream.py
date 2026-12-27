@@ -661,7 +661,8 @@ class PythonVideoStream:
             if self._alarms.latest:
                 packet['alarm_id'] = self._alarms.latest
         if self._incidents and self._detecting:
-            self._incidents.observe(self._source_kind, cap, self._detector, result, realtime, freeze=freeze)
+            self._incidents.observe(self._source_kind, cap, self._detector, result, realtime,
+                                    freeze=freeze, alarm_id=self._alarms.latest)
             result['archive_failed'] = self._incidents.store.failed
             result['archive_disabled'] = not self._incidents.store.enabled
         if with_preview and 'display' not in packet:

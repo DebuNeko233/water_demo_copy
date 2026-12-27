@@ -42,12 +42,15 @@ class IncidentCapture:
         self.recent = deque()
         self.last = 0.
         self.started = 0.
+        self.alarm_id = None
+        self.first_uid = None
+        self.elapsed = 0.
 
     def _end(self, reason):
         self.in_ng = False
         if self.active:
-            self.store.submit_followup(self.store.finish, self.active, reason, now(),
-                              max(0., self.last-self.started))
+            self.elapsed += max(0., self.last-self.started)
+            self.store.submit_followup(self.store.finish, self.active, reason, now(), self.elapsed)
             self.active = None
 
     def reset(self):
@@ -168,7 +171,7 @@ class IncidentCapture:
                     truncated=first>lo-pad or stop<hi+pad)
         self.store.submit_followup(self.store.save_wave, uid, meta, values)
 
-    def observe(self, source, cap, detector, result, live, *, freeze=None):
+    def observe(self, source, cap, detector, result, live, *, freeze=None, alarm_id=None):
         if not self.store.enabled or not self.store.worker:
             return
         try:
@@ -196,6 +199,14 @@ class IncidentCapture:
                 return
             self.in_ng = True
             self.started = self.last
+            # 同一会话的报警编号跨短暂恢复保持不变。只累计 NG 时长，不重写首帧或重复打包。
+            if alarm_id and alarm_id == self.alarm_id and self.first_uid:
+                if self.store.resume(self.first_uid):
+                    self.active = self.first_uid
+                return
+            self.alarm_id = alarm_id
+            self.first_uid = None
+            self.elapsed = 0.
             projection = None
             display = None
             if result.get('signal'):
@@ -220,6 +231,7 @@ class IncidentCapture:
                 except Exception:
                     self.store.failure()
             self.active = self.store.begin(source, detector, result, self.actor, projection, display)
+            self.first_uid = self.active
             if self.active and result.get('signal'):
                 try:
                     self._signal(self.active, cap, live, raw)

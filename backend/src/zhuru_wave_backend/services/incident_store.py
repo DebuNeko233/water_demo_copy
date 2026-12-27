@@ -298,6 +298,16 @@ class IncidentStore:
             return b'{"pending":true}' if row['uid'] in self.replaying else b'{"pending":false}'
         return self.shared.read(row, spec)
 
+    def resume(self, uid):
+        # 复用首段的波形和回放，只需为本段结束时的状态更新预留一个队列位置。
+        if self.jobs.qsize() + self.reserved + 1 >= self.jobs.maxsize:
+            self.failure()
+            return False
+        if not self._submit(self.finish, uid, 'active', None, None):
+            return False
+        self.reserved += 1
+        return True
+
     def finish(self, uid, outcome, ended, duration):
         with self.connection() as db:
             db.execute('UPDATE incidents SET outcome=?,ended=?,duration=? WHERE uid=?',

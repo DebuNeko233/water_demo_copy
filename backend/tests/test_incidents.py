@@ -420,3 +420,29 @@ def test_replay_bounds_overlapping_events_and_deduplicates():
         assert clips[uid]['batches'] == [batch]
     buffer.reset()
     assert not buffer.refs and not buffer.frames and buffer.points == 0
+
+
+def test_short_recovery_reuses_event_and_excludes_ok_time(root):
+    from zhuru_wave_backend.services.incident_capture import IncidentCapture
+    from zhuru_wave_backend.services.wave_alarm import WaveAlarms
+    from zhuru_wave_backend.services.waveform_detection import WaveformDetector, WaveSettings
+
+    store = IncidentStore(root/'incidents')
+    capture = IncidentCapture(store)
+    alarms = WaveAlarms()
+    detector = WaveformDetector(None, WaveSettings())
+    try:
+        for t, status in [(0, 'NG'), (3, 'OK'), (13, 'NG'), (15, 'OK'), (25.1, 'NG'), (29, 'OK')]:
+            result = dict(detector.empty_result(t), frame_index=int(30*t), status=status)
+            alarms.observe(result, None, False, lambda: None)
+            capture.observe('demo', None, detector, result, False, alarm_id=alarms.latest)
+            store.jobs.join()
+            if t == 13:
+                event, = store.page(None, 5)['rows']
+                assert event['outcome'] == 'active'
+        newer, older = store.page(None, 5)['rows']
+        assert older['outcome'] == newer['outcome'] == 'recovered'
+        assert older['duration'] == 5 and newer['duration'] == pytest.approx(3.9)
+        assert store.reserved == 0 and not store.failed
+    finally:
+        store.shutdown()

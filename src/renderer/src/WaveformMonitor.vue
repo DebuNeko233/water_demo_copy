@@ -54,7 +54,7 @@ const mappingChanged=computed(()=>{
   return !mapping||mapping.scan_channel!==draft.scan_channel||mapping.beam_channel!==draft.beam_channel
     ||mapping.ttlb_channel!==draft.ttlb_channel
 })
-const {alarm,status,result,acquisition,error,records,frameGeometry,renderedFrame,sourceFrameRate,currentTime,duration,isLive,videoWidth,videoHeight,isPlaying,hasSession,isDetecting}=d
+const {alarm,pendingAlarms,status,result,acquisition,error,records,frameGeometry,renderedFrame,sourceFrameRate,currentTime,duration,isLive,videoWidth,videoHeight,isPlaying,hasSession,isDetecting}=d
 const profile=ref<WaveProfile|null>(null)
 const draft=ref<WaveProfile|null>(null)
 const defaults=ref<WaveDefaults|null>(null)
@@ -935,7 +935,8 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
         <button v-if="isAdmin" class="btn btn-muted" :disabled="!records.length" @click="d.exportCSV">导出结果</button>
       </div>
     </footer>
-    <WaveAlarmDialog v-if="token && alarm" :key="alarm.id" :alarm="alarm" @read="d.acknowledgeAlarm"/>
+    <WaveAlarmDialog v-if="token && alarm" :alarm="alarm" :pending="pendingAlarms"
+                     @select="d.selectAlarm" @read="d.acknowledgeAlarm"/>
     <IncidentHistory v-if="incidentsOpen && canReview" :key="token" :token="token" :live-state="state"
                      @viewed="markViewed" @close="incidentsOpen=false"/>
     <OperationHistory v-if="operationsOpen&&canReview" :token="token" @close="operationsOpen=false"/>
