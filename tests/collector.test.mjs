@@ -13,7 +13,16 @@ const load = async name => {
 }
 const {CollectorAccess}=await load('main/collector-access')
 const {InjectorCRT,injectorDefaults}=await load('renderer/src/collector/injectorCRT')
-const {supportedSampleRates}=await load('renderer/src/collector/sampleRates')
+const {supportedSampleRates,preferredSampleRate}=await load('renderer/src/collector/sampleRates')
+const {hardwareBlockSizes,validHardwareBlockSize}=await load('shared/hardwareRanges')
+
+test('independent Hantek captures use the same rate and length options as the monitor',()=>{
+  for (const mask of [1,3,7,15]) assert.equal(preferredSampleRate(supportedSampleRates('hantek',mask)),1_250_000)
+  assert.equal(preferredSampleRate(supportedSampleRates('mock',7)),1_000_000)
+  assert.deepEqual(hardwareBlockSizes,[8192,4096])
+  for (const n of hardwareBlockSizes) assert.ok(validHardwareBlockSize(n))
+  for (const n of [0,4095,8193,16384,'8192',null]) assert.equal(validHardwareBlockSize(n),false)
+})
 
 test('permission grants are exact, role-specific and bound to the current developer',()=>{
   const access=new CollectorAccess()
@@ -68,12 +77,12 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { EventEmitter, once } from 'node:events'
+import { PassThrough } from 'node:stream'
 
 const root=fileURLToPath(new URL('..',import.meta.url))
 const executable=path.join(root,'backend/src/zhuru_wave_backend/services/hantek',process.platform==='win32'?'zw_acq.exe':'zw_acq')
 
-test('developer IPC uses the native mock, blocks a second device owner and can replay or export the result',
-  {skip: !existsSync(executable),timeout:30000}, async t=>{
+async function collectorIpc(t, overrides={}, monitorActive=true) {
     const temp=mkdtempSync(path.join(tmpdir(),'zv-collector-'))
     const commands=new Map(), events=new EventEmitter()
     const fakeElectron={
@@ -81,7 +90,7 @@ test('developer IPC uses the native mock, blocks a second device owner and can r
       ipcMain:{handle:(key,fn)=>commands.set(key,fn),on:()=>{}},
     }
     const require=createRequire(import.meta.url)
-    const modules={electron:fakeElectron,
+    const modules={electron:fakeElectron,...overrides,
       './collector-access':{CollectorAccess},'../shared/hardwareRanges':await load('shared/hardwareRanges')}
     const src=readFileSync(path.join(root,'src/main/collector.ts'),'utf8')
     const compiled=ts.transpileModule(src,{compilerOptions:{target:ts.ScriptTarget.ES2022,
@@ -90,10 +99,42 @@ test('developer IPC uses the native mock, blocks a second device owner and can r
     new Function('exports','require',compiled)(main,key=>modules[key]??require(key))
     const sender={isDestroyed:()=>false,webContents:{send:(_,data)=>events.emit('native:'+data.type,data)}}
     const storage={directory:temp,custom:false,available:true,invalid:false}
-    main.registerCollector(()=>sender,e=>assert.equal(e,sender),async token=>assert.equal(token,'dev'),async()=>true,
+    main.registerCollector(()=>sender,e=>assert.equal(e,sender),async token=>assert.equal(token,'dev'),async()=>monitorActive,
       async token=>{assert.equal(token,'dev');return storage})
     t.after(async()=>{await main.stopCollector();rmSync(temp,{recursive:true,force:true})})
     const call=(key,...args)=>commands.get('collector:'+key)(sender,'dev',...args)
+    return {call,commands,events,main,sender,storage,temp}
+}
+
+test('independent preview and recording send only valid hardware block sizes to zw_acq',async t=>{
+  let child
+  const {call}=await collectorIpc(t,{
+    'node:fs':{existsSync:()=>true},
+    'node:child_process':{spawn:(_,args)=>{
+      child=Object.assign(new EventEmitter(),{args,stdin:new PassThrough(),stdout:new PassThrough(),stderr:new PassThrough()})
+      return child
+    }}
+  },false)
+  const cfg={source:'hantek',mask:7,rate:1_250_000,names:['SCAN','BEAM','TTLB','Y2'],unit:'V',
+    output:(await call('status')).defaultOutput,segmentSeconds:1,segmentMb:1}
+  for (const mode of ['display','record']) {
+    for (const blockSize of [null,16384,'8192']) await assert.rejects(call(mode,{...cfg,blockSize}),/单次采样点数/)
+    for (const blockSize of [undefined,4096,8192]) {
+      await call(mode,{...cfg,blockSize})
+      child.emit('close',0)
+      const args=child.args
+      assert.equal(args[args.indexOf('--block-size')+1],String(blockSize??8192))
+      assert.equal(args[args.indexOf('--rate')+1],'1250000')
+    }
+    await call(mode,{...cfg,source:'mock',blockSize:8192})
+    child.emit('close',0)
+    assert.equal(child.args.includes('--block-size'),false)
+  }
+})
+
+test('developer IPC uses the native mock, blocks a second device owner and can replay or export the result',
+  {skip: !existsSync(executable),timeout:30000}, async t=>{
+    const {call,commands,events,main,sender,storage,temp}=await collectorIpc(t)
     await assert.rejects(commands.get('collector:status')(sender,''))
     await assert.rejects(commands.get('collector:status')({},'dev'))
     const defaults=await call('status')
@@ -131,6 +172,21 @@ test('developer IPC uses the native mock, blocks a second device owner and can r
 })
 
 const {ScopeHistory,projectSamples,scopeWindow}=await load('renderer/src/collector/scopeDisplay')
+test('shared preview keeps the trailing edge in each full three-channel capture',()=>{
+  for (const n of [4096,8192]) {
+    const history=new ScopeHistory()
+    const values=new Float32Array(n*3)
+    values[(n-2)*3+1]=2
+    assert.ok(history.ingestRaw(0,1_250_000,[0,1,2],values))
+    const view=scopeWindow(history.latest,0,0)
+    assert.equal(view.right-view.left,n)
+    const trace=projectSamples(history.slices,1,view,320)
+    assert.equal(trace.covered,n)
+    assert.equal(trace.peak,2)
+    assert.equal(trace.paths[0].at(-1),0)
+    assert.equal(history.ingestRaw(n,1_250_000,[0,1,2],new Float32Array(8193*3)),false)
+  }
+})
 test('live time view retains ordered physical samples, both extrema and singletons without bridging gaps',()=>{
   const history=new ScopeHistory(2)
   const a=Float32Array.of(1,101, 9,102, -7,103, 4,104, 3,105)

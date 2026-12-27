@@ -269,7 +269,11 @@ V5 默认由 `settings.raw_check.mode = "decide"` 决定总状态和异常事件
 
 ## 第二阶段实时波形接口
 
-数据来源增加 live_demo、hantek。设备采样请求使用 device_rate（Sa/s），device_ranges 为对应 CH1 至 CH4 的四个 0 至 11 档位。scan_channel、beam_channel 和 ttlb_channel 延用现有物理通道编号，空字符串关闭 TTLB。打开、下帧和检测启停沿用现有接口，实时源 is_live=true，禁止 seek。仅开发者可配置来源。
+数据来源增加 live_demo、hantek。设备采样请求使用 device_rate（默认 1,250,000 Sa/s），device_ranges 为对应 CH1 至 CH4 的四个 0 至 11 档位。scan_channel、beam_channel 和 ttlb_channel 延用现有物理通道编号，空字符串关闭 TTLB。打开、下帧和检测启停沿用现有接口，实时源 is_live=true，禁止 seek。仅开发者可配置来源。
+
+HT6004BX 来源的 `device_block_size` 表示每次触发每通道的点数，只接受整数 8192 和 4096。旧配置缺省时按 8192 处理。采样率、单次点数和画面叠加时长分别保存。切换点数后重新打开采集会话。ZVB1 头保持 48 字节，实时接收要求 rows 与本次请求一致，长度异常的块不进入显示、检测或录制。
+
+Wave Collector 独立预览和独立录制使用 `RecordingConfig.blockSize`，主进程校验后传给 `zw_acq --block-size`。跟随检测时复用已有采集进程，`/api/recordings/preview` 的 `frames` 为该块的实际行数。录制清单新增 `requested_block_size` 和 `actual_block_size`，混合块长时后者为空。回放仍以触发索引为准，旧清单无需补字段。
 
 POST /api/waveform/acquisition/status 请求体为 {"session_id":"wave-…"}。只读，不消耗显示帧。旧会话返回 409，非实时波形源返回 422。返回 frame_index、detecting、failed 和以下健康字段。帧结果通过 result.acquisition 附带同一组健康字段。
 

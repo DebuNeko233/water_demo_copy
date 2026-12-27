@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { hardwareBlockSizes } from '../../../../shared/hardwareRanges'
 import type { VideoSourceSettings, RecordingInfo, SourceGroup } from '../../services/video-source'
 import type { RawScenario } from '../../services/raw-signal'
 
@@ -61,9 +62,12 @@ const rates = [50000,125000,250000,500000,1250000,2500000,5000000,12500000]
   <section v-else>
     <template v-if="kind==='hantek'">
       <h3>HT6004BX <small class="warn">独立触发连续性未验证</small></h3>
-      <div class="form-grid two">
+      <div class="form-grid">
         <label>采样档位 (Sa/s)<select v-model.number="source.device_rate">
           <option v-for="rate in rates" :key="rate" :value="rate">{{rate.toLocaleString()}}</option>
+        </select></label>
+        <label>单次采样点数<select v-model.number="source.device_block_size">
+          <option v-for="size in hardwareBlockSizes" :key="size" :value="size">{{size}}</option>
         </select></label>
         <label title="主画面叠加轨迹的时长，数值越小，波形越稀疏">采集窗口 (ms)
           <input v-model.number="source.capture_window_ms" type="number" min="20" max="2000" step="1"/>

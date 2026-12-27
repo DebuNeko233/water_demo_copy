@@ -3,7 +3,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { existsSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { CrtRunConfig } from '../shared/injectorConfig'
-import { defaultHardwareRanges, validHardwareRanges } from '../shared/hardwareRanges'
+import { defaultHardwareRanges, hardwareBlockSizes, validHardwareBlockSize, validHardwareRanges } from '../shared/hardwareRanges'
 
 import type { RecordingConfig, ExportConfig } from '../shared/collector'
 import type { DataFolder } from '../shared/bridge'
@@ -243,6 +243,11 @@ export function registerCollector(
       '--rate', String(numeric(cfg.rate, 100, 1000000000, '采样率')),
       '--unit', cfg.unit, '--names', names.join('|'),
       '--range-indices', rangeIndices.join(',')]
+    if (cfg.source === 'hantek') {
+      const size = cfg.blockSize === undefined ? hardwareBlockSizes[0] : cfg.blockSize
+      if (!validHardwareBlockSize(size)) throw new Error('单次采样点数应为 8192 或 4096')
+      args.push('--block-size', String(size))
+    }
     if (!displayOnly) args.push(
       '--output', requirePath(cfg.output, '保存目录'),
       '--segment-seconds', String(numeric(cfg.segmentSeconds, 1, 3600, '分段秒数')),

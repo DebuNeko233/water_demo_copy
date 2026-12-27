@@ -32,6 +32,7 @@ test('hardware shows the continuity warning with channel controls and accessible
   assert.match(html, /独立触发连续性未验证/)
   assert.doesNotMatch(html, /独立触发连续性未验证.*UNKNOWN/)
   assert.match(html, /V\/div/)
+  assert.match(html, /单次采样点数<select[^>]*>.*value="8192" selected.*value="4096"/s)
   for (const axis of ['SCAN', 'BEAM']) {
     for (const bound of ['下限', '上限']) assert.ok(html.includes('aria-label="'+axis+' '+bound+'"'))
   }
@@ -42,7 +43,7 @@ test('simulated sources show sample limits without hardware or playback instruct
   for (const kind of ['demo', 'live_demo']) {
     const html = await source(kind)
     assert.match(html, /240,000 点/)
-    assert.doesNotMatch(html, /生成固定时长|独立触发连续性未验证|显示参数已修改/)
+    assert.doesNotMatch(html, /生成固定时长|独立触发连续性未验证|显示参数已修改|单次采样点数/)
   }
 })
 
@@ -408,6 +409,7 @@ test('real-time and imported sources have separate 250 ms capture windows', asyn
   assert.match(html,/采样档位.*采集窗口 \(ms\)\s*<input[^>]*value="250"/s)
   assert.doesNotMatch(html,/形态统计窗口/)
   const file = await source('csv')
+  assert.doesNotMatch(file,/单次采样点数/)
   assert.match(file,/采集窗口 \(ms\)\s*<input[^>]*value="250"/)
   assert.match(file,/形态统计窗口/)
   for (const kind of ['demo','live_demo']) {
@@ -444,6 +446,7 @@ test('source drafts isolate imported axes, hardware ranges and live simulation u
   state.chooseSource('hantek')
   assert.equal(state.dirty.value.source,false)
   source.device_ranges[1]=10
+  source.device_block_size=4096
   source.scan_min=''
   state.chooseSource('demo')
   assert.deepEqual(toRaw(source),profiles.demo)
@@ -452,9 +455,10 @@ test('source drafts isolate imported axes, hardware ranges and live simulation u
   state.chooseSource('hantek')
   assert.equal(source.scan_min,'')
   assert.equal(source.device_ranges[1],10)
+  assert.equal(source.device_block_size,4096)
   assert.match(state.issue.value,/SCAN/)
   source.scan_min=-7
   state.save()
-  assert.deepEqual(submitted,{...profiles.hantek,scan_min:-7,device_ranges:[1,10,3,4]})
+  assert.deepEqual(submitted,{...profiles.hantek,scan_min:-7,device_ranges:[1,10,3,4],device_block_size:4096})
   assert.deepEqual(profiles,saved)
 })

@@ -31,6 +31,21 @@ test('all waveform sources are selectable', () => {
     assert.equal(problem({kind,raw_id:'a'.repeat(32)}),'')
   }
 })
+test('hardware block size defaults to 8192 at 1.25 MSa/s and accepts only the two tested lengths', () => {
+  assert.equal(saved.device_rate,1_250_000)
+  assert.equal(saved.device_block_size,8192)
+  const hw = {...saved,kind:'hantek'}
+  for (const n of [8192,4096]) {
+    const edit = {...hw,device_block_size:n}
+    assert.equal(problem(edit),'')
+    const value = sourceForSave(hw,edit)
+    assert.equal(value.device_block_size,n)
+    assert.equal(value.device_rate,1_250_000)
+    assert.equal(value.capture_window_ms,250)
+    assert.equal(sourceForSave(value,{...saved,kind:'live_demo'}).device_block_size,n)
+  }
+  for (const n of [16384,4097,0,'4096',null]) assert.match(problem({...hw,device_block_size:n}),/单次采样点数/)
+})
 test('simulation limits and display axes are checked before saving', () => {
   assert.equal(problem({kind:'demo',demo_duration:12,demo_sample_rate:20000}),'')
   assert.match(problem({kind:'demo',demo_duration:12,demo_sample_rate:20001}),/240,000/)

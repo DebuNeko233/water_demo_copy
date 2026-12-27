@@ -13,7 +13,7 @@ import {
 } from '@element-plus/icons-vue'
 import type { AcqEvent, RecordingConfig, ExportConfig } from '../../../shared/collector'
 import { supportedSampleRates, preferredSampleRate } from './sampleRates'
-import { defaultHardwareRanges, hardwareRangeOptions } from '../../../shared/hardwareRanges'
+import { defaultHardwareRanges, hardwareBlockSizes, hardwareRangeOptions, validHardwareBlockSize } from '../../../shared/hardwareRanges'
 import { InjectorCRT, injectorDefaults, type InjectorConfig } from './injectorCRT'
 import type { CrtRunConfig, PointWindowConfig } from '../../../shared/injectorConfig'
 import {
@@ -32,7 +32,7 @@ const channels = reactive<Channel[]>([
   { id: 3, enabled: false, name: 'Y2', color: '#6add9a' }
 ])
 const form = reactive<RecordingConfig>({
-  source: 'mock', output: '', mask: 3, rate: 1_000_000,
+  source: 'mock', output: '', mask: 3, rate: 1_000_000, blockSize: hardwareBlockSizes[0],
   segmentSeconds: 60, segmentMb: 128, unit: 'mV', names: channels.map(c => c.name),
   rangeIndices: defaultHardwareRanges()
 })
@@ -234,6 +234,7 @@ const replaying = ref(false)
 const lastReplayPath = ref('')
 const previewSourceMask = ref<number | null>(null)
 const actualRate = ref(0)
+const sharedBlockSize = ref(0)
 const captured = ref(0)
 const written = ref(0)
 const pending = ref(0)
@@ -788,6 +789,7 @@ function changeSource(value:'monitor'|'hantek'|'mock'){
   serial=0;epoch=-1
   errorText.value=sharedWarning.value=lastReplayPath.value=''
   actualRate.value=captured.value=written.value=pending.value=elapsed.value=previewFrameCount.value=0
+  sharedBlockSize.value=0
   sessionPath.value=''
   freeDiskGb.value=null
   previewSourceMask.value=null
@@ -826,6 +828,7 @@ function showBlock(block:MonitorBlock) {
     epoch=block.epoch
   }
   serial=block.serial
+  sharedBlockSize.value=block.hardware ? block.frames : 0
   // 检测画面复用主界面的 WaveScope，只需要一次来源信息，不再解码第二份预览。
   if(monitorView.value)return
   const bytes=atob(block.values)
@@ -944,7 +947,7 @@ onMounted(async () => {
     try {
       const values = JSON.parse(saved)
       if (Array.isArray(values.names) && values.names.length === 4) channels.forEach((c, i) => c.name = String(values.names[i]).slice(0, 60))
-
+      if (validHardwareBlockSize(values.blockSize)) form.blockSize = values.blockSize
     } catch { /* ignore invalid saved settings */ }
   }
   window.addEventListener('resize', scheduleDraw)
@@ -1038,7 +1041,7 @@ async function beginRecord(save = true) {
   await nextTick()
   scheduleDraw()
   try {
-    localStorage.setItem('wave-collector-ui', JSON.stringify({ names: form.names }))
+    localStorage.setItem('wave-collector-ui', JSON.stringify({ names: form.names, blockSize: form.blockSize }))
     const cfg = {
       ...form, names: [...form.names], rangeIndices: [...form.rangeIndices],
       injector: { ...injector, ...injectorWindow, rasterWidth: 800, rasterHeight: 500 },
@@ -1284,6 +1287,12 @@ defineExpose({busy})
               <div v-if="hardwareBlocked" class="device-note">
                 <span v-if="detecting">设备正在检测中。请跟随检测录制，或先返回检测页停止检测。</span>
                 <template v-else>监控已连接此设备。<button class="wc-btn" :disabled="!session||changing" @click="emit('disconnect')">断开监控设备</button></template>
+              </div>
+              <div v-if="shared ? recorder?.hardware_connected : form.source==='hantek'" class="field">
+                <label>单次采样点数</label>
+                <div v-if="shared" class="source-value">{{sharedBlockSize || '等待读取'}}</div>
+                <el-segmented v-else v-model="form.blockSize" aria-label="单次采样点数" :options="[...hardwareBlockSizes]"
+                  :disabled="live || starting" block/>
               </div>
               <div class="numeric-fields">
                 <div class="field"><label>采样率</label>

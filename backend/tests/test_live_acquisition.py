@@ -90,7 +90,7 @@ def test_producer_recovers_without_replaying_buffer(monkeypatch):
     assert not reader.worker.is_alive()
 
 
-@pytest.mark.parametrize('change',[{'version':2},{'mask':1},{'n':0},{'n':4097},
+@pytest.mark.parametrize('change',[{'version':2},{'mask':1},{'n':0},{'n':8193},
                                     {'rate':float('nan')},{'magic':b'FAKE'}])
 def test_invalid_packet(change):
     header = dict(magic=b'ZVB1',version=1,mask=3,n=1,seq=1,start=0,host=1,rate=1250000)
@@ -115,14 +115,24 @@ def test_native_protocol_fixture(tmp_path):
     program = tmp_path/'protocol'
     cpp = Path(__file__).resolve().parents[1]/'native/capture.cpp'
     subprocess.run([compiler,'-std=c++20','-DZV_PROTOCOL_TEST',str(cpp),'-o',str(program)],check=True)
-    data = subprocess.check_output([str(program),'7','1250000','8','8','8','8'])
-    pipe=BytesIO(data)
-    for i in range(3):
-        block=decode(pipe,7)
-        assert block.sequence==i and block.start==i*4096 and block.rate==1250000
-        assert block.samples.shape==(4096,3) and not block.samples.flags.writeable
-        assert np.all(block.samples==i)
-    assert not pipe.read()
+    command = [str(program), '7', '1250000', '8', '8', '8', '8']
+    for args, size in [([], 4096), (['4096'], 4096), (['8192'], 8192)]:
+        pipe = BytesIO(subprocess.check_output(command + args))
+        for i in range(3):
+            block = decode(pipe, 7, size)
+            assert block.sequence == i and block.start == i*size and block.rate == 1250000
+            assert block.samples.shape == (size, 3) and not block.samples.flags.writeable
+            assert np.all(block.samples == i)
+        assert not pipe.read()
+    for invalid in ('0', '4097', '8192x', '16384'):
+        assert subprocess.run(command + [invalid]).returncode == 2
+
+
+@pytest.mark.parametrize('expected, received', [(8192, 4096), (4096, 8192), (8192, 8191)])
+def test_wrong_hardware_length_is_rejected_before_reading_samples(expected, received):
+    header = HEADER.pack(b'ZVB1', 1, 7, received, 0, 0, 1000, 1250000)
+    with pytest.raises(ValueError, match='采集块头'):
+        decode(BytesIO(header), 7, expected)
 
 
 def test_hardware_mask_ttl_and_independent_triggers(monkeypatch,tmp_path):

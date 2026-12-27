@@ -43,7 +43,9 @@ def test_profiles_follow_switch_and_restart_without_overwriting_import(tmp_path,
         assert client.post(path+'config', json={'admin_token': 'bad', 'include_profiles': True}).status_code == 403
         assert editor()['active'] == 'csv'
         device = save(dict(kind='hantek', scan_min=-4, scan_max=4, beam_max=3, ttlb_channel='X2',
-                           device_ranges=[7, 8, 9, 10], capture_window_ms=350, auto_expand=False))
+                           device_ranges=[7, 8, 9, 10], capture_window_ms=350, auto_expand=False,
+                           device_block_size=4096))
+        assert device['device_block_size'] == 4096
         csv = write_csv(generate(duration=1))
         imported = save(dict(kind='csv', scan_channel='X2', beam_channel='X1', ttlb_channel='Y1',
                              scan_min=-2, scan_max=2, beam_max=.9, raw_window_s=.08,
@@ -86,3 +88,20 @@ def test_profile_write_failure_is_atomic(tmp_path, monkeypatch):
         store.save(VideoSourceSettings(kind='demo', scan_max=9))
     assert store.editor() == saved == VideoSourceStore(path).editor()
     assert not list(tmp_path.glob('*.tmp'))
+
+
+def test_old_hardware_profile_gets_8192_without_changing_saved_settings(tmp_path):
+    path = tmp_path / 'source.json'
+    path.write_text(json.dumps({'kind':'csv', 'profiles':{'hantek':{
+        'kind':'hantek', 'device_rate':500000, 'capture_window_ms':320,
+        'scan_channel':'X2', 'beam_channel':'X1', 'ttlb_channel':'Y1'}}}), encoding='utf-8')
+    config = VideoSourceStore(path).editor()['profiles']['hantek']
+    assert (config['device_block_size'], config['device_rate']) == (8192, 500000)
+    assert (config['scan_channel'], config['capture_window_ms']) == ('X2', 320)
+    assert VideoSourceSettings(kind='hantek').device_rate == 1250000
+
+
+@pytest.mark.parametrize('value', [0, 4097, 8192.0, 16384, True, '8192', None])
+def test_hardware_profile_rejects_unsupported_trigger_length(value):
+    with pytest.raises(ValueError):
+        VideoSourceSettings(kind='hantek', device_block_size=value)

@@ -40,7 +40,7 @@ export function supportedSampleRates(source: SampleSource, mask: number): number
     .filter(rate => rate >= 100))].sort((a, b) => b - a)
 }
 
-export function preferredSampleRate(rates: number[], targetHz = 1_000_000): number {
+export function preferredSampleRate(rates: number[], targetHz = 1_250_000): number {
   return rates.reduce((closest, value) =>
     Math.abs(value - targetHz) < Math.abs(closest - targetHz) ? value : closest, rates[0] ?? 0)
 }

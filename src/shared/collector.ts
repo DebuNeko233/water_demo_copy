@@ -1,4 +1,5 @@
 import type { CrtRunConfig, PointWindowMode } from './injectorConfig'
+import type { HardwareBlockSize } from './hardwareRanges'
 
 export type Source = 'mock' | 'hantek'
 export type Unit = 'V' | 'mV'
@@ -7,6 +8,7 @@ export interface RecordingConfig {
   output: string
   mask: number
   rate: number
+  blockSize: HardwareBlockSize
   segmentSeconds: number
   segmentMb: number
   unit: Unit

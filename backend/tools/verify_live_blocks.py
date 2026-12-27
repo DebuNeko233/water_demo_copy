@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from zhuru_wave_backend.services.acquisition import HEADER, decode
+from zhuru_wave_backend.services.acquisition import HEADER, MAX_BLOCK_SIZE, decode
 from zhuru_wave_backend.services.collector_recording import HEADER as FILE_HEADER
 from zhuru_wave_backend.services.live_wave_capture import LiveWaveCapture
 from zhuru_wave_backend.services.recording_metadata import _json, inspect_recording, session_headers, capture_index
@@ -36,7 +36,7 @@ def verify(path):
         remaining = 0
         for i, (first,n,host) in enumerate(index):
             first,n,host = int(first),int(n),int(host)
-            assert first==rows and 0<n<=4096
+            assert first==rows and 0<n<=MAX_BLOCK_SIZE
             body = bytearray()
             while len(body)<n*12:
                 if not remaining:

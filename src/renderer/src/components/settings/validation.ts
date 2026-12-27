@@ -25,7 +25,7 @@ export function sourceForSave(saved: VideoSourceSettings, edit: VideoSourceSetti
     case 'live_demo':
     case 'demo': take('demo_case', 'demo_duration', 'demo_sample_rate', 'demo_seed'); break
     case 'csv': take('recording_start_s', 'recording_duration_s', 'import_window_ms'); break
-    case 'hantek': take('device_rate', 'device_ranges', 'capture_window_ms'); break
+    case 'hantek': take('device_rate', 'device_block_size', 'device_ranges', 'capture_window_ms'); break
   }
   if (['csv','hantek'].includes(edit.kind)) take('scan_channel','beam_channel','ttlb_channel')
   if (['csv','demo','live_demo','hantek'].includes(edit.kind)) {
@@ -43,6 +43,7 @@ export function sourceProblem(s: VideoSourceSettings, saved: VideoSourceSettings
     if (s.demo_duration*s.demo_sample_rate > 240000) return '模拟数据超过 240,000 点，请降低采样率或缩短时长'
     if (s.kind === 'live_demo' && s.raw_window_s > s.demo_duration) return '统计窗口不能长于实时模拟周期'
   } else {
+    if (s.kind === 'hantek' && s.device_block_size !== 8192 && s.device_block_size !== 4096) return '单次采样点数应为 8192 或 4096'
     if (s.kind === 'csv' && !file && !s.raw_id) return '请先选择 CSV、ZWRAW 或 metadata.json'
     if (new Set([s.scan_channel, s.beam_channel, s.ttlb_channel]).size !== 3) return 'SCAN、BEAM 和 TTLB 必须使用不同通道'
     if (s.kind === 'csv') {

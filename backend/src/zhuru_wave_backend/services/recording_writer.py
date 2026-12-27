@@ -8,6 +8,7 @@ import subprocess
 from contextlib import ExitStack
 from pathlib import Path
 
+from .acquisition import MAX_BLOCK_SIZE
 from .collector_csv import CHANNELS
 from .collector_recording import HEADER, read_header
 from .live_wave_capture import VOLTS
@@ -19,6 +20,7 @@ WRITER = (
 )
 SEGMENT_BYTES = 128 * 1024**2
 RESERVE = 64 * 1024**2
+WRITER_ROWS = 4096  # 原生写盘管道的包长，与设备触发长度无关。
 
 
 def check_space(root):
@@ -40,6 +42,7 @@ class ArchiveWriter:
         self.next_check = 0
         self.rate = self.start_ms = None
         self.first_rows = self.last_host_ms = 0
+        self.uniform_blocks = True
         self.host_clock_valid = True
         self.previous = self.part = self.proc = None
         self.last_received = None
@@ -164,7 +167,7 @@ class ArchiveWriter:
             or data.shape[1] != self.mask.bit_count()
             or not data.flags.c_contiguous
             or data.dtype.str != '<f4'
-            or not 0 < len(data) <= 4096
+            or not 0 < len(data) <= MAX_BLOCK_SIZE
         ):
             raise ValueError('Invalid recording buffer')
         if self.written >= self.next_check:
@@ -178,6 +181,7 @@ class ArchiveWriter:
         self.last_host_ms = chunk.host_ms
         if self.rate != chunk.rate:
             raise ValueError('Sample rate changed')
+        self.uniform_blocks &= len(data) == self.first_rows
         # 保留原始块起点和序号。文件内偏移单调，不表示跨触发物理连续。
         if self.previous and (
             self.previous != (epoch, chunk.sequence, chunk.start)
@@ -192,8 +196,12 @@ class ArchiveWriter:
             self._begin()
         payload = memoryview(data).cast('B')
         if self.proc:
-            self.proc.stdin.write(struct.pack('<I', data.nbytes))
-            self.proc.stdin.write(payload)
+            # 与现有 zv_writer 兼容。大触发分包传输，文件分段和两份索引始终按原触发写一次。
+            packet_size = WRITER_ROWS * data.shape[1] * data.itemsize
+            for offset in range(0, data.nbytes, packet_size):
+                packet = payload[offset:offset + packet_size]
+                self.proc.stdin.write(struct.pack('<I', len(packet)))
+                self.proc.stdin.write(packet)
         else:
             self.part.write(payload)
         self.index.write(struct.pack('<QQQ', self.frames, len(data), chunk.host_ms))
@@ -263,6 +271,8 @@ class ArchiveWriter:
                     / span_ms,
                 )
             info.update(
+                requested_block_size=s.device_block_size,
+                actual_block_size=self.first_rows if self.uniform_blocks else None,
                 hardware_range_indices=s.device_ranges,
                 hardware_volts_per_div=[VOLTS[n] for n in s.device_ranges],
             )

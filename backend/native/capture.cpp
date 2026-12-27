@@ -19,10 +19,12 @@ static std::vector<int> channelsFromMask(int mask) {
     return channels;
 }
 
-#ifndef ZV_PROTOCOL_TEST
-#include <windows.h>
+#ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
+#endif
+#ifndef ZV_PROTOCOL_TEST
+#include <windows.h>
 static constexpr std::array<double, 12> kHardwareVoltsPerDiv{
     .002, .005, .01, .02, .05, .1, .2, .5, 1., 2., 5., 10.
 };
@@ -48,7 +50,11 @@ struct Header {
 static_assert(sizeof(Header) == 48 && sizeof(float) == 4);
 
 int main(int argc, char** argv) try {
-    if (argc != 7) return 2;
+    if (argc != 7 && argc != 8) return 2;
+    // 老版六参数采集工具只接受 4096 点。监控程序总是显式传入点数。
+    const std::string length = argc == 8 ? argv[7] : "4096";
+    if (length != "4096" && length != "8192") return 2;
+    const uint32_t blockSize = length == "8192" ? 8192 : 4096;
     Header header;
     header.mask = std::stoi(argv[1]);
     const auto count = channelsFromMask(header.mask).size();
@@ -59,10 +65,12 @@ int main(int argc, char** argv) try {
         ranges[i] = std::stoi(argv[3+i]);
         if (ranges[i] < 0 || ranges[i] > 11) return 2;
     }
+#ifdef _WIN32
+    if (_setmode(_fileno(stdout), _O_BINARY) < 0) return 3;
+#endif
 #ifdef ZV_PROTOCOL_TEST
     header.rate = requested;
 #else
-    if (_setmode(_fileno(stdout), _O_BINARY) < 0) return 3;
     // 父进程退出会关闭写管。驱动长时间未返回时也不能孤立占用设备。
     std::thread([] {
         std::getchar();
@@ -70,17 +78,17 @@ int main(int argc, char** argv) try {
         std::this_thread::sleep_for(std::chrono::seconds(2));
         ExitProcess(1);
     }).detach();
-    HantekDevice device;
+    HantekDevice device(blockSize);
     header.rate = device.connect(requested, header.mask, ranges);
 #endif
     std::vector<float> data;
     while (!shouldStop.load()) {
 #ifdef ZV_PROTOCOL_TEST
         if (header.sequence == 3) break;
-        header.rows = 4096;
+        header.rows = blockSize;
         data.assign(header.rows * count, static_cast<float>(header.sequence));
 #else
-        header.rows = static_cast<uint32_t>(device.acquire(4096, data));
+        header.rows = static_cast<uint32_t>(device.acquire(blockSize, data));
 #endif
         if (header.rows == 0 || data.size() != header.rows * count) break;
         header.hostMs = std::chrono::duration_cast<std::chrono::milliseconds>(

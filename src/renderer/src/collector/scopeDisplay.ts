@@ -74,7 +74,7 @@ export class ScopeHistory {
   ingestRaw(start:number, rate:number, channels:number[], raw:Float32Array) {
     const frames=raw.length/channels.length
     if (!Number.isSafeInteger(start)||start<0||!Number.isFinite(rate)||rate<=0||
-        !Number.isInteger(frames)||frames<1||frames>4096||!raw.every(Number.isFinite))return false
+        !Number.isInteger(frames)||frames<1||frames>8192||!raw.every(Number.isFinite))return false
     return this.append({start,rate,frames,channels:[...channels],raw,data:[]})
   }
   private append(slice:TimeSlice){

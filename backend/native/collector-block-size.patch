@@ -1,0 +1,125 @@
+diff --git a/native/src/hantek_device.h b/native/src/hantek_device.h
+index b7839cd..7e4f763 100644
+--- a/native/src/hantek_device.h
++++ b/native/src/hantek_device.h
+@@ -17,5 +17,5 @@ class HantekDevice final : public Device {
+     static_assert(kHardwareVoltsPerDiv.size() == MAX_VOLTDIV_NUM);
+     std::array<float, 4> adcVoltsPerCode_{};
+-    static constexpr ULONG kReadLen = 4096; // safe within 64K shared hardware memory.
++    const ULONG readLen_;
+     WORD deviceIndex_ = 0;
+     CONTROLDATA control_{};
+@@ -56,4 +56,8 @@ class HantekDevice final : public Device {
+     }
+ public:
++    explicit HantekDevice(ULONG length = 8192) : readLen_(length) {
++        if (length != 4096 && length != 8192)
++            throw std::invalid_argument("Expected 4096 or 8192 samples per channel");
++    }
+     std::vector<double> rateChoices(int mask) {
+         const auto table = rateTable(mask);
+@@ -86,6 +90,6 @@ public:
+         control_.nVTriggerPos = kVPos;
+         control_.nTriggerSlope = RISE;
+-        control_.nBufferLen = kReadLen;
+-        control_.nReadDataLen = kReadLen;
++        control_.nBufferLen = readLen_;
++        control_.nReadDataLen = readLen_;
+         control_.nAlreadyReadLen = 0;
+         control_.nLastAddress = 0;
+@@ -97,5 +101,5 @@ public:
+             relay_.nCHCoupling[ch] = DC;
+             relay_.bCHBWLimit[ch] = 0;
+-            raw_[ch].resize(kReadLen);
++            raw_[ch].resize(8192);
+         }
+
+@@ -105,4 +109,6 @@ public:
+         check(dsoHTSetSampleRate(deviceIndex_, YT_NORMAL, &relay_, &control_),
+               "dsoHTSetSampleRate");
++        if (control_.nBufferLen != readLen_ || control_.nReadDataLen != readLen_)
++            throw std::runtime_error("HT6004BX rejected requested capture length");
+         check(dsoHTSetCHAndTrigger(deviceIndex_, &relay_, control_.nTimeDIV),
+               "dsoHTSetCHAndTrigger");
+@@ -129,6 +135,9 @@ public:
+         // NORMAL/GETDATA returns a complete trigger window, not a streaming
+         // buffer. Restart and wait for each window rather than rereading stale memory.
+-        control_.nReadDataLen = static_cast<ULONG>(std::min<size_t>(maxFrames, kReadLen));
+-        control_.nBufferLen = kReadLen;
++        if (maxFrames < readLen_) throw std::runtime_error("Capture buffer too small");
++        control_.nReadDataLen = readLen_;
++        // SDK 长度字段可能仍等于申请值。未写入的尾部不允许沿用上一触发的样点。
++        for (int ch : selected_) std::fill_n(raw_[ch].begin(), readLen_, WORD{0xffff});
++        control_.nBufferLen = readLen_;
+         check(dsoHTStartCollectData(deviceIndex_, 1), "dsoHTStartCollectData");
+         const auto armed = Clock::now();
+@@ -147,5 +156,5 @@ public:
+                            raw_[2].data(), raw_[3].data(), &control_), "dsoHTGetData");
+         const size_t n = control_.nReadDataLen;
+-        if (n == 0 || n > kReadLen || n > maxFrames)
++        if (n != readLen_ || control_.nBufferLen != readLen_)
+             throw std::runtime_error("HT6004BX returned an invalid capture length");
+         dst.resize(n * selected_.size());
+@@ -153,7 +162,10 @@ public:
+         // Per physical channel: nominal scaling, not a calibrated reading.
+         for (size_t i = 0; i < n; ++i)
+-            for (size_t j = 0; j < selected_.size(); ++j)
++            for (size_t j = 0; j < selected_.size(); ++j) {
++                if (raw_[selected_[j]][i] > 255)
++                    throw std::runtime_error("Incomplete HT6004BX capture");
+                 dst[i * selected_.size() + j] =
+                     (static_cast<float>(raw_[selected_[j]][i]) - kVPos) * adcVoltsPerCode_[selected_[j]];
++            }
+         return n;
+     }
+diff --git a/native/src/main.cpp b/native/src/main.cpp
+index ebd50f7..984d37d 100644
+--- a/native/src/main.cpp
++++ b/native/src/main.cpp
+@@ -338,5 +338,5 @@ static void writeMetadata(const fs::path& folder, const std::string& source, con
+                           const std::vector<std::string>& names, int mask, double requested, double actual,
+                           const std::string& unit, uint64_t total, const std::vector<Segment>& seg,
+-                          const HardwareRanges& ranges, const CaptureSpan& span) {
++                          const HardwareRanges& ranges, const CaptureSpan& span, size_t blockFrames) {
+     std::ofstream f(folder / "metadata.json", std::ios::binary | std::ios::trunc);
+     if (!f) throw std::runtime_error("Cannot write metadata.json");
+@@ -356,4 +356,6 @@ static void writeMetadata(const fs::path& folder, const std::string& source, con
+     }
+     if (source == "hantek_sdk_direct_normal") {
++        f << ",\n  \"requested_block_size\": " << blockFrames
++          << ",\n  \"actual_block_size\": " << blockFrames;
+         f << ",\n  \"hardware_range_indices\": [";
+         for (size_t i = 0; i < ranges.size(); ++i) { if (i) f << ','; f << ranges[i]; }
+@@ -378,5 +380,5 @@ static int record(const Args& args, bool displayOnly = false) {
+     const int mask = (int)args.integer("--mask", 3, 1, 15);
+     const auto ch = channelsFromMask(mask);
+-    const double requested = (double)args.integer("--rate", 1000000, 100, 1000000000);
++    const double requested = (double)args.integer("--rate", source == "hantek" ? 1250000 : 1000000, 100, 1000000000);
+     const auto limit = (uint64_t)args.integer("--max-seconds", 0, 0, 86400);
+     const int segSec = (int)args.integer("--segment-seconds", 60, 1, 3600);
+@@ -393,8 +395,11 @@ static int record(const Args& args, bool displayOnly = false) {
+     auto names = split(args.get("--names", "CH1|CH2|CH3|CH4"), '|');
+     if (names.size() != 4) throw std::runtime_error("--names expects exactly four pipe-separated values");
++    const size_t blockFrames = source == "hantek" ? args.integer("--block-size", 8192, 4096, 8192) : 8192;
++    if (blockFrames != 4096 && blockFrames != 8192)
++        throw std::runtime_error("Invalid --block-size");
+     std::unique_ptr<Device> device;
+     if (source == "mock") device = std::make_unique<MockDevice>();
+ #ifdef _WIN32
+-    else if (source == "hantek") device = std::make_unique<HantekDevice>();
++    else if (source == "hantek") device = std::make_unique<HantekDevice>(static_cast<ULONG>(blockFrames));
+ #endif
+     else throw std::runtime_error("Unknown source or unsupported OS: " + source);
+@@ -417,5 +422,4 @@ static int record(const Args& args, bool displayOnly = false) {
+     uint64_t bytesFrames = (uint64_t)segMb * 1024ULL * 1024ULL / (ch.size() * sizeof(float));
+     framesPerFile = std::max<uint64_t>(1, std::min(framesPerFile, bytesFrames));
+-    const size_t blockFrames = (source == "hantek") ? 4096 : 8192;
+     // 512 blocks ~ 16 MiB for 4 channels at 2k; actual capacity is 64MiB for 8k*4*4*128.
+     BlockQueue queue(128);
+@@ -491,5 +495,5 @@ static int record(const Args& args, bool displayOnly = false) {
+             close();
+             if (index.is_open()) index.close();
+-            writeMetadata(folder, device->source(), device->continuity(), names, mask, requested, rate, unit, written, segments, ranges, span);
++            writeMetadata(folder, device->source(), device->continuity(), names, mask, requested, rate, unit, written, segments, ranges, span, blockFrames);
+         } catch (...) { writerError = std::current_exception(); shouldStop = true; }
+     });

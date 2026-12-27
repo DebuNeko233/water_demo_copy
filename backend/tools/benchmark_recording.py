@@ -12,9 +12,8 @@ from zhuru_wave_backend.services.recording_hub import RecordingHub
 from zhuru_wave_backend.services.video_source import VideoSourceSettings
 
 
-def measure(rate, seconds):
+def measure(rate, seconds, rows):
     # 重用只读样点，单独测量接收后的录制能力。原始块以序号区分。
-    rows = 4096
     blocks = round(seconds * rate / rows)
     rng = np.random.default_rng(3407)
     pattern = rng.normal(size=(32, rows, 3)).astype('<f4')
@@ -22,7 +21,7 @@ def measure(rate, seconds):
     with TemporaryDirectory(dir=Path.cwd()) as tmp:
         path = Path(tmp)
         hub = RecordingHub(path)
-        source = VideoSourceSettings(kind='hantek', ttlb_channel='X2', device_rate=rate)
+        source = VideoSourceSettings(kind='hantek', ttlb_channel='X2', device_rate=rate, device_block_size=rows)
         reader = Acquisition(source)
         hub.attach(reader)
         key = hub.start(reader, False)['id']
@@ -76,8 +75,9 @@ if __name__ == '__main__':
     parser.add_argument(
         '--seconds', type=int, default=2, help='每档持续输入秒数，默认 2 秒'
     )
+    parser.add_argument('--block-size', type=int, choices=(4096, 8192), default=8192)
     args = parser.parse_args()
     if args.seconds < 1:
         parser.error('持续时间应为正数')
     for rate in (1_250_000, 12_500_000):
-        measure(rate, args.seconds)
+        measure(rate, args.seconds, args.block_size)

@@ -139,7 +139,8 @@ def save_video_source(req: SaveVideoSourceInput, request: Request) -> dict:
                             manual_channels=req.manual_channels, keep_import=req.keep_import)
         # 换坐标、窗口、通道或输入类型后，旧熵值参考不再可比；七个框仍保留。
         keys = ('kind', 'raw_window_s', 'scan_min', 'scan_max', 'beam_min', 'beam_max',
-                'scan_channel', 'beam_channel', 'ttlb_channel', 'raw_collector', 'demo_sample_rate', 'device_rate', 'device_ranges')
+                'scan_channel', 'beam_channel', 'ttlb_channel', 'raw_collector', 'demo_sample_rate',
+                'device_rate', 'device_block_size', 'device_ranges')
         invalidated = (before.kind in ('demo', 'csv', *LIVE_WAVES) or result.kind in ('demo', 'csv', *LIVE_WAVES)) and any(
             getattr(before, k) != getattr(result, k) for k in keys)
         if invalidated:

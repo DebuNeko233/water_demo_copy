@@ -55,6 +55,7 @@ export interface ScopeFrame {
 }
 export interface MonitorBlock {
   serial:number
+  frames:number
   hardware:boolean
   mask:number
   epoch:number

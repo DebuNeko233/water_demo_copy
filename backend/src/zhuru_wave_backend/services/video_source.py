@@ -8,7 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from zhuru_wave_backend.core.config import data_directory
 from .wave_errors import InvalidFrame
@@ -23,6 +23,7 @@ LIVE_SOURCES = LIVE_WAVES
 class VideoSourceSettings(BaseModel):
     kind: Literal['demo', 'csv', 'live_demo', 'hantek'] = 'csv'
     device_rate: Literal[50000, 125000, 250000, 500000, 1250000, 2500000, 5000000, 12500000] = 1250000
+    device_block_size: Literal[4096, 8192] = 8192
     # 实机与导入分别记住主画面叠加时长，均不改变检测用的 raw_window_s。
     capture_window_ms: int = Field(default=250, ge=20, le=2000, strict=True)
     import_window_ms: int = Field(default=250, ge=20, le=2000, strict=True)
@@ -45,6 +46,13 @@ class VideoSourceSettings(BaseModel):
     ttlb_channel: Literal['', 'X1', 'Y1', 'X2', 'Y2'] = ''
     raw_id: str = Field(default='', pattern=r'^(?:[a-f0-9]{32})?$')
     raw_collector: bool = False
+
+    @field_validator('device_block_size', mode='before')
+    @classmethod
+    def block_size_is_integer(cls, value):
+        if type(value) is not int:
+            raise ValueError('单次采样点数必须是整数')
+        return value
 
     @model_validator(mode='after')
     def check_source(self):
@@ -73,7 +81,7 @@ def _group(source: VideoSourceSettings) -> str:
 def _profiles(source: VideoSourceSettings, saved: dict) -> dict[str, VideoSourceSettings]:
     # 旧版只有一份坐标与通道，不能把录制的映射猜成硬件接线。保留可确定归属的专用字段。
     dedicated = {
-        'hantek': {'device_rate', 'device_ranges', 'capture_window_ms'},
+        'hantek': {'device_rate', 'device_block_size', 'device_ranges', 'capture_window_ms'},
         'demo': {'demo_case', 'demo_seed', 'demo_duration', 'demo_sample_rate'},
         'csv': {'import_window_ms', 'recording_start_s', 'recording_duration_s', 'raw_id', 'raw_collector'},
     }

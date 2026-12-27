@@ -251,7 +251,8 @@ class DisplayWindow:
         path, steps, self.last_point = timed_path(
             x, y, valid, pipe.rate,
             start=chunk.start, previous=self.last_point, hardware=hardware, seams=seams,
-            join=self.join and not hardware, budget=4096, bounds=_bounds(cap.source), thinned=thinned)
+            join=self.join and not hardware, budget=cap.source.device_block_size if hardware else 4096,
+            bounds=_bounds(cap.source), thinned=thinned)
         if not path:
             return
         self.join = True

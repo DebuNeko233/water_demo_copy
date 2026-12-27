@@ -12,3 +12,10 @@ export function validHardwareRanges(value: unknown): value is number[] {
 export const hardwareRangeOptions = HARDWARE_VOLTS_PER_DIV.map((volts, value) => ({
   value, label: volts < 1 ? `${volts * 1000} mV/div` : `${volts} V/div`
 }))
+
+/** HT6004BX NORMAL 每次触发的单通道样点数。 */
+export const hardwareBlockSizes = [8192, 4096] as const
+export type HardwareBlockSize = typeof hardwareBlockSizes[number]
+export function validHardwareBlockSize(value: unknown): value is HardwareBlockSize {
+  return hardwareBlockSizes.some(size => size === value)
+}

@@ -15,6 +15,7 @@ from .collector_csv import CHANNELS
 from .raw_signal_simulation import generate
 from .wave_errors import InvalidFrame
 
+MAX_BLOCK_SIZE = 8192
 HEADER = struct.Struct('<4sIIIQQQd')
 DRIVER = Path(__file__).resolve().with_name('hantek') / 'zv_capture.exe'
 CAPTURE_DLLS = ('HTHardDll.dll', 'HTSoftDll.dll', 'HTDisplayDll.dll', 'MeasDll.dll')
@@ -47,9 +48,10 @@ def _read(pipe, size):
     return data
 
 
-def decode(pipe, mask):
+def decode(pipe, mask, expected_rows=None):
     magic, version, channels, rows, seq, start, host, rate = HEADER.unpack(_read(pipe, HEADER.size))
-    if (magic != b'ZVB1' or version != 1 or channels != mask or not 1 <= rows <= 4096
+    if (magic != b'ZVB1' or version != 1 or channels != mask or not 1 <= rows <= MAX_BLOCK_SIZE
+            or (expected_rows is not None and rows != expected_rows)
             or not 100 <= rate <= 1e9 or start > 2**63-rows or host > 2**53):
         raise ValueError('采集块头无效')
     samples = np.frombuffer(_read(pipe, rows*mask.bit_count()*4), dtype='<f4').reshape(rows, -1)
@@ -101,7 +103,7 @@ class Acquisition:
 
     def _device(self):
         args = [str(DRIVER), str(self.mask), str(self.source.device_rate),
-                *(str(i) for i in self.source.device_ranges)]
+                *(str(i) for i in self.source.device_ranges), str(self.source.device_block_size)]
         with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, cwd=DRIVER.parent,
                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)) as proc:
@@ -110,7 +112,7 @@ class Acquisition:
                 self.last_read = time.monotonic()
             try:
                 while not self.stop.is_set():
-                    chunk = decode(proc.stdout, self.mask)
+                    chunk = decode(proc.stdout, self.mask, self.source.device_block_size)
                     self.last_read = time.monotonic()
                     yield chunk
             finally:

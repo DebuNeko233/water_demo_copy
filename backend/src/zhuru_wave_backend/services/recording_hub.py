@@ -13,9 +13,10 @@ from loguru import logger
 from .recording_writer import ArchiveWriter
 from .wave_storage import output_folder
 
+MAX_PENDING_BYTES = 96 * 1024**2
+
 
 class RecordingHub:
-    # 每块最多 4096 行三通道 float32，按需持有至多 96 MiB，应对分段同步抖动。
     def __init__(self, root, *, capacity=2048, storage=None):
         self.storage = storage
         self.root = root
@@ -24,7 +25,7 @@ class RecordingHub:
         self.serial = 0
         self.recent = deque(maxlen=64)
         self.pending = deque()
-        self.capacity = capacity
+        self.max_blocks = self.capacity = capacity
         self.info = {
             'state': 'idle',
             'id': '',
@@ -40,6 +41,11 @@ class RecordingHub:
         with self.cv:
             self.recent.clear()
             self.reader = reader
+            # 录制按触发排队。8K 三通道每块占 96 KiB，不能沿用 4K 的队列深度。
+            self.capacity = self.max_blocks
+            if reader.hardware:
+                block_bytes = reader.source.device_block_size * reader.mask.bit_count() * 4
+                self.capacity = min(self.capacity, MAX_PENDING_BYTES // block_bytes)
             reader.recorder = self
 
     def detach(self, reader):
@@ -94,7 +100,7 @@ class RecordingHub:
             return dict(serial=self.serial, mask=reader.mask, epoch=epoch,
                         mapping=mapping if reader.hardware else ['X1', 'Y1', ''],
                         hardware=reader.hardware, rate=block.rate, start=block.start,
-                        values=block.samples)
+                        frames=len(block.samples), values=block.samples)
 
     def start(self, reader, pre):
         with self.cv:

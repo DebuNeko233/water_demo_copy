@@ -22,7 +22,7 @@
 | 来源 | 采样和时间 | 总判定 |
 |---|---|---|
 | 实时模拟 SCAN/BEAM | 复用已有场景，以 10 至 40 kSa/s 的采样钟按约 33 ms 或更短的统计窗生成。每次循环重新填充窗口 | 窗口填满、数据有效且有可用主判据时允许确认。确认时间按实际样点数累计 |
-| HT6004BX 实时采集 | Windows x64 独立进程每次读取一个 NORMAL 触发窗，最多 4096 行。保留 2 路电压或 3 路含 TTLB。输出 SDK 实际速率 | 按已收到的触发归窗判定。跨触发连续性未知，禁止学习正常参考。不能据此认定整段生产正常 |
+| HT6004BX 实时采集 | Windows x64 独立进程每次读取一个 NORMAL 触发窗，每通道默认 8192 点，可选 4096 点。保留 2 路电压或 3 路含 TTLB。输出 SDK 实际速率 | 按已收到的触发归窗判定。跨触发连续性未知，禁止学习正常参考。不能据此认定整段生产正常 |
 
 **试用**　开发者进入系统设置，在“数据来源 → 模拟信号 → 运行方式”中选“实时模拟”，保存、区域标定并开始检测。确认当前模拟工况正常后可学习正常参考。冻结画面时可观察后台状态，恢复后直接显示最近的分析结果。实时模式无进度条。模拟循环处显示一次采样中断，重新积累。选择“离线模拟”可按文件方式播放和定位。
 
@@ -40,19 +40,26 @@
 
 ## 记录时长占比
 
-NORMAL 仍保留 4096 点独立窗口。随仓库提供的 zv_capture.exe 已使用 0.5 ms 高精度等待。单次触发等待超过 20 ms 后降低轮询频率，计时器不可用时沿用普通 2 ms 休眠。原有驱动 DLL 和协议不变。
+系统设置 → 数据来源 → HT6004BX → 单次采样点数。默认 8192，支持切换至 4096。保存后重新连接采集。旧配置未设置点数时自动使用 8192。切换点数不会更改采样率、量程或窗口时长。Wave Collector 跟随检测时显示当前块的实际点数，独立采集时可单独选择并记住点数。
+
+在默认 1.25 MSa/s 下，8192 点每次覆盖 6.5536 ms，4096 点覆盖 3.2768 ms。NORMAL 每次重新触发，触发间隙仍存在。上一次 CH1 校准方波测试中，三通道开启时两档记录时长占比分别约为 49.45% 和 42.09%。这些数字只描述那次台架测试。实机接收端校验每个通道是否写满，长度不符或尾部未写满时丢弃该触发并按原有流程重连。
+
+随仓库提供的 zv_capture.exe 已使用 0.5 ms 高精度等待。单次触发等待超过 20 ms 后降低轮询频率，计时器不可用时沿用普通 2 ms 休眠。原有驱动 DLL 和协议不变。
 
 硬件录制在 metadata.json 中增加 host_span_ms 与 recorded_time_pct。使用与 capture_index.bin 相同的主机时间，取第一块至最后一块的完成时间差。分子为首块之后写入的帧数除以设备回报采样率。预录窗口计入录制，时间间隙保留。只有一块、时间倒退或时间跨度为零时不输出估算。该值受主机时钟、调度和批量交付影响，不改变实时判定、连续性标记或参考学习规则。
 
 ## Windows 开发与打包
 
-默认使用仓库中 `backend/src/zhuru_wave_backend/services/hantek` 的 Windows x64 组件。开发时拉取分支后重启后端。已打包的旧程序需要重新打包或替换同一目录下的两个 EXE 和四个 DLL，随包路径是 `resources/backend/runtime/Lib/site-packages/zhuru_wave_backend/services/hantek`。构建验证会检查打包前后组件是否完整。USB 设备驱动仍需另行安装。
+默认使用 `backend/src/zhuru_wave_backend/services/hantek` 的 Windows x64 组件。源码更新后重启前后端。旧安装包应整包更新，让前端、后端和两个采集进程使用同一套参数。USB 驱动仍需单独安装。
 
-预编译的 zv_capture.exe 取自项目的 HT6004BX_capture_update_win64 更新包，未签名，SHA-256 为 `2b6e4e6437deca0a3eeab5c7c81037d14363c657cf833a356329f2cda27c4086`。配套的 HTHardDll、HTSoftDll、HTDisplayDll 和 MeasDll 原样取自 [Wave Collector x64 SDK](https://github.com/DebuNeko233/wave_collector/tree/2fad4c67187a3e7ef5d45fa91eec97d3c449fc75/vendor/hantek)。厂商再分发许可尚待确认。
+两个采集程序共用 [Wave Collector 2fad4c6](https://github.com/DebuNeko233/wave_collector/tree/2fad4c67187a3e7ef5d45fa91eec97d3c449fc75) 加 `backend/native/collector-block-size.patch` 的适配器。配套 HTHardDll、HTSoftDll、HTDisplayDll 和 MeasDll 沿用该版本厂商 x64 SDK，厂商再分发许可尚待确认。仓库内两个未签名程序使用 Zig 0.13.0 的 C++20 编译器构建，目标 x86_64-windows-gnu。
 
-[Wave Collector 2fad4c6](https://github.com/DebuNeko233/wave_collector/tree/2fad4c67187a3e7ef5d45fa91eec97d3c449fc75) 的示波组件和采集协议集成于 src/renderer/src/collector、src/shared 和 src/main/collector.ts。独立采集与离线工具使用 HT6004BX_capture_update_win64 更新包中的 zw_acq.exe，SHA-256 为 `cc9f7a19f05f2e4dc5e896d2cbfda4267836ae86cba8196846f4259db86eef47`。本机如需重编此文件，在配套 Wave Collector 仓库执行 `pnpm build:native`，将 resources/bin/zw_acq.exe 拷贝至上述 hantek 目录。共享预览继续使用监控接收的采样块，不再打开设备。
+| 进程 | 点数参数 | 本次预编译文件 SHA-256 |
+|---|---|---|
+| zv_capture.exe | 监控显式传第七个参数。旧六参数工具仍读 4096 点 | `76212258c34542ac8ecbac96a9ee23183515f7f76d36bd6a5b867db24a4de2eb` |
+| zw_acq.exe | 独立预览、录制用 `--block-size`，硬件默认 8192 点 | `f9e079d1cb6dc307d2ff9be46afd478874fa6ba5837cdc871550f65a47f55d5e` |
 
-如需从源码重编监控采集进程，使用 x64 MSVC 开发者终端。匹配的采集依赖为 [Wave Collector 2fad4c6](https://github.com/DebuNeko233/wave_collector/tree/2fad4c67187a3e7ef5d45fa91eec97d3c449fc75) 下的 native/src/hantek_device.h、native/src/capture_wait.h 和 vendor/hantek。源码构建直接引用本机检出的 SDK 头文件和导入库。只有厂商适配器和运行库进入可选组件，未引入第二个 Electron 窗口。以下示例假设两份仓库同级。
+自行重编时，在 x64 MSVC 开发者终端使用 Git 和上面的固定版本。脚本在临时副本中应用补丁，同时构建两个进程，保留原 Wave Collector 工作树。以下示例假设两份仓库同级。
 
 ~~~powershell
 $env:ZEBO_COLLECTOR_ROOT = (Resolve-Path ..\wave_collector).Path

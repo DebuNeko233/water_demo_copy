@@ -69,11 +69,67 @@ def test_recorded_time_uses_complete_host_intervals(tmp_path, timestamps, expect
         archive.commit('', 1)
     data = json.loads((root / 'metadata.json').read_text())
     assert data['continuity'] == 'UNVERIFIED'
+    assert data['actual_block_size'] == (2048 if len(timestamps) == 1 else None)
     if expected is None:
         assert 'recorded_time_pct' not in data and 'host_span_ms' not in data
     else:
         assert data['host_span_ms'] == 16
         assert data['recorded_time_pct'] == pytest.approx(expected)
+
+
+@pytest.mark.parametrize('n,cols,capacity', [
+    (4096, 2, 2048), (4096, 3, 2048), (8192, 2, 1536), (8192, 3, 1024),
+])
+def test_hardware_preview_recording_and_playback_preserve_trigger_length(tmp_path, n, cols, capacity):
+    source = VideoSourceSettings(
+        kind='hantek', device_block_size=n, scan_channel='X2', beam_channel='X1',
+        ttlb_channel='Y1' if cols == 3 else '',
+    )
+    hub = RecordingHub(tmp_path)
+    reader = Acquisition(source)
+    hub.attach(reader)
+    assert hub.status()['capacity'] == capacity
+    blocks = []
+    for i in range(3):
+        b = chunk(i, n=n, rate=1250000, cols=cols)
+        samples = b.samples.copy()
+        if cols == 3:
+            samples[:, 1] = 0  # 全部点通过 TTLB，直接检查原始触发边界。
+        samples.flags.writeable = False
+        blocks.append(replace(b, samples=samples, host_ms=b.host_ms+15*i))
+    reader.publish(blocks[0])
+    key = hub.start(reader, True)['id']
+    for b in blocks[1:]:
+        reader.publish(b)
+    preview = hub.latest(reader, 0)
+    assert preview['frames'] == n
+    assert preview['values'].shape == (n, cols)
+    assert preview['values'].tobytes() == blocks[-1].samples.tobytes()
+    hub.stop(key)
+    state = finished(hub)
+    assert state['state'] == 'complete' and state['pre_blocks'] == 1
+    assert state['frames'] == 3*n and state['blocks'] == 3
+    metadata = json.loads((tmp_path / key / 'metadata.json').read_text())
+    assert metadata['requested_block_size'] == metadata['actual_block_size'] == n
+    assert metadata['recorded_time_pct'] == pytest.approx(100_000 * 2*n / 1250000 / 32)
+    lib = PlaybackLibrary(tmp_path)
+    ref = lib.open(key, None)
+    full = lib.read(ref['handle'], 0, 3*n, xy=True)
+    assert full[0].tobytes() == b''.join(b.samples.tobytes() for b in blocks)
+    assert full[3].tolist() == [[b.start, n, b.host_ms] for b in blocks]
+    req = SimpleNamespace(mode='crt', x='X2', y='X1', ttl=source.ttlb_channel, start=0)
+    batch = render(full, req)['display']['batches'][0]
+    steps = np.frombuffer(base64.b64decode(batch['steps'][0]), dtype='<u2')
+    # 8192 点可拆成两个写盘包，但不能在 4096 的位置切断显示和触发。
+    assert len(steps) == 3*n
+    assert np.flatnonzero(steps == 0).tolist() == [0, n, 2*n]
+
+
+def test_archive_rejects_oversize_trigger(tmp_path):
+    source = VideoSourceSettings(kind='hantek')
+    with writer.ArchiveWriter(tmp_path / 'oversize', source, 3) as archive:
+        with pytest.raises(ValueError, match='Invalid recording buffer'):
+            archive.append(chunk(0, n=8193), 0)
 
 
 @pytest.mark.parametrize('hardware', [True, False])
@@ -290,7 +346,7 @@ def test_permissions_live_playback_and_logout(tmp_path, monkeypatch):
             post('video/next', session_id=sid)
         frame = call('preview', session_id=sid)
         assert frame['mask'] == 3 and frame['mapping'] == ['X1', 'Y1', '']
-        assert len(base64.b64decode(frame['values'])) > 0
+        assert len(base64.b64decode(frame['values'])) == frame['frames'] * 2 * 4 > 0
         post('video/detection/stop', session_id=sid)
         assert call('status')['state'] == 'recording'
         post('video/detection/start', session_id=sid)

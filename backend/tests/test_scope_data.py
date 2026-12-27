@@ -317,8 +317,9 @@ def test_import_window_rejects_invalid_values(value):
         VideoSourceSettings(kind='csv', import_window_ms=value)
 
 
-def test_gated_display_extent_before_thinning_does_not_recalibrate_detector():
-    source = VideoSourceSettings(kind='hantek', auto_expand=False, ttlb_channel='X2')
+@pytest.mark.parametrize('size', [4096, 8192])
+def test_gated_display_extent_before_thinning_does_not_recalibrate_detector(size):
+    source = VideoSourceSettings(kind='hantek', auto_expand=False, ttlb_channel='X2', device_block_size=size)
     pipe = SimpleNamespace(rate=1250000, columns=(0, 1), ttl=2)
     values = np.zeros((10000, 3))
     values[1:5000, :2] = (4, 3)
@@ -332,5 +333,5 @@ def test_gated_display_extent_before_thinning_does_not_recalibrate_detector():
     assert packet['viewport'] == {'auto': False, 'span': .25}
     assert packet['bounds'] == [-3, 3, -.2, 2.2]
     assert packet['batches'][0]['ranges'] == [[0, 10, 0, 12, 0, 4, 0, 3, 9999]]
-    assert len(unpack(packet['batches'][0]['paths'][0])[0]) == 4096
+    assert len(unpack(packet['batches'][0]['paths'][0])[0]) == size
     assert source.beam_max == 2.2 and values[-1, 0] == 99
