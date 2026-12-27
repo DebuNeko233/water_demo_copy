@@ -41,6 +41,7 @@ test('live waveforms share the monitor, with status read over the existing bridg
   assert.match(view, /ACQUISITION_OFFLINE/)
   assert.match(view, /x\.acquisition\?\.gaps===last\.acquisition\?\.gaps/)
   assert.equal(allowed('POST','/api/waveform/acquisition/status'), true)
+  assert.equal(allowed('POST','/api/waveform/alarm'), true)
   assert.equal(allowed('POST','/api/waveform/acquisition/execute'), false)
 })
 

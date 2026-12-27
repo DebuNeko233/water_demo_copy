@@ -38,7 +38,7 @@ from .services.raw_signal_session import RawSignalSession
 
 PUBLIC = {'/api/health', '/api/echo', '/api/users/status', '/api/users/setup', '/api/users/login'}
 MONITOR = {'/api/users/logout', '/api/video/source', '/api/video/next', '/api/waveform/profile',
-           '/api/waveform/algorithms', '/api/waveform/acquisition/status'}
+           '/api/waveform/algorithms', '/api/waveform/alarm', '/api/waveform/acquisition/status'}
 OPERATE = {'/api/waveform/open', '/api/video/detection/start', '/api/video/detection/stop'}
 REVIEW = {'/api/users/operations', '/api/incidents/list', '/api/incidents/detail', '/api/incidents/view', '/api/incidents/replay'}
 

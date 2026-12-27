@@ -164,6 +164,7 @@ export interface SignalSummary {
   trace_confidence?: 'low' | 'medium' | 'high' | null
 }
 export interface AcquisitionStatus {
+  alarm_id?: number
   sequence: number | null
   sample_start: number | null
   sample_rate: number | null
@@ -217,6 +218,7 @@ export interface WaveResult extends WaveHistory {
   history: WaveHistory[]
 }
 export interface WaveFrame {
+  alarm_id?: number
   ended: boolean
   samples?: WaveResult[]
   performance?: { frames:number; decode_ms:number; analysis_ms:number; preview_ms:number }
@@ -272,4 +274,17 @@ export function acquisitionStatus(session_id:string): Promise<AcquisitionStatus 
   frame_index:number; detecting:boolean; failed:boolean
 }> {
   return window.desktop.backend.request('POST','/api/waveform/acquisition/status',{session_id})
+}
+
+export interface WaveAlarm {
+  id: number
+  time_s: number
+  clock: string | null
+  titles: string[]
+  regions: number[]
+  layout: WaveLayout | null
+  display?: XYDisplay
+}
+export function readWaveAlarm(session_id:string, after:number): Promise<WaveAlarm|null> {
+  return window.desktop.backend.request('POST','/api/waveform/alarm',{session_id,after})
 }

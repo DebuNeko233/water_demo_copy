@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict'
+import { after, before, test } from 'node:test'
+import { setImmediate as tick } from 'node:timers/promises'
+import { createServer } from 'vite'
+
+let vite, useWaveAlarm
+before(async () => {
+  vite = await createServer({
+    configFile: false, appType: 'custom',
+    server: { middlewareMode: true, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  })
+  ;({useWaveAlarm} = await vite.ssrLoadModule('/src/renderer/src/composables/useWaveAlarm.ts'))
+})
+after(async () => { delete globalThis.window; await vite?.close() })
+
+test('重复帧只取图一次，未读时不覆盖，已读后只补取新报警', async () => {
+  const calls = []
+  globalThis.window = {desktop:{backend:{request:async (method,url,body) => {
+    calls.push([method,url,body.session_id,body.after])
+    return {id:body.after+1}
+  }}}}
+  const queue = useWaveAlarm()
+  for(let i=0;i<227;i++) queue.notify('live',1)
+  await tick()
+  assert.equal(queue.alarm.value.id,1)
+  queue.notify('live',2)
+  await tick()
+  assert.equal(queue.alarm.value.id,1)
+  queue.acknowledge()
+  await tick()
+  assert.equal(queue.alarm.value.id,2)
+  queue.acknowledge()
+  queue.clear(true)
+  queue.notify('live',2)
+  await tick()
+  assert.equal(queue.alarm.value,undefined)
+  assert.deepEqual(calls,[0,1].map(n=>['POST','/api/waveform/alarm','live',n]))
+})
+
+test('切换会话后丢弃迟到的报警画面', async () => {
+  let finish
+  globalThis.window = {desktop:{backend:{request:(_,__,body) => body.session_id==='old'
+    ? new Promise(resolve=>{finish=resolve}) : Promise.resolve({id:2})}}}
+  const queue = useWaveAlarm()
+  queue.notify('old',1)
+  queue.notify('new',2)
+  await tick()
+  finish({id:1})
+  await tick()
+  assert.equal(queue.alarm.value.id,2)
+  queue.clear()
+  assert.equal(queue.alarm.value,undefined)
+})

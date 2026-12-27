@@ -89,6 +89,13 @@ def test_live_three_channels_record_and_redetect(monkeypatch, size):
                 assert b64decode(preview['values']) == block.tobytes()
         assert decisions == ['WARMUP', 'OK', 'WARMUP', 'NG']
         assert result['status'] == 'NG'
+        alarm = post(client, 'waveform/alarm', session_id=live, after=0)
+        assert alarm['id'] == packet['alarm_id']
+        assert '基线下移' in alarm['titles'] and 7 in alarm['regions']
+        assert alarm['clock'] and alarm['display']['batches']
+        assert alarm['display']['end'] == alarm['display']['batches'][-1]['stop']
+        assert post(client, 'waveform/alarm', session_id=live, after=alarm['id']) is None
+        assert post(client, 'waveform/acquisition/status', session_id=live)['alarm_id'] == alarm['id']
         post(client, 'recordings/stop', admin_token=dev, id=key)
         state = finished(client.app.state.recorder)
         assert state['state'] == 'complete' and state['blocks'] == 41 and not state['gaps']

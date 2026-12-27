@@ -38,9 +38,14 @@ async function monitor(t, role='developer') {
         detecting:body.detecting, frame:packet(body.detecting) }
     }
     if (url==='/api/waveform/acquisition/status') return {offline:false,failed:env.failed}
+    if (url==='/api/waveform/alarm') {
+      env.alarmRequests = (env.alarmRequests || 0) + 1
+      return {id:env.alarm, titles:['交叉'], regions:[], time_s:1}
+    }
     if (url==='/api/video/next') {
       env.reads++
       if (env.errors-- > 0) throw Error('transient')
+      if (env.alarm) return {...packet(true),alarm_id:env.alarm,result:{status:'NG',history_ready:true}}
       return packet(true)
     }
     throw Error('Unexpected request '+url)
@@ -137,4 +142,27 @@ test('a pending recovery cannot resume a replaced session', async t => {
   assert.equal(page.d.currentSession(),null)
   assert.equal(page.isPlaying.value,false)
   assert.equal(page.isDetecting.value,false)
+})
+
+test('生产账号报警期间持续读帧，已读不停止检测或录制', async t => {
+  const {page,env} = await monitor(t,'operator')
+  await page.runDetection()
+  env.recording='recording'
+  env.alarm=1
+  async function waitUntil(test) {
+    for (let n=0;n<100&&!test();n++) await sleep(20)
+    assert.ok(test())
+  }
+  await waitUntil(()=>page.alarm.value?.id===1)
+  const before=env.reads
+  await waitUntil(()=>env.reads>before+2)
+  assert.equal(page.alarm.value.id,1)
+  page.d.acknowledgeAlarm()
+  await waitUntil(()=>env.reads>before+4)
+  assert.equal(env.alarmRequests,1)
+  assert.equal(page.alarm.value,undefined)
+  assert.equal(page.isDetecting.value,true)
+  assert.equal(page.isPlaying.value,true)
+  assert.equal(env.opens.length,1)
+  assert.equal(env.recording,'recording')
 })

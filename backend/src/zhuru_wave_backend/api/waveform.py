@@ -118,3 +118,16 @@ def acquisition_status(req: AcquisitionQuery, request: Request):
         raise HTTPException(409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, detail=str(exc)) from exc
+
+
+class AlarmQuery(AcquisitionQuery):
+    after: int = Field(default=0, ge=0, strict=True)
+
+
+@router.post('/alarm')
+def alarm(req: AlarmQuery, request: Request):
+    from zhuru_wave_backend.services.wave_errors import SessionExpired
+    try:
+        return request.app.state.wave_stream.alarm_after(req.session_id, req.after)
+    except SessionExpired as exc:
+        raise HTTPException(409, detail=str(exc)) from exc

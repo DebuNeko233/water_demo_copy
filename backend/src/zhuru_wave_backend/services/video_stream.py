@@ -11,6 +11,7 @@ from uuid import uuid4
 from pydantic import BaseModel, Field, FiniteFloat, model_validator
 
 from .incident_capture import IncidentCapture
+from .wave_alarm import WaveAlarms
 from .sample_check.stream import SampleStream
 from .waveform_alignment import active_geometry, align_trace, suggest_calibration
 from .point_tracking import PointTracker
@@ -88,6 +89,7 @@ class PythonVideoStream:
         self._display = DisplayWindow()
         self._points = PointTracker()
         self._source_kind = ''
+        self._alarms = WaveAlarms()
         self._history = deque(maxlen=1500)
         self._sample_stream = None
         self._reset_live_clock()
@@ -113,6 +115,7 @@ class PythonVideoStream:
         self._live_error = ''
 
     def _close(self) -> None:
+        self._alarms.reset()
         if self._incidents:
             self._incidents.reset()
         self._live_stop = True
@@ -160,6 +163,7 @@ class PythonVideoStream:
                 self._detect_after = time.monotonic()
             self._detecting = enabled
             if not enabled:
+                self._alarms.reset()
                 self._display.protect_pending = False
                 self._calibration_pending = False
                 if self._incidents:
@@ -272,6 +276,7 @@ class PythonVideoStream:
         if self._frame_count:
             index = min(index, self._frame_count - 1)
         self._cap.seek(index)
+        self._alarms.reset()
         self._display = DisplayWindow()
         self._points = PointTracker()
         if self._incidents:
@@ -334,13 +339,18 @@ class PythonVideoStream:
                 raise InvalidFrame('仅实时波形会话可录制')
             return self._recorder.start(self._cap.reader, pre)
 
+    def alarm_after(self, sid, serial):
+        with self._lock:
+            self._verify(sid)
+            return self._alarms.after(serial)
+
     def acquisition_status(self, sid):
         with self._lock:
             self._verify(sid)
             if not isinstance(self._cap, LiveWaveCapture):
                 raise InvalidFrame('当前来源不提供实时波形采集状态')
             result = self._live_packet['result']
-            return {**result['acquisition'], **self._cap.reader.stats(),
+            return {**result['acquisition'], **self._cap.reader.stats(), 'alarm_id': self._alarms.latest,
                     'frame_index': result['frame_index'], 'detecting': self._detecting,
                     'failed': bool(self._live_error)}
 
@@ -634,13 +644,23 @@ class PythonVideoStream:
             result['acquisition'] = dict(self._cap.health, quality=quality,
                 analyzed_ms=round((time.monotonic()-self._cap.started)*1000, 2),
                 processing_ms=round((time.monotonic()-latest.received)*1000, 2) if latest else None)
-        if self._incidents and self._detecting:
+        if self._detecting:
             def freeze():
-                delta = (self._display.live(cap, time.monotonic()) if realtime
-                         else self._display.offline(cap))
+                if 'display' in packet:
+                    return packet['display']
+                if realtime:
+                    # 按触发块的接收时刻定格。晚于显示窗完成的判定仍要保留本块波形。
+                    end = latest.received if latest is not None else time.monotonic()
+                    delta = self._display.live(cap, end)
+                else:
+                    delta = self._display.offline(cap)
                 packet['display'] = self._display.keyframe(delta, self._view_state())
                 return packet['display']
 
+            self._alarms.observe(result, self._detector.layout, realtime, freeze)
+            if self._alarms.latest:
+                packet['alarm_id'] = self._alarms.latest
+        if self._incidents and self._detecting:
             self._incidents.observe(self._source_kind, cap, self._detector, result, realtime, freeze=freeze)
             result['archive_failed'] = self._incidents.store.failed
             result['archive_disabled'] = not self._incidents.store.enabled

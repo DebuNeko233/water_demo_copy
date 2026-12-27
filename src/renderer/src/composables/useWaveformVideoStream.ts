@@ -1,3 +1,4 @@
+import { useWaveAlarm } from './useWaveAlarm'
 import { shallowRef } from 'vue'
 import type { ActiveGeometry } from '../utils/waveform-layout.mjs'
 import type { XYDisplay, ScopeView } from '../services/scope-data'
@@ -16,6 +17,7 @@ export type StreamStatus = 'idle' | 'connecting' | 'warming' | 'running' | 'retr
 
 export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>undefined, signedIn=()=>true,
                                        scopeView:()=>ScopeView|undefined=()=>undefined) {
+  const alarms = useWaveAlarm()
   const status = ref<StreamStatus>('idle')
   const acquisition = ref<DetectionResult['acquisition']>()
   const result = ref<DetectionResult | null>(null)
@@ -55,6 +57,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
 
   // 换班只清空显示，保留后台检测会话。丢弃退出前已发出的读帧和解码结果。
   function suspendDisplay(): void {
+    alarms.clear(true)
     pause()
     version += 1
     status.value = 'idle'
@@ -99,6 +102,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     acquisition.value = packet.result.acquisition
     // Display continues when algorithm is disabled. No false verdicts or CSV.
     if (isDetecting.value && packet.detecting !== false) {
+      if (sessionId && signedIn()) alarms.notify(sessionId, packet.alarm_id)
       result.value = packet.result
       if (packet.samples?.length) records.value.push(...packet.samples)
       records.value.push(packet.result)
@@ -282,6 +286,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     if (sessionId !== sid || epoch !== version) return
     isDetecting.value = state.detecting
     result.value = null
+    alarms.clear()
     if (!error.value) status.value = 'idle'
     // Waveform playback, live acquisition, and CSV records remain untouched.
   }
@@ -289,6 +294,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
   async function seek(timeS: number, resume = isPlaying.value): Promise<void> {
     const sid = sessionId
     if (!sid || isLive.value) return
+    alarms.clear()
     pause()
     version += 1
     const epoch = version
@@ -327,7 +333,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
   }
 
   // 画面暂停时只读健康状态，不推进帧序列。旧会话返回值不得覆盖新会话。
-  watch([isPlaying, hasSession, sourceKind, signedIn], (_values, _previous, cleanup) => {
+  watch([isPlaying, hasSession, sourceKind, signedIn, isDetecting], (_values, _previous, cleanup) => {
     const sid = sessionId
     if (!signedIn() || !sid || isPlaying.value || error.value || !['live_demo','hantek'].includes(sourceKind.value)) return
     let cancelled = false
@@ -337,6 +343,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
       try {
         const health = await acquisitionStatus(sid)
         if (cancelled || sessionId !== sid || error.value) return
+        if (signedIn() && isDetecting.value && health.detecting) alarms.notify(sid, health.alarm_id)
         acquisition.value = health
         failures = 0
         if (health.failed) {failStream('实时采集失败，请重新连接采集源'); return}
@@ -351,6 +358,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
   })
   onBeforeUnmount(invalidate)
   return {
+    alarm: alarms.alarm, acknowledgeAlarm: alarms.acknowledge,
     currentSession: () => sessionId, status, result, acquisition, error, openIssue, records, frameGeometry, renderedFrame, sourceFrameRate,
     currentTime, duration, isLive, sourceKind, videoWidth, videoHeight,
     actualFrameRate, isPlaying, hasSession, isDetecting, retryDetection,

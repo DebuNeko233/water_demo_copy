@@ -29,6 +29,7 @@ SCAN/BEAM 通过原有源设置、标定、播放和检测接口接入；扩展�
 | POST /api/incidents/replay | 同上权限，仅提交 admin_token、id。例如 `{"admin_token":"<当前凭据>","id":1}`。写入中返回 `{"pending":true}`，无片段返回 `{"pending":false}`。完成后返回 frames、warmup、batches。time 为相对首次 NG 的秒数，indices 指向共享显示块。warmup 只初始化余辉。文件损坏或离线返回 404 |
 | POST /api/incidents/view | 同上权限，提交 admin_token、id，可选 start、count、cursor 和 mode（split 或 xy），仅限该事件的波形 |
 | GET /api/waveform/algorithms | 返回 key、title、requires、default、decision_allowed。配置使用 v5 settings.algorithm_modes，按稳定 ID 选择 decide、observe 或 off。缺省使用目录默认值，未标定第七区的旧配置默认停用基线 |
+| POST /api/waveform/alarm | 已登录角色提交当前 session_id 和 after（上次已读编号，初始 0）。按序返回一条更晚的报警或 null。仅限当前会话，不读取历史归档。 |
 | POST /api/waveform/open | 开启检测用 detecting=true、start_time_s=0。三个角色均可启动检测。只预览或指定非零起点需开发者 admin_token |
 | POST /api/video/next、/api/video/seek、/api/video/detection/start、/api/video/detection/stop | 波形 session_id 以 wave- 开头。登录后各角色均可读取数值窗口和启停检测，跳转和关闭会话需开发者。更换来源或配置后重新打开 |
 
@@ -325,3 +326,9 @@ POST /api/waveform/acquisition/status 请求体为 {"session_id":"wave-…"}。�
 ### 回放显示范围
 
 共享录制在 metadata.json 中保存 bounds 和 raw_window_s。录制 open 响应的 recorded_scale 表示原映射是否有可复用的量程，window_s 为建议窗口秒数。view 可传 recorded_scale=true。服务端只在 X、Y 对应录制的原映射时使用已验证的显示范围，先做 TTLB 和视野过滤，再按时间顺序编码。未请求或映射不匹配时继续按当前窗口自动适配。采样数据与区间导出不变。
+
+### 检测报警
+
+检测帧和实时采集状态通过 `alarm_id` 提示最新事件，缺省或 0 表示暂无报警。暂停实时画面仍可由状态查询发现报警。确认 NG 时复用归档首帧，后端缓存最近 4 条，停止检测、切换会话或跳转回放后清空。前端按需取图，已读后再补取后续事件。长时间未读时，超出缓存的事件可按原有权限在已开启的异常归档中查看。
+
+返回 `id`、`titles`、`regions`、`clock`（实时本地时分秒，回放为 null）、`time_s`、`layout` 和可选的 `display`。未命中具体区域的整体判据不标区号。前端沿用 WaveScope 和触发帧视口，取图失败时保留问题描述。旧会话返回 409。
