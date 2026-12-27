@@ -112,3 +112,87 @@ def test_live_three_channels_record_and_redetect(monkeypatch, size):
             replayed.extend(w['status'] for w in row['result']['raw_check']['windows'])
             row = post(client, 'video/next', session_id=replay['session_id'])
         assert replayed == decisions
+
+
+@pytest.mark.parametrize('size, count', [(8192, 755), (4096, 1285)])
+def test_paced_capture_recording_integrity(monkeypatch, tmp_path, capsys, size, count):
+    """按台架触发频率推送 10 秒。检测负载与机器有关，单独报告，逐点验证写盘。"""
+    from collections import Counter
+    from concurrent.futures import ThreadPoolExecutor
+
+    from zhuru_wave_backend.services.playback import PlaybackLibrary
+    from zhuru_wave_backend.services.recording_hub import RecordingHub
+    from zhuru_wave_backend.services.video_source import VideoSourceSettings
+    from zhuru_wave_backend.services.video_stream import (
+        PythonVideoStream, VideoNextInput, WaveSettings, WaveVideoOpenInput,
+    )
+
+    # 用模拟曲线的上行段构造约 26% 低电平门控，后半段下移基线。各触发独立。
+    signal = generate('normal', 42, 2, 40000)
+    blocks = np.empty((count, size, 3), dtype='<f4')
+    for i, block in enumerate(blocks):
+        pos = i * size + np.arange(size)
+        cycle, phase = np.divmod(pos, 776)
+        indices = (cycle * 400 + np.minimum(phase, 399)) % 40000
+        block[:, 0] = signal[indices, 2] - (.2 if 2*i >= count else 0.)
+        block[:, 1] = np.where(phase < 200, .05, 1.99)
+        block[:, 2] = signal[indices, 1]
+
+    started = driver(monkeypatch)
+    hub = RecordingHub(tmp_path)
+    stream = PythonVideoStream(recorder=hub)
+    source = VideoSourceSettings(kind='hantek', scan_channel='X2', beam_channel='X1',
+                                 ttlb_channel='Y1', device_block_size=size)
+    states = Counter()
+    shown = 0
+    try:
+        session = stream.open(WaveVideoOpenInput(detecting=True), source, None, WaveSettings())
+        sid = session['session_id']
+        req = VideoNextInput(session_id=sid)
+        _, proc = started.get(timeout=5)
+        key = stream.start_recording(sid, False)['id']
+        begin = time.monotonic()
+
+        def send():
+            for i, block in enumerate(blocks):
+                offset = 10 * i / count
+                time.sleep(max(0., begin + offset - time.monotonic()))
+                header = acquisition.HEADER.pack(b'ZVB1', 1, 7, size, i, i*size,
+                                                 1000 + round(offset*1000), 1250000)
+                proc.stdin.write(header + block.tobytes())
+                proc.stdin.flush()
+
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            sender = worker.submit(send)
+            while True:
+                tick = time.monotonic()
+                packet = stream.next(req)
+                shown += bool(packet.get('display', {}).get('batches'))
+                states[packet['result']['status']] += 1
+                health = stream.acquisition_status(sid)
+                if health['sequence'] == count-1:
+                    break
+                assert tick - begin < 30 and not health['failed']
+                time.sleep(max(0., tick + 1/30 - time.monotonic()))
+            sender.result(timeout=5)
+        elapsed = time.monotonic() - begin
+        hub.stop(key)
+        saved = finished(hub)
+        with capsys.disabled():
+            print(f"\nHT6004BX paced size={size} elapsed={elapsed:.2f}s "
+                  f"received={health['received_blocks']} recorded={saved['blocks']} "
+                  f"queue_peak={health['queue_peak']} full={health['dropped_full']} "
+                  f"expired={health['dropped_expired']} displays={shown} states={dict(states)}",
+                  flush=True)
+        assert shown and health['received_blocks'] == count and not health['restarts']
+        assert health['dropped'] == health['dropped_expired'] + health['dropped_full']
+        assert saved['state'] == 'complete' and saved['blocks'] == count and not saved['gaps']
+        library = PlaybackLibrary(tmp_path)
+        info = library.open(key, None)
+        assert info['indexed'] and info['frames'] == count * size
+        for i in range(0, count, 32):
+            chunk = library.read(info['handle'], i*size, 32*size)[0]
+            np.testing.assert_array_equal(chunk, blocks[i:i+32].reshape(-1, 3))
+    finally:
+        stream.close()
+        hub.shutdown()
