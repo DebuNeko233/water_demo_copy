@@ -31,16 +31,16 @@ def driver(monkeypatch):
     monkeypatch.setattr(acquisition, 'WINDOWS', True)
     monkeypatch.setattr(acquisition, 'subprocess', SimpleNamespace(
         Popen=spawn, PIPE=subprocess.PIPE, DEVNULL=subprocess.DEVNULL))
-    # 打开会话时先返回等待状态。之后由测试驱动每一块，避免将测试调度时间算成离线。
-    take = acquisition.Acquisition.take
-    first = iter([0])
-    monkeypatch.setattr(acquisition.Acquisition, 'take', lambda r: take(r, next(first, 5)))
     return started
 
 
 @pytest.mark.parametrize('size', [4096, 8192])
 def test_live_three_channels_record_and_redetect(monkeypatch, size):
     started = driver(monkeypatch)
+    # 打开会话时先返回等待状态。之后由测试驱动每一块，避免将测试调度时间算成离线。
+    take = acquisition.Acquisition.take
+    first = iter([0])
+    monkeypatch.setattr(acquisition.Acquisition, 'take', lambda r: take(r, next(first, 5)))
     # 固定每次触发的接收时刻，保证慢速 CI 上也不会误触发 500 ms 掉线。
     received = time.monotonic()
     monkeypatch.setattr(acquisition, 'time', SimpleNamespace(monotonic=lambda: received))
@@ -170,7 +170,8 @@ def test_paced_capture_recording_integrity(monkeypatch, tmp_path, capsys, size, 
                 shown += bool(packet.get('display', {}).get('batches'))
                 states[packet['result']['status']] += 1
                 health = stream.acquisition_status(sid)
-                if health['sequence'] == count-1:
+                # 使用实际接收队列的 250 ms 等待。最后一块可能过期，不能靠显示帧编号决定何时停录。
+                if health['received_blocks'] == count and not health['queued']:
                     break
                 assert tick - begin < 30 and not health['failed']
                 time.sleep(max(0., tick + 1/30 - time.monotonic()))
