@@ -319,9 +319,11 @@ POST /api/waveform/acquisition/status 请求体为 {"session_id":"wave-…"}。�
 
 ### Wave Collector 桌面桥
 
+顶栏「打开录制文件夹」在跟随检测及录制回放页使用 `window.desktop.system.openRecordings(token)`，打开当前数据文件夹下的 `recordings`。独立采集调用 `window.desktop.collector.openOutput(form.output)`，通过 `collector:open-output` 只打开当前开发者会话已授权的输出目录。默认目录为系统文档下的 `ZhuruWaveRecordings`，首次打开时可创建。文件、符号链接和未授权路径均拒绝打开。
+
 开发者共享预览示例为 `POST /api/recordings/preview`，请求体 `{"admin_token":"<token>","session_id":"wave-…","after":0}`。只读预览不移除检测或录制队列中的块。跟随检测的默认画面复用主界面的 WaveScope，首次进入或重连时借用 preview 获取来源信息，持续显示沿用主界面唯一的读帧循环。其他实时预览视图可见时串行轮询采样块，切页或切换来源时丢弃迟到的响应。录制状态由开发者入口独立轮询。采集源下的“断开监控设备”按钮向已有 `POST /api/video/stop` 传递 admin_token 与 session_id。
 
-独立工具使用 `window.desktop.collector`。预加载注入当前账户凭据。主进程校验主窗口、主 frame 和开发者后处理 `collector:` 下的 status、capabilities、directory、input、replay-file、record、display、stop、crt-update、replay、export。目录与输入文件授权分开，限本次开发者登录，注销或页面销毁时撤销。固定的采集程序直接接收参数数组。CRT 显示通过 `collector:event` 和 `collector:ack` 限制为一张传输中和一张待发送的快照。硬件打开前检查监控连接，主进程也禁止在独立采集占用设备时重新打开监控来源。独立工具事件显示在本页，不写入生产检测结果。
+独立工具使用 `window.desktop.collector`。预加载注入当前账户凭据。主进程校验主窗口、主 frame 和开发者后处理 `collector:` 下的 status、capabilities、directory、open-output、input、replay-file、record、display、stop、crt-update、replay、export。目录与输入文件授权分开，限本次开发者登录，注销或页面销毁时撤销。固定的采集程序直接接收参数数组。CRT 显示通过 `collector:event` 和 `collector:ack` 限制为一张传输中和一张待发送的快照。硬件打开前检查监控连接，主进程也禁止在独立采集占用设备时重新打开监控来源。独立工具事件显示在本页，不写入生产检测结果。
 
 
 ### 回放显示范围

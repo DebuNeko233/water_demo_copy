@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ElIcon } from 'element-plus'
-import { FolderOpened, Refresh, Upload, VideoPlay, VideoPause, ArrowLeft, ArrowRight, Download, Files, Aim } from '@element-plus/icons-vue'
+import { Refresh, Upload, VideoPlay, VideoPause, ArrowLeft, ArrowRight, Download, Files, Aim } from '@element-plus/icons-vue'
 import SplineControls from '../components/SplineControls.vue'
 import WaveScope from '../components/WaveScope.vue'
 import { recordings, type Playback, type RecentCapture, type RecordingItem, type ScopeFrame } from '../services/recordings'
@@ -183,10 +183,6 @@ async function save(){
   } catch { notice.value='导出失败，请检查文件和磁盘空间' }
   finally { saving.value=false }
 }
-async function folder(){
-  try {await window.desktop.system.openRecordings(props.token)}
-  catch {notice.value='无法打开录制目录'}
-}
 
 function review(file:FileRef){
   void load(file)
@@ -205,8 +201,7 @@ defineExpose({review,saving})
     <aside class="library">
       <div class="row">
         <h2>录制文件</h2>
-        <button class="wc-tool push" title="打开本机录制目录" aria-label="打开本机录制目录" @click="folder"><el-icon><FolderOpened/></el-icon></button>
-        <button class="wc-tool" title="刷新录制列表" aria-label="刷新录制列表" :disabled="refreshing" @click="refresh"><el-icon><Refresh/></el-icon></button>
+        <button class="wc-tool push" title="刷新录制列表" aria-label="刷新录制列表" :disabled="refreshing" @click="refresh"><el-icon><Refresh/></el-icon></button>
       </div>
       <button class="wc-btn import" :disabled="saving" title="选择 metadata.json、ZWRAW 或 Zstd 录制包，自动合并同次录制" @click="importFile?.click()"><el-icon><Upload/></el-icon>打开外部录制</button>
       <input ref="importFile" hidden type="file" accept=".zwraw,.json,.zst,.zstd,.tzst" @change="external">

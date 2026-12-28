@@ -986,6 +986,21 @@ onBeforeUnmount(() => {
   if (crtChangeTimer) clearTimeout(crtChangeTimer)
 })
 
+const openingFolder = ref(false)
+const localRecordings = computed(() => shared.value || page.value === 'playback')
+async function openRecordingFolder() {
+  if (openingFolder.value) return
+  openingFolder.value = true
+  try {
+    if (localRecordings.value) await window.desktop.system.openRecordings(props.token)
+    else await window.desktop.collector.openOutput(form.output)
+  } catch {
+    ElMessage.error('无法打开录制文件夹，请检查保存目录')
+  } finally {
+    openingFolder.value = false
+  }
+}
+
 async function pickFolder(target: 'record' | 'export') {
   if (!bridgeReady.value) return ElMessage.error('桌面桥接不可用')
   const path = await window.desktop.collector.chooseDirectory()
@@ -1141,6 +1156,10 @@ defineExpose({busy})
         <div class="topbar-actions">
           <button v-if="live||savingMonitor||finishing||stopping" class="task-badge" @click="page='capture'">
             <i></i>{{finishing||stopping?'正在保存':displayOnly?'预览中':'录制中'}}
+          </button>
+          <button class="wc-btn" :disabled="openingFolder || (!localRecordings && !form.output)"
+            :title="localRecordings ? '本机录制目录' : form.output" @click="openRecordingFolder">
+            <el-icon><FolderOpened/></el-icon>打开录制文件夹
           </button>
           <button class="wc-btn back" :disabled="changing" @click="returnToMonitor">
             <el-icon><Back/></el-icon>返回检测

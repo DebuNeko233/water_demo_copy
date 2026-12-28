@@ -1,6 +1,7 @@
-import { app, BrowserWindow, dialog, ipcMain } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { existsSync, writeFileSync } from 'node:fs'
+import { lstat, mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import type { CrtRunConfig } from '../shared/injectorConfig'
 import { defaultHardwareRanges, hardwareBlockSizes, validHardwareBlockSize, validHardwareRanges } from '../shared/hardwareRanges'
@@ -185,6 +186,17 @@ export function registerCollector(
     const epoch = grants.generation
     const r = await dialog.showOpenDialog(window!, { properties: ['openDirectory', 'createDirectory'], title: '选择目录' })
     return r.canceled ? null : grants.allow(r.filePaths[0], 'output', epoch)
+  })
+  handle('open-output', async (_, output: string) => {
+    const epoch = grants.generation
+    const directory = requirePath(output, '保存目录')
+    if (directory === path.resolve(defaultOutput())) await mkdir(directory, { recursive: true })
+    // 只打开已授权的目录，避免被替换为文件或目录联接后交给系统打开。
+    const info = await lstat(directory)
+    if (!info.isDirectory() || info.isSymbolicLink() || epoch !== grants.generation)
+      throw new Error('录制文件夹不可用')
+    const error = await shell.openPath(directory)
+    if (error) throw new Error(error)
   })
   handle('input', async (_,directory?:boolean) => {
     const epoch = grants.generation

@@ -73,7 +73,7 @@ test('shared preview preserves remapping, low TTL threshold, delayed gates and b
 })
 
 import { createRequire } from 'node:module'
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { EventEmitter, once } from 'node:events'
@@ -103,8 +103,33 @@ async function collectorIpc(t, overrides={}, monitorActive=true) {
       async token=>{assert.equal(token,'dev');return storage})
     t.after(async()=>{await main.stopCollector();rmSync(temp,{recursive:true,force:true})})
     const call=(key,...args)=>commands.get('collector:'+key)(sender,'dev',...args)
-    return {call,commands,events,main,sender,storage,temp}
+    return {call,commands,events,main,sender,storage,temp,fakeElectron}
 }
+
+test('open output only opens authorized recording directories for the active developer',async t=>{
+  const {call,commands,sender,storage,temp,main,fakeElectron}=await collectorIpc(t)
+  const opened=[]
+  fakeElectron.shell={openPath:async folder=>{opened.push(folder);return ''}}
+  const {defaultOutput}=await call('status')
+  await assert.rejects(commands.get('collector:open-output')(sender,'',defaultOutput))
+  await assert.rejects(call('open-output',temp),/重新选择/)
+  await call('open-output',defaultOutput)
+  assert.ok(existsSync(defaultOutput))
+  storage.custom=true
+  const custom=(await call('status')).defaultOutput
+  mkdirSync(custom)
+  await call('open-output',custom)
+  const selected=path.join(temp,'chosen')
+  mkdirSync(selected)
+  fakeElectron.dialog={showOpenDialog:async()=>({filePaths:[selected]})}
+  await call('open-output',await call('directory'))
+  rmSync(selected,{recursive:true})
+  writeFileSync(selected,'not a folder')
+  await assert.rejects(call('open-output',selected),/不可用/)
+  await main.stopCollector()
+  await assert.rejects(call('open-output',custom),/重新选择/)
+  assert.deepEqual(opened,[defaultOutput,custom,selected])
+})
 
 test('independent preview and recording send only valid hardware block sizes to zw_acq',async t=>{
   let child

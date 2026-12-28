@@ -90,6 +90,7 @@ export type AcqEvent = {
 
 export interface CollectorApi {
   chooseDirectory(): Promise<string|null>
+  openOutput(directory: string): Promise<void>
   chooseInput(directory?:boolean): Promise<string|null>
   chooseReplay(): Promise<string|null>
   status(): Promise<{recording:boolean;available:boolean;platform:string;defaultOutput:string;defaultExport:string}>

@@ -10,6 +10,7 @@ const collectorCall = (action: string,...args:unknown[]) =>
 const desktop: DesktopBridge = {
   collector: {
     chooseDirectory:()=>collectorCall('directory'),
+    openOutput:directory=>collectorCall('open-output',directory),
     chooseInput:directory=>collectorCall('input',directory),
     chooseReplay:()=>collectorCall('replay-file'),
     status:()=>collectorCall('status'),
