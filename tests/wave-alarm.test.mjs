@@ -2,17 +2,30 @@ import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { setImmediate as tick } from 'node:timers/promises'
 import { createServer } from 'vite'
+import vue from '@vitejs/plugin-vue'
+import { h } from 'vue'
+import { renderToString } from 'vue/server-renderer'
+import { defaultLayout } from '../src/renderer/src/utils/waveform-layout.mjs'
 
 let vite, useWaveAlarm
 before(async () => {
   vite = await createServer({
-    configFile: false, appType: 'custom',
+    configFile: false, plugins: [vue()], appType: 'custom',
     server: { middlewareMode: true, hmr: false, watch: null },
     optimizeDeps: { noDiscovery: true },
   })
   ;({useWaveAlarm} = await vite.ssrLoadModule('/src/renderer/src/composables/useWaveAlarm.ts'))
 })
 after(async () => { delete globalThis.window; await vite?.close() })
+
+test('报警弹窗保留波形、原因和时间，不显示标定框和框号', async () => {
+  const {default:Dialog}=await vite.ssrLoadModule('/src/renderer/src/components/WaveAlarmDialog.vue')
+  const display={format:'xy-f32le-link-v1', bounds:[-3,3,-.2,2.2], batches:[{paths:[]}]}
+  const alarm={id:1,titles:['中央内弧交叉'],time_s:1.5,display,layout:defaultLayout(640,480),regions:[3,7]}
+  const html=await renderToString(h(Dialog,{alarm,pending:[alarm]}))
+  assert.match(html,/中央内弧交叉.*00:01.5.*<canvas.*已读/s)
+  assert.doesNotMatch(html,/<rect|框 [12]/)
+})
 
 test('重复帧只取图一次，未读时不覆盖，已读后只补取新报警', async () => {
   const calls = []

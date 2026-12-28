@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { WaveAlarm } from '../services/waveform-video'
-import { incidentBoxLabel } from '../utils/incident-replay'
 import WaveScope from './WaveScope.vue'
 
 const props = defineProps<{alarm: WaveAlarm; pending: WaveAlarm[]}>()
@@ -50,14 +49,10 @@ onBeforeUnmount(() => dialog.value?.close())
       </div>
       <section id="alarm-detail" :role="pending.length>1?'tabpanel':undefined"
                :aria-labelledby="pending.length>1?'alarm-tab-'+alarm.id:undefined">
-        <div id="wave-alarm-issue">
-          <strong :class="{multiple:alarm.titles.length>1}">{{alarm.titles.join('、')}}</strong>
-          <span v-if="alarm.regions.length">{{incidentBoxLabel(alarm.regions)}}</span>
-        </div>
+        <strong id="wave-alarm-issue" :class="{multiple:alarm.titles.length>1}">{{alarm.titles.join('、')}}</strong>
         <div class="stamp">{{alarm.clock?'发生时间':'回放位置'}}<time>{{timestamp(alarm)}}</time></div>
         <div v-if="alarm.display?.batches.length" class="alarm-wave" aria-label="报警时波形">
-          <WaveScope :key="alarm.incident_id ?? alarm.id" recorded :display="alarm.display" :layout="alarm.layout"
-                     :bad="alarm.regions" :baseline-bad="alarm.regions.includes(7)"/>
+          <WaveScope :key="alarm.incident_id ?? alarm.id" recorded :display="alarm.display"/>
         </div>
         <p v-else>报警时无可显示的波形</p>
       </section>
@@ -84,14 +79,12 @@ onBeforeUnmount(() => dialog.value?.close())
 .tabs button:hover{background:#213e53}
 .tabs button[aria-selected=true]{border-color:#ff7b80;background:#382634;color:#ff999c;box-shadow:inset 3px 0 #ff686c}
 .tabs button:focus-visible{outline:2px solid #69cdfb;outline-offset:-3px}
-header,footer,#wave-alarm-issue{display:flex;align-items:center;gap:12px}
+header,footer{display:flex;align-items:center;gap:12px}
 header{padding:12px 0;border-bottom:1px solid #34516a}
 h2{font-size:19px;margin:0;flex:1}
 section{min-height:0;overflow:auto;padding:14px 0 0}
-#wave-alarm-issue{flex-wrap:wrap;gap:6px 12px;line-height:1.32}
-strong{font-size:27px}
+strong{display:block;font-size:27px;line-height:1.32}
 strong.multiple{font-size:20px}
-span{background:#562b36;color:#ff8c8d;padding:4px 10px;font-size:14px;border-radius:5px;font-weight:600}
 .stamp,p{font-size:14px;color:#aac5db;margin:6px 0 14px}
 time{margin-left:10px;font-variant-numeric:tabular-nums}
 .alarm-wave{width:100%;aspect-ratio:1.84;border:1px solid #2e4d62;border-radius:6px;overflow:hidden;background:#071721}
