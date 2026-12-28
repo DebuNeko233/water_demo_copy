@@ -58,8 +58,10 @@ async function monitor(t, role='developer') {
       env.alarmRequests = (env.alarmRequests || 0) + 1
       return {id:env.alarm, titles:['交叉'], regions:[], time_s:1}
     }
+    if (url==='/api/video/seek') return {...packet(true),result:{status:'WARMUP'}}
     if (url==='/api/video/next') {
       env.reads++
+      if (env.frame) return {...packet(true), ...env.frame}
       if (env.errors-- > 0) throw Error('transient')
       if (env.alarm) return {...packet(true),alarm_id:env.alarm,result:{status:'NG',history_ready:true}}
       return packet(true)
@@ -103,7 +105,7 @@ test('导入成功显示首帧且保持暂停，开始检测才启动同一会�
   assert.equal(env.started,'wave-1')
   assert.equal(page.isDetecting.value,true)
   assert.equal(page.isPlaying.value,true)
-  assert.equal(page.state.value,'—')
+  assert.equal(page.state.value,'等待检测')
   assert.equal(page.reason.value,'')
   await sleep(100)
   assert.ok(env.reads>0)
@@ -234,4 +236,50 @@ test('生产账号报警期间持续读帧，已读不停止检测或录制', as
   assert.equal(page.isPlaying.value,true)
   assert.equal(env.opens.length,1)
   assert.equal(env.recording,'recording')
+})
+
+test('待确认时保持最近一次结论及其时长，判定数据和报警仍使用当前帧', async t => {
+  const {page,env}=await monitor(t)
+  page.source.value={kind:'csv'}
+  env.saved={source:page.source.value}
+  await page.d.open(0,false,true)
+  const ok={status:'OK',abnormal_run_s:0}
+  const ng={status:'NG',abnormal_run_s:2.35}
+  const pending={status:'WARMUP',abnormal_run_s:0,raw_check:{mode:'decide',phase:'confirming',hit:true}}
+  async function show(result,expected,samples=[]) {
+    const reads=env.reads
+    env.frame={result,samples}
+    page.d.play()
+    for(let i=0;i<100 && env.reads===reads;i++)await sleep(10)
+    page.d.pause()
+    assert.ok(env.reads>reads)
+    assert.equal(page.state.value,expected)
+    assert.equal(page.result.value.status,result.status)
+    if(expected==='仅基线')assert.equal(page.reason.value,'换片等待 1')
+    else if(result.status==='WARMUP')assert.equal(page.reason.value,'')
+  }
+  await show(ok,'波形正常')
+  await show(pending,'波形正常')
+  await show({status:'UNKNOWN',reason:'ACQUISITION_FILLING'},'波形正常')
+  await show(ng,'波形异常')
+  await show({...pending,raw_check:{...pending.raw_check,hit:false}},'波形异常')
+  assert.equal(page.abnormalTime.value,'2.35')
+  await show(ok,'波形正常')
+  assert.equal(page.abnormalTime.value,'0.00')
+  await show(pending,'波形异常',[ok,ng])
+  assert.equal(env.alarmRequests,undefined)
+  await page.d.seek(0,false)
+  assert.equal(page.state.value,'等待检测')
+  await show(ng,'波形异常')
+  await page.d.stopDetection()
+  await page.d.startDetection()
+  await show(pending,'等待检测')
+  await show(ok,'波形正常')
+  await show({...pending,raw_check:{mode:'decide',phase:'changeover',baseline_s:1}},'仅基线')
+  await show(pending,'等待检测')
+  await show({...ok,acquisition:{gaps:0,restarts:0}},'波形正常')
+  await show({...pending,acquisition:{gaps:1,restarts:0}},'等待检测')
+  await show(ng,'波形异常')
+  await show({status:'UNKNOWN',reason:'ACQUISITION_GAP'},'采集中断')
+  await show(pending,'等待检测')
 })

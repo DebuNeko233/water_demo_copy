@@ -88,9 +88,9 @@ test('主结果静默等待确认，保留换片、基线和无效数据提示',
   const Monitor = (await vite.ssrLoadModule('/src/renderer/src/WaveformMonitor.vue')).default
   for (const [status,phase,quality,title,hint] of [
     ['OK','measuring','ok','波形正常',null], ['NG','measuring','ok','波形异常',null], ['NG','timeout','flat','波形异常',null],
-    ['WARMUP','confirming','ok','—',null],
-    ['WARMUP','filling','pending','—',null],
-    ['WARMUP','confirming','top_clipped','—',null],
+    ['WARMUP','confirming','ok','等待检测',null],
+    ['WARMUP','filling','pending','等待检测',null],
+    ['WARMUP','confirming','top_clipped','等待检测',null],
     ['WARMUP','standby','flat','仅基线','仅有基线'],
     ['WARMUP','changeover','flat','仅基线','换片等待'],
     ['UNKNOWN','invalid','few_points','等待波形','有效样点不足'],
@@ -133,14 +133,14 @@ test('未确认命中不预报，所有角色的检测页只保留启停操作',
         page.isDetecting.value=true
         page.isPlaying.value=true
         page.result.value={bad_pairs:[],invalid_regions:[],symmetry:[],bad_regions:[],...packet}
-        page.records.value=[{status:'OK'},page.result.value]
+        page.d.lastConfirmed.value={status:'OK',duration:0}
         return page
       }}))
       const actions=html.match(/<div class="footer-actions"[^>]*>(.+?)<\/div>/s)?.[1] ?? ''
       assert.equal(actions.replace(/<[^>]*>|\s/g,''),'开始检测停止检测')
       const verdict=html.match(/<section class="panel wave-verdict".*?<\/section>/s)?.[0] ?? ''
-      assert.match(verdict,/class="status-unavailable[^"]*"[^>]*>—</)
-      assert.doesNotMatch(verdict,/status-description|波形正常|波形异常/)
+      assert.match(verdict,/class="[^"]*status-good[^"]*"[^>]*>波形正常</)
+      assert.doesNotMatch(verdict,/status-description|等待检测|波形异常|>—</)
       assert.doesNotMatch(html,/导出结果|正在检测|检测中|正在确认|侧边确认中|正在填充形态窗口/)
     }
   }
@@ -150,7 +150,7 @@ test('verdict labels preserve source errors, ignore observation-only checks and 
   const {verdictLabel} = await vite.ssrLoadModule('/src/renderer/src/utils/verdict-label.ts')
   const raw = Object.freeze({mode:'decide',phase:'invalid',quality:'gate'})
   for (const [reason, title] of [
-    ['ACQUISITION_GAP','采集中断'], ['ACQUISITION_WAITING','等待采集'], ['ACQUISITION_FILLING','—'],
+    ['ACQUISITION_GAP','采集中断'], ['ACQUISITION_WAITING','等待采集'], ['ACQUISITION_FILLING','等待检测'],
     ['ACQUISITION_OFFLINE','离线'], ['NO_DECISION_RULE','未设判定'], ['ALGORITHM_ERROR','检测失败'],
     ['REFERENCE_REQUIRED','缺少参考'], ['HEIGHT_UNAVAILABLE','等待波形'],
   ]) {
@@ -567,7 +567,7 @@ test('two-box monitor summaries are measured, bounded and separate from verdict 
     central_cross:{level:3,mode:'decide',hit:true},base_drop:{level:0,mode:'decide',hit:false},
   }},symmetry:[.95,null,.85],entropy:[.8,.6],pixel_counts:[6,2,0,0,0,0],role_features:{profiles:[[1,2,3,4,5]]}}
   assert.deepEqual(monitorScores(sample).map(Math.round),[25,100,90,100,70,50])
-  for(const [status,label] of [['NG','波形异常'],['OK','波形正常'],['WARMUP','—']])
+  for(const [status,label] of [['NG','波形异常'],['OK','波形正常'],['WARMUP','等待检测']])
     assert.equal(verdictLabel({...sample,status}),label)
   const waiting={status:'WARMUP',raw_check:{mode:'decide',phase:'changeover'}}
   assert.equal(verdictLabel(waiting),'仅基线')
@@ -583,4 +583,20 @@ test('波形视图控件的排列、提示与键盘访问名称一致',async()=>
     ['向左平移','←'],['向上平移','↑'],['向下平移','↓'],['向右平移','→'],
     ['放大','＋'],['缩小','－'],['中心回零','⌖'],
   ])
+})
+
+test('同一帧完成多个采样窗时只沿用已确认的主判定，换片和无效数据清空结论', async ()=>{
+  const {nextConfirmed,verdictLabel}=await vite.ssrLoadModule('/src/renderer/src/utils/verdict-label.ts')
+  const ok={status:'OK',duration:0}
+  const ng={status:'NG',abnormal_run_s:1.4}
+  const pending={status:'WARMUP',phase:'confirming'}
+  const packet={status:'WARMUP',raw_check:{mode:'decide',phase:'confirming',windows:[ng,pending]}}
+  const last=nextConfirmed(ok,packet)
+  assert.equal(verdictLabel(packet,last),'波形异常')
+  assert.equal(last.duration,1.4)
+  assert.equal(nextConfirmed(ok,{...packet,raw_check:{...packet.raw_check,mode:'observe'}}),ok)
+  for(const reset of [{status:'UNKNOWN'},{status:'WARMUP',phase:'standby'}]){
+    packet.raw_check.windows=[ng,reset,pending]
+    assert.equal(nextConfirmed(ok,packet),undefined)
+  }
 })

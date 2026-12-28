@@ -1,3 +1,4 @@
+import { nextConfirmed, type ConfirmedVerdict } from '../utils/verdict-label'
 import { useWaveAlarm } from './useWaveAlarm'
 import { shallowRef } from 'vue'
 import type { ActiveGeometry } from '../utils/waveform-layout.mjs'
@@ -20,6 +21,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
   const status = ref<StreamStatus>('idle')
   const acquisition = ref<DetectionResult['acquisition']>()
   const result = ref<DetectionResult | null>(null)
+  const lastConfirmed = shallowRef<ConfirmedVerdict>()
   const error = ref('')
   const openIssue = ref<'mismatch' | null>(null)
   const records = ref<DetectionResult[]>([])
@@ -48,6 +50,11 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
   let measuredFrames = 0
   let lastPerformanceLog = 0
 
+  function clearResult(): void {
+    result.value = null
+    lastConfirmed.value = undefined
+  }
+
   function pause(): void {
     isPlaying.value = false
     if (timer !== null) clearTimeout(timer)
@@ -60,7 +67,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     pause()
     version += 1
     status.value = 'idle'
-    result.value = null
+    clearResult()
     acquisition.value = undefined
     frameGeometry.value = undefined
     renderedFrame.value = undefined
@@ -98,10 +105,19 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     frameGeometry.value = {active_layout,active_rows,active_center_x}
     renderedFrame.value = packet.display
     currentTime.value = packet.time_s
-    acquisition.value = packet.result.acquisition
+    // 前端可能跳过断线帧，重连和丢块计数变化也要隔离旧结论。
+    const before = result.value?.acquisition
+    const current = packet.result.acquisition
+    if (before && current && (before.gaps !== current.gaps || before.restarts !== current.restarts)) {
+      lastConfirmed.value = undefined
+    }
+    acquisition.value = current
     // 预览只刷新画面，检测期间才更新判定和正常样本缓存。
     if (isDetecting.value && packet.detecting !== false) {
       if (sessionId && signedIn()) alarms.notify(sessionId, packet.alarm_id)
+      let confirmed = lastConfirmed.value
+      for (const sample of packet.samples ?? []) confirmed = nextConfirmed(confirmed, sample)
+      lastConfirmed.value = nextConfirmed(confirmed, packet.result)
       result.value = packet.result
       if (packet.samples?.length) records.value.push(...packet.samples)
       records.value.push(packet.result)
@@ -110,7 +126,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
       }
       status.value = packet.result.history_ready ? 'running' : 'warming'
     } else {
-      result.value = null
+      clearResult()
       status.value = 'idle'
     }
     error.value = ''
@@ -172,7 +188,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
   function failStream(message: string): void {
     pause()
     status.value = 'error'
-    result.value = null
+    clearResult()
     error.value = message
   }
 
@@ -208,7 +224,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
         return
       }
       // USB 重连由采集端负责。显示端只重试当前会话，不能擅自重开设备、截断录制。
-      result.value = null
+      clearResult()
       status.value = 'retrying'
       const health = await acquisitionStatus(sid).catch(() => null)
       if (version !== expectedVersion || sid !== sessionId) return
@@ -270,7 +286,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     const state = await request
     if (sessionId !== sid || epoch !== version) return
     isDetecting.value = state.detecting
-    result.value = null
+    clearResult()
     records.value = []
     status.value = 'warming'
   }
@@ -284,7 +300,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     const state = await request
     if (sessionId !== sid || epoch !== version) return
     isDetecting.value = state.detecting
-    result.value = null
+    clearResult()
     alarms.clear()
     if (!error.value) status.value = 'idle'
     // 停止检测不停止回放或实时采集。
@@ -307,7 +323,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     try {
       const packet = await request
       if (epoch !== version) return
-      result.value = null
+      clearResult()
       records.value = []
       actualFrameRate.value = 0
       measuredStart = 0
@@ -332,6 +348,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
         const health = await acquisitionStatus(sid)
         if (cancelled || sessionId !== sid || error.value) return
         if (signedIn() && isDetecting.value && health.detecting) alarms.notify(sid, health.alarm_id)
+        if (health.offline) lastConfirmed.value = undefined
         acquisition.value = health
         failures = 0
         if (health.failed) {failStream('实时采集失败，请重新连接采集源'); return}
@@ -347,7 +364,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
   onBeforeUnmount(invalidate)
   return {
     alarm: alarms.alarm, pendingAlarms: alarms.pending, selectAlarm: alarms.select, acknowledgeAlarm: alarms.acknowledge,
-    currentSession: () => sessionId, status, result, acquisition, error, openIssue, records, frameGeometry, renderedFrame, sourceFrameRate,
+    currentSession: () => sessionId, status, result, lastConfirmed, acquisition, error, openIssue, records, frameGeometry, renderedFrame, sourceFrameRate,
     currentTime, duration, isLive, sourceKind, videoWidth, videoHeight,
     actualFrameRate, isPlaying, hasSession, isDetecting, retryDetection,
     open, seek, play, pause, startDetection, stopDetection, suspendDisplay, invalidate,

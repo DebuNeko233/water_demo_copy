@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { monitorScores, scoreLabels, rawHitLabel, isSideCheck, sideLabel } from './utils/region-features'
-import { PENDING_VERDICT, verdictLabel } from './utils/verdict-label'
+import { pendingVerdict, verdictLabel, WAITING_VERDICT } from './utils/verdict-label'
 import WaveAlarmDialog from './components/WaveAlarmDialog.vue'
 import WaveScope from './components/WaveScope.vue'
 import WaveViewPad from './components/WaveViewPad.vue'
@@ -186,9 +186,17 @@ const state=computed(()=>{
   if(status.value==='connecting')return '连接中'
   if(frozen.value)return '已冻结'
   if(status.value==='retrying')return '重试中'
-  if(filePreview.value)return '等待检测'
-  if(isDetecting.value && !result.value)return PENDING_VERDICT
-  return verdictLabel(result.value)
+  if(filePreview.value || (isDetecting.value && !result.value))return WAITING_VERDICT
+  return verdictLabel(result.value,d.lastConfirmed.value)
+})
+const abnormalTime=computed(()=>{
+  const r=result.value
+  if(offline.value)return '—'
+  if(r && pendingVerdict(r) && d.lastConfirmed.value){
+    const {duration}=d.lastConfirmed.value
+    return duration==null?'—':fmt(duration,2)
+  }
+  return r?.raw_check?.inferred_blocks?'—':fmt(r?.abnormal_run_s,2)
 })
 const rawLabel=computed(()=>{
   const c=result.value?.raw_check
@@ -210,11 +218,12 @@ const rawLabel=computed(()=>{
 })
 const reason=computed(()=>{
   const r=result.value
-  if(offline.value||error.value||status.value==='connecting'||state.value===PENDING_VERDICT)return ''
+  if(offline.value||error.value||status.value==='connecting')return ''
   if(frozen.value)return '画面已冻结，后台检测继续'
   if(status.value==='retrying')return '正在恢复实时画面'
   if(filePreview.value)return canOpenWaveform(true)?'':'请先完成区域标定'
-  if(!r) return profile.value?.layout||autoOnStart.value?'等待检测':''
+  if(!r) return !isDetecting.value && (profile.value?.layout||autoOnStart.value)?WAITING_VERDICT:''
+  if(pendingVerdict(r))return ''
   const parts=[]
   if(r.reason==='ACQUISITION_WAITING') return '等待新的采集块'
   if(r.reason==='ACQUISITION_GAP') return '采样中断，已重置连续计时'
@@ -871,7 +880,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
       <div class="right-column wave-right">
         <section class="panel wave-verdict">
           <div><div class="data-label">检测结果</div><div class="status-unavailable" :class="{'status-good':state==='波形正常','status-bad':state==='波形异常','status-error':status==='error'||offline}">{{state}}</div></div>
-          <div><div class="data-label">异常持续时间</div><strong>{{offline||result?.raw_check?.inferred_blocks?'—':fmt(result?.abnormal_run_s,2)}}</strong></div>
+          <div><div class="data-label">异常持续时间</div><strong>{{abnormalTime}}</strong></div>
           <p v-if="state!=='波形正常' && state!=='波形异常' && reason" class="status-description" role="status">{{reason}}</p>
         </section>
         <section class="panel wave-metrics">
@@ -888,7 +897,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
           </template>
           <div v-if="isAdmin && acquisition?.dropped" class="algorithm-note">丢块 {{acquisition.dropped}} / {{acquisition.received_blocks}}</div>
           <SignalDiagnostics v-if="isAdmin && (result?.signal || result?.raw_check || acquisition || observing.length || observationHits.length)"
-            :crossing-alarm="state==='波形异常' && result?.raw_check?.mode==='decide' && result.raw_check.hit===true && result.raw_check.multi_hit===true"
+            :crossing-alarm="state==='波形异常' && result?.status==='NG' && result.raw_check?.mode==='decide' && result.raw_check.hit===true && result.raw_check.multi_hit===true"
             :signal="showTrace?result?.signal:undefined" :source="source.kind" :collector="result?.continuity_unverified" :hits="observationHits">
             <template v-if="result?.raw_check">
               <div v-if="rawLabel">原始波形 · {{rawLabel}}</div>

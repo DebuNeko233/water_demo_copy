@@ -48,6 +48,7 @@ export interface SampleRule {
   extra: [ThresholdKey,string][]
 }
 interface SampleWindow {
+  abnormal_run_s?: number
   checks?: Record<string,{mode:AlgorithmMode;title:string;level:number;hit:boolean}>
   cross_levels?: [number,number]
   core_sections?: [number,number,number]
