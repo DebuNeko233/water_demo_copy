@@ -1085,8 +1085,8 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
 .wave-calibration-body{display:flex;align-items:center;justify-content:center;min-height:120px;padding:10px 16px;background:#040c13;overflow:auto}
 .wave-calibration-frame{position:relative;flex:none}
 .video-stage{container-type:size}
-.fit-preview{container-type:size;height:min(44vh,384px);display:grid;grid-template-columns:100%;place-items:center;background:#071824;border-radius:6px;overflow:hidden}
-.scope-fit{width:min(100%,133.33333cqh);aspect-ratio:4/3}
+.fit-preview{container-type:size;height:min(30vh,260px);display:grid;grid-template-columns:100%;place-items:center;background:#071824;border-radius:6px;overflow:hidden}
+.scope-fit{width:100cqw;height:100cqh}
 .wave-empty{padding:40px;color:#9ab5c9}
 .wave-calibration-tools{padding:10px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .wave-calibration-tools input{flex:1;min-width:100px}

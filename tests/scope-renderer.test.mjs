@@ -500,50 +500,52 @@ test('retain an isolated fragment crossing a continuous line but remove a tangen
   }
 })
 
-test('only two distinct overflowing windows expand one edge, without automatic shrink',()=>{
+const baseBounds=[-3,3,-.2,2.2], normalRange=[-2,2,0,2]
+function show(scope,end,full,stable=full,count=300,options={}){
+  scope.update({format:'xy-f32le-link-v1',bounds:baseBounds,viewport:{span:1,auto:true},
+    begin:end-1,end,batches:count?[{stop:end,paths:[],ranges:[[...full,...stable,count]]}]:[],...options})
+  return scope.viewBounds
+}
+
+test('导入和实时首帧取景一致，小幅波动不重绘，孤立尖峰同帧完整显示',()=>{
   const scope=new Scope({getContext(){}})
-  const base=[-3,3,-.2,2.2], normal=[-2,2,0,2], high=[-2,2,0,3], flat=[-5,5,0,.02]
-  function show(end,stable,full=stable,reset=false,auto=true){
-    scope.update({format:'xy-f32le-link-v1',bounds:base,viewport:{span:1,auto},
-      begin:end-1,end,reset,batches:[{stop:end,paths:[],ranges:[[...full,...stable,300]]}]})
-    return scope.viewBounds
-  }
-  assert.deepEqual(show(1,normal,high),base)
-  assert.deepEqual(show(2,normal,high),base)
-  assert.deepEqual(show(3,high),base)
-  assert.deepEqual(show(3.2,normal),base)
-  assert.deepEqual(show(4,flat),base)
-  assert.deepEqual(show(5,flat),base)
+  const first=show(scope,1,normalRange)
+  assert.deepEqual(first,[-2.04,2.04,-.14,2.14])
+  assert.equal(show(scope,1.1,[-2.01,2.01,-.03,2.02]),first)
+  const expanded=show(scope,1.2,[-2,2,0,5],normalRange)
+  assert.deepEqual(expanded.slice(0,3),first.slice(0,3))
+  assert.ok(expanded[3]>5)
+  assert.equal(show(scope,2,normalRange),expanded)
+  assert.equal(show(scope,3,normalRange),expanded)
+  assert.deepEqual(show(scope,4,normalRange),first)
+  assert.deepEqual(show(scope,5,normalRange,normalRange,300,{reset:true}),first)
+})
+
+test('只剩基线或空窗保持视野，稀疏点只扩展，跳转时丢弃旧窗',()=>{
+  const scope=new Scope({getContext(){}})
+  const first=show(scope,1,normalRange)
+  for(let i=2;i<=5;i++)assert.equal(show(scope,i,[-2,2,0,.02]),first)
   assert.equal(scope.fitView(),false)
-  assert.deepEqual(show(6,high),base)
-  assert.deepEqual(show(7,high,high,true),base)
-  const expanded=[-3,3,-.2,3.3]
-  assert.deepEqual(show(8,high),expanded)
-  assert.deepEqual(show(9,normal),expanded)
-  assert.deepEqual(show(10,normal),expanded)
-  assert.ok(scope.fitView())
-  assert.deepEqual(scope.viewBounds,[-2.4,2.4,-.2,2.2])
-  show(11,high,high,false,false)
-  assert.deepEqual(show(12,high,high,false,false),[-2.4,2.4,-.2,2.2])
-  assert.ok(scope.fitView())
-  assert.deepEqual(scope.viewBounds,[-2.4,2.4,-.30000000000000004,3.3])
+  assert.equal(show(scope,6,null,null,0),first)
+  const out=show(scope,7,[7,7,3,3],undefined,1)
+  assert.ok(out[1]>7 && out[3]>3)
+  assert.equal(scope.fitView(),false)
+  assert.deepEqual(show(scope,7.2,normalRange,undefined,300,{reset:true}),first)
 })
 
-test('暂停的导入首帧只扩展稳定越界的边，关闭自动扩展时保留原范围',()=>{
-  const base=[-3,3,-.2,2.2]
-  for(const auto of [false,true]){
-    const scope=new Scope({getContext(){}})
-    const frame={format:'xy-f32le-link-v1',bounds:base,viewport:{auto,span:1,initialPreview:true},
-      begin:0,end:.5,reset:true,batches:[{stop:.5,paths:[],ranges:[[-9,2,0,3,-2,2,0,3,300]]}]}
-    scope.update(frame)
-    const expected=auto?[-3,3,-.2,3.3]:base
-    assert.deepEqual(scope.viewBounds,expected)
-    scope.update({...frame,viewport:{auto,span:1}})
-    assert.deepEqual(scope.viewBounds,expected)
-  }
+test('多批次共用完整包络，手动取景也不能裁掉未过期的点',()=>{
+  const scope=new Scope({getContext(){}})
+  const peak=[-9,2,0,3]
+  show(scope,1,peak,normalRange)
+  show(scope,1.25,normalRange)
+  assert.ok(scope.fitView())
+  assert.ok(scope.viewBounds[0]<-9 && scope.viewBounds[3]>3)
+  show(scope,2,normalRange)
+  assert.ok(scope.fitView())
+  assert.deepEqual(scope.viewBounds,[-2.04,2.04,-.14,2.14])
 })
 
-test('manual fit restores gated offscreen points in a paused frame, without mutating packets',()=>{
+test('关闭自动取景仍容纳全部点，暂停时可主动缩放且不改原始电压',()=>{
   globalThis.window={devicePixelRatio:1}
   const ctx={createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),putImageData(){}}
   const scope=new Scope({getBoundingClientRect:()=>({width:150,height:80}),getContext:()=>ctx})
@@ -552,8 +554,10 @@ test('manual fit restores gated offscreen points in a paused frame, without muta
     begin:0,end:1,reset:true,batches:[{stop:1,paths:[path([2,2,3,3],[0,0])],
     ranges:[[2,3,2,3,2,3,2,3,100]]}]}
   scope.update(data)
-  assert.ok(!scope.sum.some(Boolean))
+  assert.ok(scope.sum.some(Boolean))
+  assert.ok(scope.viewBounds[0]===-1 && scope.viewBounds[1]>3)
   assert.ok(scope.fitView())
+  assert.ok(scope.viewBounds[0]>1 && scope.viewBounds[1]>3)
   assert.ok(scope.sum.some(Boolean))
   assert.deepEqual(data.bounds,[-1,1,0,1])
   scope.update({...data,begin:1,end:2,reset:false,batches:[]})

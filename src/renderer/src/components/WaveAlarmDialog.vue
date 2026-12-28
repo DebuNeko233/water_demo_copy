@@ -94,7 +94,7 @@ strong.multiple{font-size:20px}
 span{background:#562b36;color:#ff8c8d;padding:4px 10px;font-size:14px;border-radius:5px;font-weight:600}
 .stamp,p{font-size:14px;color:#aac5db;margin:6px 0 14px}
 time{margin-left:10px;font-variant-numeric:tabular-nums}
-.alarm-wave{width:100%;aspect-ratio:4/3;border:1px solid #2e4d62;border-radius:6px;overflow:hidden;background:#071721}
+.alarm-wave{width:100%;aspect-ratio:1.84;border:1px solid #2e4d62;border-radius:6px;overflow:hidden;background:#071721}
 footer{padding:14px 0 17px;justify-content:flex-end}
 footer button{font-size:15px;width:112px}
 </style>

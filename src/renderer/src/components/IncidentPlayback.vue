@@ -100,7 +100,7 @@ onBeforeUnmount(()=>{closed=true;clearTimeout(timer);pause()})
 
 <style scoped>
 .screen{width:100%;min-height:155px;flex:1;border:1px solid var(--line);background:#071824;border-radius:9px;overflow:hidden;position:relative;container-type:size;display:grid;place-items:center}
-.screen>.wave-scope{width:min(100cqw,133.33333cqh);height:auto;aspect-ratio:4/3}
+.screen>.wave-scope{width:100cqw;height:100cqh}
 small{position:absolute;bottom:10px;right:12px;color:var(--hint)}
 .player{display:flex;align-items:center;gap:12px;font-size:13px;font-variant-numeric:tabular-nums;color:#cfe4f6}
 button,select{height:30px;color:inherit;background:#142c40;border:1px solid #31506a;border-radius:6px;font:inherit;cursor:pointer;padding:0 9px}

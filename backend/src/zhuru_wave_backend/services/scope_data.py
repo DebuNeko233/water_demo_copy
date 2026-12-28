@@ -80,11 +80,11 @@ def timed_path(x, y, visible, rate, *, start=0, previous=None, triggers=None,
 
 
 def _extent(x, y, valid):
-    """手动填满保留完整范围。自动扩展去掉每端孤点，统计在显示抽稀之前完成。"""
+    """抽稀前保留完整范围，含稀疏批次。稳健极值仅用于识别有效波形。"""
     n = int(valid.sum())
-    if n < 8:
+    if not n:
         return []
-    trim = max(1, n // 500)
+    trim = max(1, n // 500) if n >= 8 else 0
     full, stable = [], []
     for axis in (x, y):
         values = axis[valid]

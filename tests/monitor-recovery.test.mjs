@@ -88,7 +88,7 @@ test('导入成功显示首帧且保持暂停，开始检测才启动同一会�
   assert.equal(env.opens.length,1)
   assert.equal(env.opens[0].detecting,false)
   assert.equal(env.opens[0].start_time_s,0)
-  assert.equal(page.renderedFrame.value.viewport.initialPreview,true)
+  assert.deepEqual(page.renderedFrame.value.viewport,{auto:true,span:1})
   assert.equal(page.state.value,'等待检测')
   assert.equal(page.duration.value,19.8)
   assert.equal(page.currentTime.value,0)

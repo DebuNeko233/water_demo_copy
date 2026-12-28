@@ -288,7 +288,7 @@ input[type=checkbox]{margin:0;width:15px;height:15px}
 input[type=range]{width:100%;margin:0}
 .picture,main>.wave-scope{width:100%;min-height:155px;flex:1;border:1px solid var(--line);background:#071824;border-radius:9px;overflow:hidden}
 .picture{position:relative;container-type:size;display:grid;place-items:center}
-.picture>.wave-scope{width:min(100cqw,133.33333cqh);height:auto;aspect-ratio:4/3}
+.picture>.wave-scope{width:100cqw;height:100cqh}
 .picture small{position:absolute;bottom:10px;right:12px;color:var(--hint)}
 .tools,.readout{flex-wrap:wrap;gap:8px 16px;font-size:13px}
 .tools span{margin-left:auto}

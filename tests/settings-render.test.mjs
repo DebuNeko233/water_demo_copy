@@ -2,7 +2,7 @@ import test, { before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'vite'
 import vue from '@vitejs/plugin-vue'
-import { h, reactive, toRaw } from 'vue'
+import { h, nextTick, reactive, toRaw } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 
 let vite, Source, Detection, Diagnostics, defaults
@@ -305,6 +305,70 @@ test('clipped verdict exposes its scope without masking pending or abnormal wind
 const rules=[{key:'inner_cross',title:'内部波形交叉',group:'内部轮廓',default:'observe',extra:[['cross_share','交叉轨迹占比']]}]
 const sample=()=>({mode:'decide',inner_cross:1.5,cross_share:15,timeout_s:5,sections:[30,50,70],check_modes:{inner_cross:'observe'}})
 const settingsModule=name=>vite.ssrLoadModule('/src/renderer/src/components/settings/'+name)
+
+test('display settings keep the live preview and offer four bounded framing sliders', async ()=>{
+  const Monitor=(await settingsModule('MonitorSettings.vue')).default
+  const html=await renderToString(h({...Monitor,setup(props,ctx){
+    const state=Monitor.setup(props,ctx)
+    state.navigate('display')
+    return state
+  }},{source:defaults,sourceLabel:'SCAN/BEAM',profile:{settings:{}},file:null,info:null,previewError:'',
+    preset:false,token:'test',liveSession:true,message:'',busy:false},{display:()=>h('canvas')}))
+  assert.match(html,/分段平滑拟合.*<canvas.*显示调整.*恢复默认/s)
+  assert.doesNotMatch(html,/尚未保存|保存将关闭当前采集会话/)
+  const sliders=html.match(/<input[^>]*type="range"[^>]*>/g)
+  assert.equal(sliders.length,4)
+  for(const [index,label,min,max,step,value] of [
+    [0,'波形宽高比',1.2,3,.01,2.12],[1,'画面缩放',60,100,1,100],
+    [2,'水平位置',-100,100,1,0],[3,'垂直位置',-100,100,1,0],
+  ]) {
+    for(const [attr,expected] of Object.entries({'aria-label':label,min,max,step,value}))
+      assert.ok(sliders[index].includes(attr+'="'+expected+'"'),sliders[index])
+  }
+})
+
+test('offsets keep both the voltage plane content and oversized annotations in view', async ()=>{
+  const {frameAxis}=await vite.ssrLoadModule('/src/renderer/src/services/scope-framing.ts')
+  for(const [start,end] of [[.025,.975],[-.08,1.12],[.02,1.3],[-.15,.99]]){
+    for(const size of [.6,1]){
+      let previous=-Infinity
+      for(const offset of [-100,-75,0,50,100]){
+        const {span,position,translate}=frameAxis(start,end,offset)
+        const length=size/span
+        const origin=(position+translate*length)/100
+        assert.ok(origin+start*length>=-1e-8 && origin+end*length<=1+1e-8)
+        assert.ok(origin>=previous-1e-8)
+        previous=origin
+      }
+    }
+  }
+  assert.equal(frameAxis(.025,.99,0).translate,-50)
+})
+
+test('framing preferences validate each value, persist changes and reset together', async ()=>{
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'localStorage')
+  let saved=JSON.stringify({ratio:1.957,size:101,x:'7',y:-28,other:2})
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
+    getItem:()=>saved, setItem:(_,value)=>{saved=value}
+  }})
+  try {
+    const path='/src/renderer/src/services/scope-framing.ts'
+    const {scopeFraming,resetScopeFraming}=await vite.ssrLoadModule(path+'?storage-check')
+    assert.deepEqual(scopeFraming,{ratio:1.96,size:100,x:0,y:-28})
+    Object.assign(scopeFraming,{ratio:3,size:60,x:-100,y:100})
+    await nextTick()
+    assert.deepEqual(JSON.parse(saved),{ratio:3,size:60,x:-100,y:100})
+    resetScopeFraming()
+    await nextTick()
+    assert.deepEqual(JSON.parse(saved),{ratio:2.12,size:100,x:0,y:0})
+    saved='{'
+    const malformed=await vite.ssrLoadModule(path+'?malformed')
+    assert.deepEqual(malformed.scopeFraming,{ratio:2.12,size:100,x:0,y:0})
+  } finally {
+    if(previous) Object.defineProperty(globalThis,'localStorage',previous)
+    else delete globalThis.localStorage
+  }
+})
 
 test('detection opens on raw thresholds and sections, without item switches', async ()=>{
   const {sectionPresets,detectorProblem}=await settingsModule('validation.ts')

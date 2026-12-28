@@ -337,3 +337,16 @@ def test_gated_display_extent_before_thinning_does_not_recalibrate_detector(size
     assert packet['batches'][0]['ranges'] == [[0, 10, 0, 12, 0, 4, 0, 3, 9999]]
     assert len(unpack(packet['batches'][0]['paths'][0])[0]) == size
     assert source.beam_max == 2.2 and values[-1, 0] == 99
+
+
+@pytest.mark.parametrize('count', [1, 2, 7])
+def test_sparse_live_batch_preserves_all_gated_extremes(count):
+    source = VideoSourceSettings(kind='hantek', ttlb_channel='X2')
+    pipe = SimpleNamespace(rate=1250000, columns=(0, 1), ttl=2)
+    values = np.array([[5, -2, 0]] * count + [[99, 99, .2]], dtype=float)
+    chunk = SimpleNamespace(received=1., start=0, samples=values)
+    cap = SimpleNamespace(previous=chunk, quality='', pipeline=pipe, source=source)
+    view = DisplayWindow()
+    view.ingest(cap)
+    packet = view.live(cap, 1.01)
+    assert packet['batches'][0]['ranges'] == [[5, 5, -2, -2, 5, 5, -2, -2, count]]

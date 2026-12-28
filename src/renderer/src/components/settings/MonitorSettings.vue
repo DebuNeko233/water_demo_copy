@@ -4,6 +4,7 @@ import type { VideoSourceSettings, RecordingInfo, SourceGroup, SourceProfiles } 
 import type { WaveProfile } from '../../services/waveform-video'
 import { sourceProblem, sourceForSave, detectorProblem, sourceGroup, switchSourceDraft } from './validation'
 import SplineControls from '../SplineControls.vue'
+import DisplayControls from './DisplayControls.vue'
 import StorageSettings from './StorageSettings.vue'
 import AccountSettings from './AccountSettings.vue'
 import './settings.css'
@@ -133,6 +134,7 @@ onBeforeUnmount(()=>dialog.value?.close())
             <h3>SCAN / BEAM</h3>
             <SplineControls/>
             <slot name="display"/>
+            <DisplayControls/>
           </section>
           <StorageSettings v-if="page==='storage'" :token="token"/>
           <AccountSettings v-if="page==='access'" :token="token"/>

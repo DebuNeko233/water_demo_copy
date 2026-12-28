@@ -1,9 +1,12 @@
-// 只保存电压极值，缩放与标定、采集量程和判定状态独立。
-function envelope(parts, after, minHeight) {
+// 只保存电压极值，取景与标定、采集量程和判定状态独立。
+const PAD_X = .01, PAD_Y = .07
+// 投影在画布两侧留 3.75%，上下留 5%。设置中的宽高比指绿色轨迹本身。
+export const planeRatioFactor = (.9 / (1 + 2*PAD_Y)) / (.925 / (1 + 2*PAD_X))
+
+function envelope(parts, minHeight) {
   const full=[Infinity,-Infinity,Infinity,-Infinity], stable=full.slice()
   let count=0
-  for(const {stop,ranges} of parts){
-    if(stop<=after)continue
+  for(const {ranges} of parts){
     for(const row of ranges){
       count+=row[8]
       for(let i=0;i<4;i++){
@@ -13,14 +16,16 @@ function envelope(parts, after, minHeight) {
       }
     }
   }
-  // 换片时 SCAN 仍可能满幅，必须确认 BEAM 也有足够起伏。
-  if(count<32 || stable[1]-stable[0]<.01 || stable[3]-stable[2]<minHeight)return
-  return {full,stable}
+  if(!count)return
+  // 换片时 SCAN 仍可能满幅。稀疏或基线窗只能扩展，不能放大噪声。
+  const active=count>=32 && stable[1]-stable[0]>=.01 && stable[3]-stable[2]>=minHeight
+  return {full,stable,active}
 }
 
 function padded(bounds,i) {
   const axis=i&~1
-  return bounds[i]+(i%2 ? .1 : -.1)*(bounds[axis+1]-bounds[axis])
+  const pad=axis===0 ? PAD_X : PAD_Y
+  return bounds[i]+(i%2 ? 1 : -1)*pad*Math.max(.01,bounds[axis+1]-bounds[axis])
 }
 
 export class ScopeViewport {
@@ -33,7 +38,7 @@ export class ScopeViewport {
     this.end=view?.end
     this.parts=[]
   }
-  update({begin,end,reset,batches,viewport:{auto,span,initialPreview}}){
+  update({begin,end,reset,batches,viewport:{auto,span}}){
     if(reset || this.checked==null || end<this.end || end-this.end>2*span){
       this.parts=[]
       this.checked=begin
@@ -41,37 +46,41 @@ export class ScopeViewport {
     }
     this.end=end
     this.parts=this.parts.filter(b=>b.stop>begin)
-    for(const {stop,ranges} of batches)if(ranges?.length && stop>begin)this.parts.push({stop,ranges})
-    if(!auto || (!initialPreview && end-this.checked<span-1e-8))return this.bounds
-    // 两次判断不能重复使用同一批采样。跳转、空窗、基线窗均中断确认。
-    const sample=envelope(this.parts,this.checked,this.minHeight)
-    this.checked=end
+    for(const {stop,ranges} of batches)if(ranges?.length && stop>=begin)this.parts.push({stop,ranges})
+    const sample=envelope(this.parts,this.minHeight)
     if(!sample){
-      this.previous=null
+      this.checked=end
       return this.bounds
     }
-    const {stable}=sample
-    this.minHeight=Math.max(.05,.08*(stable[3]-stable[2]))
-    // 暂停的文件首帧只扩展越界一侧。播放和采集仍要求两个独立窗口确认。
-    const previous=initialPreview ? stable : this.previous
-    if(previous){
-      const next=this.bounds.map((limit,i)=>{
-        const dir=i%2?1:-1
-        const eps=1e-6*Math.max(1,Math.abs(limit))
-        if((stable[i]-limit)*dir<=eps || (previous[i]-limit)*dir<=eps)return limit
-        return (i%2?Math.max:Math.min)(padded(stable,i),padded(previous,i))
-      })
-      if(next.some((v,i)=>v!==this.bounds[i]))this.bounds=next
+    const {full,active}=sample
+    if(auto && active && !this.previous){
+      this.fit(sample)
+      return this.bounds
     }
-    this.previous=stable
+
+    // 先兜住当前窗的所有有效点，包括孤立尖峰。关闭自动取景时保留设定范围作下限。
+    const next=this.bounds.map((limit,i)=>{
+      if(i%2 ? full[i]<=limit : full[i]>=limit)return limit
+      return padded(full,i)
+    })
+    if(next.some((v,i)=>v!==this.bounds[i])){
+      this.bounds=next
+      this.checked=end
+    }else{
+      // 仅在大幅缩小持续两个窗口后收回余量。换片、空窗及小幅波动都不追踪。
+      const smaller=auto && active && [0,2].some(i=>
+        padded(full,i+1)-padded(full,i)<.75*(next[i+1]-next[i]))
+      if(!smaller)this.checked=end
+      else if(end-this.checked>=2*span)this.fit(sample)
+    }
     return this.bounds
   }
-  fit(){
-    const sample=envelope(this.parts,-Infinity,this.minHeight)
-    if(!sample)return false
+  fit(sample=envelope(this.parts,this.minHeight)){
+    if(!sample?.active)return false
     this.bounds=sample.full.map((_,i)=>padded(sample.full,i))
+    this.minHeight=Math.max(.05,.08*(sample.stable[3]-sample.stable[2]))
     this.checked=this.end
-    this.previous=null
+    this.previous=sample.stable
     return true
   }
 }
