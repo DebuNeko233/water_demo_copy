@@ -26,3 +26,5 @@ export interface ActiveGeometry {
   active_center_x?: number | null
 }
 export function activeLayout(layout:WaveLayout|null|undefined, geometry?:ActiveGeometry):WaveLayout|null|undefined
+export function reprojectCalibration(layout:WaveLayout, before:number[], after:number[], anchor:[number,number]|null):
+  {layout:WaveLayout;anchor:[number,number]|null}

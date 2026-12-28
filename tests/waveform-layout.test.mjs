@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { REGION_COLORS, REGION_FILL_OPACITY } from '../src/renderer/src/utils/waveform-colors.mjs'
-import { activeLayout, defaultLayout, rectangles, validateLayout, dragLayout, withBaseline } from '../src/renderer/src/utils/waveform-layout.mjs'
+import { activeLayout, reprojectCalibration, defaultLayout, rectangles, validateLayout, dragLayout, withBaseline } from '../src/renderer/src/utils/waveform-layout.mjs'
 
 test('six linked rectangles share edges and mirror',()=>{
   const l=defaultLayout(1920,1080)
@@ -122,4 +122,21 @@ test('top strip and all four side boxes share a moving boundary, even with legac
       assert.deepEqual(current.baseline,saved.baseline)
     }
   }
+})
+
+test('expanding calibration bounds keeps all seven regions on their voltage coordinates',()=>{
+  const before=defaultLayout(640,480)
+  const {layout,anchor}=reprojectCalibration(before,[-3,3,0,2],[-6,6,0,4],[80,400])
+  assert.ok(validateLayout(layout))
+  assert.deepEqual(anchor,[268,428])
+  assert.equal(layout.center_x,320)
+  assert.equal(layout.outer_half_width,131)
+  assert.equal(layout.baseline.y,422)
+  assert.equal(layout.split_y,282)
+  const r=rectangles(layout)
+  for(const side of r.slice(0,4))assert.equal(side.y,r[4].y+r[4].height)
+  assert.deepEqual(before,defaultLayout(640,480))
+  const wide=reprojectCalibration(before,[-3,3,-.2,2.2],[-3,300,-.2,300],[80,400])
+  assert.ok(validateLayout(wide.layout))
+  assert.equal(wide.anchor,null)
 })

@@ -103,3 +103,26 @@ export function activeLayout(layout, geometry) {
   const current={...layout,top_y,split_y,bottom_y,center_x:geometry.active_center_x??layout.center_x}
   return validateLayout(current) ? current : layout
 }
+
+// 扩大标定视野时，把原框按电压位置移入新坐标。侧框和顶框仍共用同一个分界。
+export function reprojectCalibration(layout, before, after, anchor) {
+  const [l,r,b,t]=before, [x0,x1,y0,y1]=after
+  const sx=(r-l)/(x1-x0), sy=(t-b)/(y1-y0)
+  const {width:w,height:h}=layout
+  const x=v=>Math.round(v*sx+w*(.0375*(1-sx)+.925*(l-x0)/(x1-x0)))
+  const y=v=>Math.round(v*sy+h*(.95*(1-sy)-.9*(b-y0)/(y1-y0)))
+  const center=clamp(x(layout.center_x),16,w-16)
+  const outer=clamp(layout.outer_half_width*sx,16,Math.min(center,w-center))
+  const split=clamp(y(layout.split_y),8,h-8)
+  const next={...layout,center_x:center,outer_half_width:outer,
+    inner_half_width:clamp(layout.inner_half_width*sx,8,outer-8),
+    top_half_width:clamp(layout.top_half_width*sx,8,outer),
+    top_y:clamp(y(layout.top_y),0,split-8),split_y:split,bottom_y:clamp(y(layout.bottom_y),split+8,h)}
+  const roi=layout.baseline
+  if(roi){
+    const left=clamp(x(roi.x),0,w-16), top=clamp(y(roi.y),0,h-8)
+    next.baseline={x:left,y:top,width:clamp(roi.width*sx,16,w-left),height:clamp(roi.height*sy,8,h-top)}
+  }
+  const heights=anchor?.map(y)
+  return {layout:next,anchor:heights && heights[1]-heights[0]>=24 ? heights : null}
+}

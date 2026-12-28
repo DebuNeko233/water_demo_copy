@@ -204,6 +204,7 @@ V5 默认由 `settings.raw_check.mode = "decide"` 决定总状态和异常事件
 
 - 原始主判定且 `track_points=true` 时，`POST /api/waveform/open` 的 `detecting=true` 允许没有已保存的布局。直接打开检测和 `POST /api/video/detection/start` 从停止转入检测都会请求一次会话内标定。等待首个可靠定位期间，无已保存框时 `active_layout` 可缺省，分区指标为空。原始判定照常推进。就绪后直接从 `active_layout` 取七区，无须另存配置。重复 start、seek 和断流恢复不重新定框。仅预览、固定框及七区主判定仍要求已保存布局。
 
+- POST `/api/video/snapshot` 首次只需传 `admin_token` 和 `time_s`。刷新可带上次快照的 `previous_bounds`，例如 `[-3,3,-0.2,2.2]`，顺序为 SCAN 最小值、最大值和 BEAM 最小值、最大值。响应中的 `original_bounds` 对应保存的布局，`display.bounds` 对应该次快照及自动标定建议。两者不一致时编辑器按电压位置换算已有布局。保存时将扩展后的范围随布局写入 `profile.calibration_bounds`，缺省或 null 时沿用来源的初始范围。每轴必须为递增的有限数值对，端点在 ±1000000 内。
 - POST `/api/video/snapshot` 返回 `auto_calibration`。原始波形主判定直接从同步电压点生成 `layout`、`height_anchor`，定位失败时建议为 null。`tracked_layout` 是顶框与侧框高度联动的当帧布局，仅用于显示。标定编辑使用已保存布局或显式请求的完整建议。读取不会修改配置。
 - POST `/api/waveform/profile/save` 保留高度和中心锚点，并以 `settings.width_anchor` 记录外框、主体、顶部的原始半宽。为兼容历史配置保留这些字段，运行时保持标定的中心和宽度。原始主判定下 `settings.track_points` 缺省为 true，无锚点时让顶框中线对准顶端。重置为固定框并保存会关闭跟踪。旧七区主判定由 `height_anchor` 启用顶框跟随。
 - 预览和检测返回 `active_layout`，区域 5、6 的纵向范围是 `[top_y, split_y)`，区域 1–4 的纵向范围是 `[split_y, bottom_y)`。两者共用分界线，分界行只计入区域 1–4。旧结果中的 `side_top_y` 不再使用。旧字段 `active_rows` 和 `active_center_x` 继续保留。`tracked_bounds` 表示测得的顶端与基线行。仅基线或定位失败时可沿用上次布局，此时测量值为 null。两种模式均固定区域 7，原始算法的基线判据独立于跟踪结果。

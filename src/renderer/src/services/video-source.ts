@@ -99,6 +99,7 @@ export interface AutoCalibration {
 }
 
 export interface WaveformSnapshot {
+  original_bounds: XYDisplay['bounds']
   auto_calibration: AutoCalibration | null
   width: number
   height: number
@@ -107,8 +108,8 @@ export interface WaveformSnapshot {
   duration_s: number
 }
 
-export function waveformSnapshot(adminToken: string, timeS = 0): Promise<WaveformSnapshot> {
+export function waveformSnapshot(adminToken: string, timeS = 0, previous?:XYDisplay['bounds']): Promise<WaveformSnapshot> {
   return window.desktop.backend.request('POST', '/api/video/snapshot', {
-    admin_token: adminToken, time_s: timeS,
+    admin_token: adminToken, time_s: timeS, previous_bounds: previous,
   })
 }

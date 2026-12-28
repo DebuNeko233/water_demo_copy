@@ -1,4 +1,5 @@
 """实时波形只向后取窗，NORMAL 独立触发不互相拼接。"""
+from collections import deque
 import time
 
 import numpy as np
@@ -56,6 +57,8 @@ class LiveWaveCapture:
         self.trace_failed = False
         self.fps = max(30., 1/source.raw_window_s)
         self.previous = self.pipeline = self.summary = None
+        # 仅留只读引用，标定按钮按需构图，采集线程不拼接波形。
+        self.calibration_chunks = deque(maxlen=128)
         self.gaps = 0
         self.started = time.monotonic()
         self.last_stats = self.reader.stats()
@@ -112,9 +115,15 @@ class LiveWaveCapture:
         self.quality = ''
         if gap or chunk is None:
             self.window.samples = self.trace_cache = None
+            self.calibration_chunks.clear()
         if chunk is None:
             self.quality = 'ACQUISITION_OFFLINE' if stats['offline'] else 'ACQUISITION_WAITING'
             return
+        if self.reader.hardware:
+            cutoff = chunk.received - self.source.capture_window_ms / 1000
+            while self.calibration_chunks and self.calibration_chunks[0].received <= cutoff:
+                self.calibration_chunks.popleft()
+            self.calibration_chunks.append(chunk)
         now = time.monotonic()
         self.health.update(sequence=chunk.sequence, sample_rate=chunk.rate, host_ms=chunk.host_ms,
                            sample_start=chunk.start, received_ms=round((chunk.received-self.started)*1000, 2),

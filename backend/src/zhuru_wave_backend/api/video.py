@@ -2,7 +2,7 @@
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from zhuru_wave_backend.services.scope_data import snapshot_data
+from zhuru_wave_backend.services.calibration_view import Bounds, bounds_of, calibration_snapshot, projected_source
 from zhuru_wave_backend.services.wave_errors import InvalidFrame, SessionExpired
 from zhuru_wave_backend.services.user_access import AccessDenied
 from zhuru_wave_backend.services.video_stream import (
@@ -78,6 +78,7 @@ class VideoSourceConfigInput(VideoSourceAdminInput):
 
 
 class VideoSnapshotInput(VideoSourceAdminInput):
+    previous_bounds: Bounds | None = None
     time_s: float = Field(default=0.0, ge=0.0, le=86400, allow_inf_nan=False)
 
 
@@ -138,8 +139,9 @@ def save_video_source(req: SaveVideoSourceInput, request: Request) -> dict:
         result = store.save(req.source, req.csv_text, req.csv_path, recording_part=req.recording_part,
                             manual_channels=req.manual_channels, keep_import=req.keep_import)
         # 换坐标、窗口、通道或输入类型后，旧熵值参考不再可比；七个框仍保留。
-        keys = ('kind', 'raw_window_s', 'scan_min', 'scan_max', 'beam_min', 'beam_max',
-                'scan_channel', 'beam_channel', 'ttlb_channel', 'raw_collector', 'demo_sample_rate',
+        axes = ('kind', 'scan_min', 'scan_max', 'beam_min', 'beam_max',
+                'scan_channel', 'beam_channel', 'ttlb_channel')
+        keys = (*axes, 'raw_window_s', 'raw_collector', 'demo_sample_rate',
                 'device_rate', 'device_block_size', 'device_ranges')
         invalidated = (before.kind in ('demo', 'csv', *LIVE_WAVES) or result.kind in ('demo', 'csv', *LIVE_WAVES)) and any(
             getattr(before, k) != getattr(result, k) for k in keys)
@@ -147,6 +149,8 @@ def save_video_source(req: SaveVideoSourceInput, request: Request) -> dict:
             from dataclasses import replace
             profile = request.app.state.waveform_profile.current()
             request.app.state.waveform_profile.save(profile.model_copy(update={
+                'calibration_bounds': (None if any(getattr(before, k) != getattr(result, k) for k in axes)
+                                       else profile.calibration_bounds),
                 'settings': replace(profile.settings, entropy_ranges=(), role_reference=())}))
         request.app.state.wave_stream.close()
         store.cleanup_previous(before.raw_id)
@@ -164,8 +168,9 @@ def waveform_snapshot(req: VideoSnapshotInput, request: Request) -> dict:
         source = request.app.state.video_source.current()
         duration_s = time_s = 0.
         profile = request.app.state.waveform_profile.current()
+        source = projected_source(source, profile.calibration_bounds)
         if source.kind in LIVE_WAVES:
-            proposal, display = request.app.state.wave_stream.snapshot_raw(source, profile)
+            proposal, display = request.app.state.wave_stream.snapshot_raw(source, profile, req.previous_bounds)
         else:
             cap = open_capture(source)
             try:
@@ -175,11 +180,10 @@ def waveform_snapshot(req: VideoSnapshotInput, request: Request) -> dict:
                 time_s = cap.index / cap.fps
                 if not cap.advance():
                     raise InvalidFrame('所选区间没有样点')
-                proposal = request.app.state.wave_stream.calibration(cap, profile)
-                display = snapshot_data(cap)
+                proposal, display = calibration_snapshot(cap, profile, req.previous_bounds)
             finally:
                 cap.release()
-        return dict(width=640, height=480, auto_calibration=proposal,
+        return dict(width=640, height=480, auto_calibration=proposal, original_bounds=bounds_of(source),
                     duration_s=duration_s, time_s=time_s, display=display)
     except AccessDenied as exc:
         raise HTTPException(exc.status_code, detail=exc.code) from exc

@@ -23,7 +23,7 @@ import ConfirmLogoutDialog from './components/ConfirmLogoutDialog.vue'
 import WaveformCalibrationOverlay from './components/WaveformCalibrationOverlay.vue'
 import { rawScenarios, type RawScenario } from './services/raw-signal'
 import { useWaveformVideoStream } from './composables/useWaveformVideoStream'
-import { activeLayout, defaultLayout, validateLayout, withBaseline, rectangles, type WaveLayout } from './utils/waveform-layout.mjs'
+import { activeLayout, reprojectCalibration, defaultLayout, validateLayout, withBaseline, rectangles, type WaveLayout } from './utils/waveform-layout.mjs'
 import { loadWaveProfile, loadWaveDefaults, saveWaveProfile, exportWaveArchive, importWaveArchive, type WaveProfile, type WaveSettings, type WaveDefaults } from './services/waveform-video'
 import { loadUserStatus, logoutAdministrator } from './services/user-management'
 import { publicVideoSource, adminVideoSource, adminSourceProfiles, type SourceProfiles, saveVideoSource, inspectRecording, type RecordingInfo, waveformSnapshot, DEFAULT_VIDEO_SOURCE, type VideoSourceSettings, type VideoSourceStatus, type AutoCalibration } from './services/video-source'
@@ -69,6 +69,7 @@ const logoutConfirmOpen=ref(false)
 const busy=ref(false), message=ref('')
 const modal=ref<'calibration'|'settings'|null>(null)
 const snapshot=shallowRef<XYDisplay>()
+let originalBounds: XYDisplay['bounds'] | undefined, draftBounds: XYDisplay['bounds'] | undefined
 const snapshotTime=ref(0), snapshotDuration=ref(0)
 const layout=ref<WaveLayout|null>(null)
 const suggestion=ref<AutoCalibration|null>(null)
@@ -412,6 +413,7 @@ function closeModal(resume=true){
     sourceProfiles.value=undefined
     message.value=''
   }
+  originalBounds=draftBounds=undefined
   snapshotVersion++;modal.value=null;draft.value=null;layout.value=null;snapshot.value=undefined
   followTop.value=false
   suggestion.value=null;heightAnchor.value=null;centerAnchor.value=null;widthAnchor.value=null
@@ -432,14 +434,20 @@ async function getSnapshot(){
   const v=++snapshotVersion
   busy.value=true;message.value=''
   try{
-    const s=await waveformSnapshot(token.value,snapshotTime.value)
+    const previous=draftBounds
+    const s=await waveformSnapshot(token.value,snapshotTime.value,previous)
     if(v!==snapshotVersion||modal.value!=='calibration')return
+    originalBounds=s.original_bounds
+    draftBounds=s.display.bounds
+    const from=previous??originalBounds
+    let restore=!!layout.value
     suggestion.value=s.auto_calibration
     snapshot.value=s.display
     snapshotTime.value=s.time_s;snapshotDuration.value=s.duration_s
     if(!layout.value||layout.value.width!==s.width||layout.value.height!==s.height){
       const l=profile.value?.layout
       if(l&&l.width===s.width&&l.height===s.height){
+        restore=true
         layout.value=withBaseline(copy(l))
         heightAnchor.value=copy(profile.value?.settings.height_anchor??null)
         centerAnchor.value=heightAnchor.value?(profile.value?.settings.center_anchor??l.center_x):null
@@ -452,9 +460,18 @@ async function getSnapshot(){
         useAutoLayout()
       }
     }
+    if(restore && layout.value && from && String(from)!==String(s.display.bounds)){
+      const mapped=reprojectCalibration(layout.value,from,s.display.bounds,heightAnchor.value)
+      layout.value=mapped.layout
+      heightAnchor.value=mapped.anchor
+      const l=mapped.layout
+      centerAnchor.value=mapped.anchor?l.center_x:null
+      widthAnchor.value=mapped.anchor&&widthAnchor.value?[l.outer_half_width,l.inner_half_width,l.top_half_width]:null
+    }
   }catch{
     if(v===snapshotVersion){
-      suggestion.value=null;snapshot.value=undefined
+      suggestion.value=null
+      snapshot.value=undefined
       message.value='无法读取标定画面，请检查数据来源'
     }
   }
@@ -483,7 +500,9 @@ function resetLayout(){
 async function applyCalibration(){
   if(!token.value||!profile.value||!layout.value||!validateLayout(layout.value)||busy.value)return
   const p=copy(profile.value)
-  if(!p.layout || JSON.stringify(rectangles(p.layout))!==JSON.stringify(rectangles(layout.value))
+  const expanded=!!snapshot.value && !!originalBounds && String(snapshot.value.bounds)!==String(originalBounds)
+  if(expanded)p.calibration_bounds=snapshot.value!.bounds
+  if(expanded || !p.layout || JSON.stringify(rectangles(p.layout))!==JSON.stringify(rectangles(layout.value))
       || JSON.stringify(p.layout.baseline)!==JSON.stringify(layout.value.baseline)
       || (p.settings.height_anchor&&(p.settings.center_anchor??p.layout.center_x)!==centerAnchor.value)
       || JSON.stringify(p.settings.height_anchor)!==JSON.stringify(heightAnchor.value)){

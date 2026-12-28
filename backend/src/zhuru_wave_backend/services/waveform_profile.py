@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from zhuru_wave_backend.core.config import data_directory
 from .waveform_detection import WaveLayout, WaveSettings
+from .calibration_view import Bounds
 from .waveform_algorithms import migrate_modes
 
 
@@ -19,6 +20,7 @@ class WaveProfile(BaseModel):
     model_config = ConfigDict(extra='forbid', frozen=True)
     version: Literal[5] = 5
     layout: WaveLayout | None = None
+    calibration_bounds: Bounds | None = None
     settings: WaveSettings = Field(default_factory=WaveSettings)
 
     @model_validator(mode='after')

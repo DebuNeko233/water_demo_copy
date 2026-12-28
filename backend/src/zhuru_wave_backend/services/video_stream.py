@@ -5,6 +5,7 @@ import math
 import threading
 import time
 from collections import deque
+from copy import copy
 from dataclasses import asdict, replace
 from uuid import uuid4
 
@@ -13,13 +14,14 @@ from pydantic import BaseModel, Field, FiniteFloat, model_validator
 from .incident_capture import IncidentCapture
 from .wave_alarm import WaveAlarms
 from .sample_check.stream import SampleStream
-from .waveform_alignment import active_geometry, align_trace, suggest_calibration
+from .waveform_alignment import active_geometry, align_trace
 from .point_tracking import PointTracker
 from .waveform_detection import WaveLayout, WaveSettings, WaveformDetector
 from .wave_errors import InvalidFrame, SessionExpired
 from .video_source import VideoSourceSettings, open_capture, LIVE_SOURCES, LIVE_WAVES
 from .live_wave_capture import LiveWaveCapture
-from .scope_data import DisplayWindow, snapshot_data
+from .scope_data import DisplayWindow
+from .calibration_view import calibration_snapshot
 
 
 class VideoDimensionsMismatch(InvalidFrame):
@@ -439,36 +441,40 @@ class PythonVideoStream:
                     self._live_event = None
                 self._live_cv.notify_all()
 
-    @staticmethod
-    def calibration(cap, profile):
-        if profile.settings.raw_check.mode == 'decide':
-            fit = cap.pipeline.points.fit(cap.source)
-            return fit.suggestion(profile) if fit else None
-        return suggest_calibration(cap.pipeline.trace)
-
-    def snapshot_raw(self, source: VideoSourceSettings, profile):
+    def snapshot_raw(self, source: VideoSourceSettings, profile, previous=None):
         with self._lock:
             if self._source_kind == source.kind and self._cap is not None:
                 if self._cap.previous is None or self._live_error:
                     raise InvalidFrame('没有可用实时采样')
-                return self.calibration(self._cap, profile), snapshot_data(self._cap)
-            cap = LiveWaveCapture(source)
-            try:
-                cap.trace_enabled = False
-                until = time.monotonic() + (9 if cap.reader.hardware else source.raw_window_s+2)
-                first = None
-                while time.monotonic() < until:
-                    cap.read()
-                    if cap.previous is not None and cap.quality in ('', 'ACQUISITION_CONTINUITY_UNVERIFIED'):
-                        if profile.settings.raw_check.mode == 'decide' and cap.reader.hardware:
-                            if first is None or cap.previous.received < first:
-                                first = cap.previous.received
-                            if cap.previous.received-first < source.raw_window_s and time.monotonic() < until-.5:
-                                continue
-                        return self.calibration(cap, profile), snapshot_data(cap)
-                raise InvalidFrame('实时标定等待采样超时')
-            finally:
-                cap.release()
+                if source.kind != 'hantek':
+                    return calibration_snapshot(self._cap, profile, previous)
+                # 锁内只复制触发块引用。拼接、投影和编码时采集与判定照常推进。
+                cap = copy(self._cap)
+                cap.window = copy(cap.window)
+                cap.calibration_chunks = tuple(cap.calibration_chunks)
+            else:
+                return self._snapshot_once(source, profile, previous)
+        return calibration_snapshot(cap, profile, previous)
+
+    @staticmethod
+    def _snapshot_once(source, profile, previous):
+        cap = LiveWaveCapture(source)
+        try:
+            cap.trace_enabled = False
+            until = time.monotonic() + (9 if cap.reader.hardware else source.raw_window_s+2)
+            first = None
+            while time.monotonic() < until:
+                cap.read()
+                if cap.previous is not None and cap.quality in ('', 'ACQUISITION_CONTINUITY_UNVERIFIED'):
+                    if cap.reader.hardware:
+                        if first is None or cap.previous.received < first:
+                            first = cap.previous.received
+                        if cap.previous.received-first < source.capture_window_ms / 1000 and time.monotonic() < until-.5:
+                            continue
+                    return calibration_snapshot(cap, profile, previous)
+            raise InvalidFrame('实时标定等待采样超时')
+        finally:
+            cap.release()
 
     def _point_geometry(self, summary, realtime, blocking):
         cfg = self._detector.settings

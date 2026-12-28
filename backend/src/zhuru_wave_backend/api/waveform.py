@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from zhuru_wave_backend.services.user_access import AccessDenied
+from zhuru_wave_backend.services.calibration_view import projected_source
 from zhuru_wave_backend.services.video_stream import (
     WaveVideoOpenInput, VideoDimensionsMismatch,
 )
@@ -58,8 +59,9 @@ def open_wave_video(req: WaveVideoOpenInput, request: Request):
             raise HTTPException(422, detail='请开发者先完成七区域标定')
         if req.detecting:
             request.state.action = '开启检测'
+        source = projected_source(request.app.state.video_source.current(), profile.calibration_bounds)
         return request.app.state.wave_stream.open(
-            req, request.app.state.video_source.current(), profile.layout, profile.settings, actor=request.state.actor)
+            req, source, profile.layout, profile.settings, actor=request.state.actor)
     except AccessDenied as exc:
         raise HTTPException(exc.status_code, detail=exc.code) from exc
     except VideoDimensionsMismatch as exc:
