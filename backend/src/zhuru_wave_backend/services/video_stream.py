@@ -147,19 +147,27 @@ class PythonVideoStream:
             self._close()
 
     def set_detection(self, session_id: str, enabled: bool, *, actor=None) -> dict:
-        """Toggle inference without seeking, pausing or closing the source."""
+        """切换判定。文件首帧仅供预览，检测要从同一帧开始。"""
         with self._live_cv:
             self._verify(session_id)
             if enabled and not self._detecting:
+                if self._detector.layout is None and not self._detector.settings.auto_calibrate:
+                    raise InvalidFrame('请开发者先完成波形标定')
+                # 预览已读过第 0 帧。重新送入首个采样区间，单帧录制也不能跳过。
+                if self._source_kind == 'csv' and self._next_index == 1:
+                    self._seek_capture(0)
+                else:
+                    self._history.clear()
+                    self._detector.reset()
+                    self._points = PointTracker()
+                    if self._sample_stream:
+                        self._sample_stream.reset()
                 if self._incidents:
                     self._incidents.actor = actor
-                self._history.clear()
-                self._detector.reset()
-                self._points = PointTracker()
                 self._calibration_pending = self._detector.settings.auto_calibrate
                 self._calibration_since = None
-                if self._sample_stream:
-                    self._sample_stream.reset()
+            if self._source_kind == 'csv':
+                self._cap.trace_enabled = enabled and 'multi_trace' in self._detector.plan.keys
             if self._detecting != enabled and self._source_kind in LIVE_WAVES:
                 self._live_served = self._live_serial
                 self._live_event = None
@@ -184,9 +192,11 @@ class PythonVideoStream:
              waveform_layout: WaveLayout | None = None,
              waveform_settings: WaveSettings | None = None, *, actor=None) -> dict:
         settings = source_settings or VideoSourceSettings()
-        if waveform_settings is None or (waveform_layout is None and not (
-                req.detecting and waveform_settings.auto_calibrate)):
-            raise InvalidFrame('请先完成波形标定')
+        # 开发者可以先看导入的原始波形。真正启动检测时仍须有标定或启用自动对框。
+        file_preview = settings.kind == 'csv' and not req.detecting
+        if waveform_settings is None or (waveform_layout is None and not file_preview
+                                         and not (req.detecting and waveform_settings.auto_calibrate)):
+            raise InvalidFrame('请开发者先完成波形标定')
         if settings.kind in LIVE_WAVES:
             if req.start_time_s:
                 raise InvalidFrame('实时采集只允许从当前时刻打开波形会话')
@@ -209,7 +219,7 @@ class PythonVideoStream:
             if waveform_layout and (height, width) != (waveform_layout.height, waveform_layout.width):
                 raise VideoDimensionsMismatch(width, height, waveform_layout)
             detector = WaveformDetector(waveform_layout, waveform_settings)
-            cap.trace_enabled = 'multi_trace' in detector.plan.keys
+            cap.trace_enabled = 'multi_trace' in detector.plan.keys and (req.detecting or settings.kind != 'csv')
             with self._lock:
                 self._close()
                 if self._incidents:
@@ -221,7 +231,8 @@ class PythonVideoStream:
                 if check.mode != 'off':
                     self._sample_stream = SampleStream(check)
                 self._detecting = req.detecting
-                self._calibration_pending = req.detecting and waveform_settings.auto_calibrate
+                self._calibration_pending = waveform_settings.auto_calibrate and (
+                    req.detecting or waveform_layout is None)
                 self._calibration_since = None
                 self._id = 'wave-' + uuid4().hex
                 self._width, self._height = width, height

@@ -529,6 +529,20 @@ test('only two distinct overflowing windows expand one edge, without automatic s
   assert.deepEqual(scope.viewBounds,[-2.4,2.4,-.30000000000000004,3.3])
 })
 
+test('暂停的导入首帧只扩展稳定越界的边，关闭自动扩展时保留原范围',()=>{
+  const base=[-3,3,-.2,2.2]
+  for(const auto of [false,true]){
+    const scope=new Scope({getContext(){}})
+    const frame={format:'xy-f32le-link-v1',bounds:base,viewport:{auto,span:1,initialPreview:true},
+      begin:0,end:.5,reset:true,batches:[{stop:.5,paths:[],ranges:[[-9,2,0,3,-2,2,0,3,300]]}]}
+    scope.update(frame)
+    const expected=auto?[-3,3,-.2,3.3]:base
+    assert.deepEqual(scope.viewBounds,expected)
+    scope.update({...frame,viewport:{auto,span:1}})
+    assert.deepEqual(scope.viewBounds,expected)
+  }
+})
+
 test('manual fit restores gated offscreen points in a paused frame, without mutating packets',()=>{
   globalThis.window={devicePixelRatio:1}
   const ctx={createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),putImageData(){}}

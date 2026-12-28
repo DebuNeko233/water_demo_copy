@@ -76,6 +76,55 @@ def test_same_workflow_normal_reference_alarm_recovery_and_source_change(monkeyp
         assert c.get('/api/waveform/profile').json()['layout'] == asdict(LAYOUT)
 
 
+def test_import_preview_is_read_only_and_detection_includes_first_sample():
+    with TestClient(create_app()) as c:
+        token = post(c, '/api/users/setup', {'password': 'UnifiedWave123'})['admin_token']
+        auth = {'admin_token': token}
+        post(c, '/api/video/source/save', {**auth, 'source': {'kind': 'csv'},
+                                         'csv_text': write_csv(generate(duration=1))})
+        original = c.get('/api/waveform/profile').json()
+        assert original['layout'] is None
+        assert c.post('/api/waveform/open', json={'detecting': False}).status_code == 403
+        opened = post(c, '/api/waveform/open', {**auth, 'detecting': False})
+        sid = {'session_id': opened['session_id']}
+        preview = opened['frame']
+        assert not opened['detecting'] and preview['time_s'] == 0 and opened['duration_s'] == 1
+        assert preview['display']['batches'] and preview['result']['active_layout']['baseline']
+        assert preview['result']['status'] == 'PAUSED' and preview['result']['history'] == []
+        assert 'raw_check' not in preview['result'] and 'alarm_id' not in preview
+        assert c.get('/api/waveform/profile').json() == original
+
+        post(c, '/api/video/detection/start', sid)
+        first = post(c, '/api/video/next', sid)
+        assert first['detecting'] and first['frame_index'] == 0
+        assert first['result']['signal']['start_index'] == 0 and first['result']['raw_check']
+        assert first['display']['batches'] == preview['display']['batches']
+        post(c, '/api/video/detection/start', sid)
+        second = post(c, '/api/video/next', sid)
+        assert second['frame_index'] == 1
+        assert second['result']['signal']['start_index'] == first['result']['signal']['samples']
+        post(c, '/api/video/detection/stop', sid)
+        moved = post(c, '/api/video/seek', {**sid, **auth, 'time_s': .5})
+        post(c, '/api/video/detection/start', sid)
+        assert post(c, '/api/video/next', sid)['frame_index'] == moved['frame_index'] + 1
+
+
+def test_unmarked_import_can_preview_but_cannot_bypass_manual_calibration():
+    with TestClient(create_app()) as c:
+        auth = post(c, '/api/users/setup', {'password': 'UnifiedWave123'})
+        token = {'admin_token': auth['admin_token']}
+        post(c, '/api/video/source/save', {**token, 'source': {'kind': 'csv'},
+                                         'csv_text': write_csv(generate(duration=1))})
+        for cfg in ({'track_points': False}, {'raw_check': {'mode': 'observe'}}, {'raw_check': {'mode': 'off'}}):
+            post(c, '/api/waveform/profile/save', {**token, 'profile': {'settings': cfg}})
+            opened = post(c, '/api/waveform/open', token)
+            sid = {'session_id': opened['session_id']}
+            assert opened['frame']['display']['batches']
+            assert c.post('/api/video/detection/start', json=sid).status_code == 422
+            assert not post(c, '/api/video/next', sid)['detecting']
+            assert c.post('/api/waveform/open', json={'detecting': True}).status_code == 422
+
+
 def test_import_atomicity_restart_and_mapping(monkeypatch, tmp_path):
     monkeypatch.setenv('APP_DATA_DIR', str(tmp_path))
     csv = write_csv(generate(duration=1))

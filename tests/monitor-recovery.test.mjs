@@ -30,10 +30,26 @@ async function monitor(t, role='developer') {
   }
   async function request(_, url, body) {
     if (url==='/api/recordings/status') return {state:env.recording}
+    if (url==='/api/video/source/save') {
+      if(env.failSave)throw Error('invalid file')
+      env.saved=body
+      return {source:body.source, reference_invalidated:false}
+    }
+    if (url==='/api/video/source') return {kind:env.saved.source.kind}
+    if (url==='/api/waveform/profile') return page.profile.value
+    if (url==='/api/video/detection/start') {
+      env.started = body.session_id
+      return {detecting:true}
+    }
     if (url==='/api/video/detection/stop') return {detecting:false}
     if (url==='/api/waveform/open') {
       env.opens.push(body)
       if (env.failOpen) throw Error('initial open failed')
+      if(env.saved?.source.kind==='csv')return {
+        session_id:'wave-'+env.opens.length, fps:30, is_live:false, source_kind:'csv',
+        duration_s:19.8, detecting:body.detecting,
+        frame:{...packet(body.detecting), time_s:0, display:{viewport:Object.freeze({auto:true,span:1})}},
+      }
       return { session_id:'wave-'+env.opens.length, fps:30, is_live:true, source_kind:'hantek',
         detecting:body.detecting, frame:packet(body.detecting) }
     }
@@ -53,7 +69,7 @@ async function monitor(t, role='developer') {
   const previous = globalThis.window
   globalThis.window = {
     confirm: message => { env.prompts.push(message); return env.accept },
-    desktop: {backend:{request}},
+    desktop: {backend:{request},system:{getPathForFile:file=>file.name}},
   }
   t.after(() => { page.d.invalidate(); globalThis.window = previous })
   page.token.value='test'
@@ -62,6 +78,57 @@ async function monitor(t, role='developer') {
   page.profile.value={layout:null,settings:{raw_check:{mode:'decide'},track_points:true}}
   return { page, env }
 }
+
+test('导入成功显示首帧且保持暂停，开始检测才启动同一会话', async t => {
+  const {page,env}=await monitor(t)
+  page.csvFile.value={name:'metadata.json'}
+  page.recordingInfo.value={parts:['part_0001.zwraw','part_0002.zwraw'],part:'*'}
+  await page.applySource({kind:'csv'})
+  assert.equal(env.saved.recording_part,'*')
+  assert.equal(env.opens.length,1)
+  assert.equal(env.opens[0].detecting,false)
+  assert.equal(env.opens[0].start_time_s,0)
+  assert.equal(page.renderedFrame.value.viewport.initialPreview,true)
+  assert.equal(page.state.value,'等待检测')
+  assert.equal(page.duration.value,19.8)
+  assert.equal(page.currentTime.value,0)
+  assert.equal(page.isPlaying.value,false)
+  assert.equal(page.isDetecting.value,false)
+  await sleep(100)
+  assert.equal(env.reads,0)
+  assert.equal(page.result.value,null)
+  assert.equal(page.records.value.length,0)
+  assert.equal(env.started,undefined)
+  await page.runDetection()
+  assert.equal(env.started,'wave-1')
+  assert.equal(page.isDetecting.value,true)
+  assert.equal(page.isPlaying.value,true)
+  await sleep(100)
+  assert.ok(env.reads>0)
+  assert.equal(env.opens.length,1)
+})
+
+test('替换来源失败保留旧画面，重新导入后清空旧结果且不自动续播', async t => {
+  const {page,env}=await monitor(t)
+  env.accept=true
+  await page.runDetection()
+  const old=page.renderedFrame.value
+  env.failSave=true
+  page.csvFile.value={name:'wave.csv'}
+  await page.applySource({kind:'csv'})
+  assert.equal(page.renderedFrame.value,old)
+  assert.equal(page.d.currentSession(),'wave-1')
+  env.failSave=false
+  await page.applySource({kind:'csv'})
+  assert.equal(page.d.currentSession(),'wave-2')
+  assert.notEqual(page.renderedFrame.value,old)
+  assert.equal(page.records.value.length,0)
+  assert.equal(page.isPlaying.value,false)
+  assert.equal(page.isDetecting.value,false)
+  await page.applySource({kind:'hantek'})
+  assert.equal(env.opens.length,2)
+  assert.equal(page.renderedFrame.value,undefined)
+})
 
 test('cancel reconnect or source change preserves detection, recording and export history', async t => {
   const {page, env} = await monitor(t)

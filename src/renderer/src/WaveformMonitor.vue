@@ -77,6 +77,9 @@ const centerAnchor=ref<number|null>(null)
 const widthAnchor=ref<[number,number,number]|null>(null)
 const rawTracking=computed(()=>profile.value?.settings.raw_check.mode==='decide')
 const autoOnStart=computed(()=>rawTracking.value&&profile.value?.settings.track_points!==false)
+function canOpenWaveform(detect:boolean){
+  return !!profile.value?.layout || (detect ? autoOnStart.value : source.value.kind==='csv')
+}
 const displayLayout=computed(()=>activeLayout(profile.value?.layout,frameGeometry.value))
 const scores=computed(()=>monitorScores(result.value,profile.value?.settings))
 const history=shallowRef<{time:number;values:(number|null)[]}[]>([])
@@ -171,6 +174,7 @@ const frozen=computed(()=>!!token.value&&isWaveLive.value&&hasSession.value&&!is
 const offline=computed(()=>!error.value && (acquisition.value?.offline ?? (result.value?.reason==='ACQUISITION_OFFLINE')))
 const retryWithDetection=computed(()=>isDetecting.value||d.retryDetection.value)
 const canReopen=computed(()=>canDetect.value&&(isAdmin.value||retryWithDetection.value))
+const filePreview=computed(()=>source.value.kind==='csv' && !!renderedFrame.value && !isDetecting.value)
 const state=computed(()=>{
   if(!token.value)return '--'
   if(status.value==='error')return isWaveLive.value?'采集失败':'读取失败'
@@ -178,6 +182,7 @@ const state=computed(()=>{
   if(status.value==='connecting')return '连接中'
   if(frozen.value)return '已冻结'
   if(status.value==='retrying')return '重试中'
+  if(filePreview.value)return '等待检测'
   return verdictLabel(result.value)
 })
 const rawLabel=computed(()=>{
@@ -204,6 +209,7 @@ const reason=computed(()=>{
   if(offline.value||error.value||status.value==='connecting')return ''
   if(frozen.value)return '画面已冻结，后台检测继续'
   if(status.value==='retrying')return '正在恢复实时画面'
+  if(filePreview.value)return canOpenWaveform(true)?'':'请先完成区域标定'
   if(!r) return profile.value?.layout||autoOnStart.value?'等待检测':''
   const parts=[]
   if(r.reason==='ACQUISITION_WAITING') return '等待新的采集块'
@@ -384,7 +390,7 @@ async function openVideo(detect=false){
   const resume=detect||retryWithDetection.value
   if(!resume&&!isAdmin.value)return
   message.value=''
-  if(!profile.value?.layout&&!(resume&&autoOnStart.value)){
+  if(!canOpenWaveform(resume)){
     if(isAdmin.value) await openCalibration()
     else message.value='请开发者先完成区域标定'
     return
@@ -397,7 +403,7 @@ async function openVideo(detect=false){
 }
 async function runDetection(){
   if(!canDetect.value||busy.value||loginBusy.value)return
-  if(!hasSession.value||error.value){await openVideo(true);return}
+  if(!hasSession.value||error.value||!canOpenWaveform(true)){await openVideo(true);return}
   busy.value=true
   try{await d.startDetection();if(!isPlaying.value)d.play()}catch{message.value='启动检测失败'}
   finally{busy.value=false}
@@ -666,6 +672,7 @@ async function applySource(settings:VideoSourceSettings){
     const r=await saveVideoSource(settings,token.value,csv,csvPath,part,isRecording&&mappingChanged.value)
     // 保存成功时后端已关闭旧会话，刷新配置失败也不能把画面接回旧来源。
     d.invalidate();closeModal(false)
+    seekDraft.value=null
     if(!token.value)return
     source.value={kind:r.source.kind}
     try{
@@ -674,6 +681,11 @@ async function applySource(settings:VideoSourceSettings){
       if(token.value!==identity)return
       profile.value=p
       source.value=s
+      // 复用主画面读帧路径。导入只读选区首帧，不恢复旧会话的播放或检测状态。
+      if(s.kind==='csv'){
+        await d.open(0,false,false)
+        if(token.value!==identity)return
+      }
       message.value=r.reference_invalidated&&profile.value.settings.raw_check.mode!=='decide'?'数据来源已保存，请核对区域并重新建立正常参考':'数据来源已保存'
     }catch{message.value='数据来源已保存，读取检测参数失败，请重新登录'}
   }catch(e){message.value='数据来源保存失败：'+String(e)}
@@ -758,7 +770,7 @@ async function applyDetector(){
     if(changed){next.settings.entropy_ranges=[];next.settings.role_reference=[]}
     profile.value=await saveWaveProfile(next,token.value)
     closeModal(false);d.invalidate()
-    if(opened&&(profile.value.layout||(detect&&autoOnStart.value)))await d.open(sourceIsLive.value?0:t,resume,detect)
+    if(opened&&canOpenWaveform(detect))await d.open(sourceIsLive.value?0:t,resume,detect)
     message.value=changed&&next.settings.raw_check.mode!=='decide'?'提取参数已保存，请重新建立正常参考':'检测参数已保存'
   }catch{message.value='参数无效或保存失败，请检查取值范围'}
   finally{busy.value=false}

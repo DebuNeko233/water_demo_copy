@@ -60,6 +60,8 @@ def start_detection(req: VideoStopInput, request: Request) -> dict:
         return stream_for(request, req, 'detect').set_detection(req.session_id, True, actor=request.state.actor)
     except SessionExpired as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except InvalidFrame as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.post('/detection/stop')

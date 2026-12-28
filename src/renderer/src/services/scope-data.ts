@@ -20,7 +20,7 @@ export interface XYDisplay {
   sample_rate?: number
   protect_crossings?: boolean
   trail_span?: number
-  viewport?: {auto:boolean; span:number}
+  viewport?: {auto:boolean; span:number; initialPreview?:boolean}
   batches: {start:number; ranges?:number[][]; stop:number; paths:string[]; steps?:string[]; thinned?:boolean[]; seams?:number[][]}[]
 }
 export interface TimeDisplay {

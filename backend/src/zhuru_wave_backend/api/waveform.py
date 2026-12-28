@@ -55,8 +55,6 @@ def open_wave_video(req: WaveVideoOpenInput, request: Request):
         if req.admin_token or not req.detecting or req.start_time_s != 0:
             request.app.state.user_access.require_admin(req.admin_token)
         profile = request.app.state.waveform_profile.current()
-        if profile.layout is None and not (req.detecting and profile.settings.auto_calibrate):
-            raise HTTPException(422, detail='请开发者先完成波形标定')
         if req.detecting:
             request.state.action = '开启检测'
         source = projected_source(request.app.state.video_source.current(), profile.calibration_bounds)

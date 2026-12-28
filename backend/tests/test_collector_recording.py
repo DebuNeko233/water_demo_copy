@@ -236,6 +236,25 @@ def test_change_range_without_reimport_and_invalid_save_rollback(tmp_path, monke
         assert packet['time_s'] == .2 and packet['display']['batches']
 
 
+def test_single_frame_selection_still_runs_detection_after_preview(tmp_path):
+    path = tmp_path / 'record.zwraw'
+    recording(path)
+    with TestClient(create_app()) as client:
+        token = client.post('/api/users/setup', json={'password': 'CollectorRaw123'}).json()['admin_token']
+        source = dict(kind='csv', recording_start_s=.4, recording_duration_s=.02)
+        req = dict(admin_token=token, source=source, csv_path=str(path))
+        assert client.post('/api/video/source/save', json=req).is_success
+        session = client.post('/api/waveform/open', json={'admin_token': token}).json()
+        assert session['frame_count'] == 1 and session['frame']['display']['begin'] == 8000
+        sid = {'session_id': session['session_id']}
+        assert client.post('/api/video/detection/start', json=sid).is_success
+        frame = client.post('/api/video/next', json=sid).json()
+        assert frame['frame_index'] == 0 and frame['detecting']
+        assert frame['result']['signal']['start_index'] == 508000
+        assert frame['result']['signal']['samples'] == 400
+        assert client.post('/api/video/next', json=sid).json()['ended']
+
+
 def test_import_window_respects_recording_selection(tmp_path, monkeypatch):
     monkeypatch.setenv('APP_DATA_DIR', str(tmp_path / 'app'))
     path = tmp_path / 'record.zwraw'

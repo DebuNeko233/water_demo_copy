@@ -91,13 +91,15 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     lastPerformanceLog = 0
   }
 
-  async function showFrame(packet: AnnotatedFrame, expectedVersion: number): Promise<void> {
+  async function showFrame(packet: AnnotatedFrame, expectedVersion: number, initialPreview = false): Promise<void> {
     if (packet.ended || !packet.display || !packet.result ||
         packet.time_s === undefined) return
     if (expectedVersion !== version) return
     const {active_layout,active_rows,active_center_x} = packet.result
     frameGeometry.value = {active_layout,active_rows,active_center_x}
-    renderedFrame.value = packet.display
+    const display = packet.display
+    renderedFrame.value = initialPreview && display.viewport
+      ? {...display, viewport: {...display.viewport, initialPreview: true}} : display
     currentTime.value = packet.time_s
     acquisition.value = packet.result.acquisition
     // Display continues when algorithm is disabled. No false verdicts or CSV.
@@ -249,7 +251,9 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
       sourceKind.value = session.source_kind
       videoWidth.value = session.width
       videoHeight.value = session.height
-      await showFrame(session.frame, epoch)
+      // 暂停在首帧时没有第二个显示窗，允许本次预览对稳定越界的边缘先扩展一次。
+      const initialPreview = session.source_kind === 'csv' && !autoplay && !session.detecting && timeS === 0
+      await showFrame(session.frame, epoch, initialPreview)
       if (epoch === version && autoplay) play()
     } catch (reason) {
       if (epoch !== version) return

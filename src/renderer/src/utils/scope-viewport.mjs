@@ -33,7 +33,7 @@ export class ScopeViewport {
     this.end=view?.end
     this.parts=[]
   }
-  update({begin,end,reset,batches,viewport:{auto,span}}){
+  update({begin,end,reset,batches,viewport:{auto,span,initialPreview}}){
     if(reset || this.checked==null || end<this.end || end-this.end>2*span){
       this.parts=[]
       this.checked=begin
@@ -42,7 +42,7 @@ export class ScopeViewport {
     this.end=end
     this.parts=this.parts.filter(b=>b.stop>begin)
     for(const {stop,ranges} of batches)if(ranges?.length && stop>begin)this.parts.push({stop,ranges})
-    if(!auto || end-this.checked<span-1e-8)return this.bounds
+    if(!auto || (!initialPreview && end-this.checked<span-1e-8))return this.bounds
     // 两次判断不能重复使用同一批采样。跳转、空窗、基线窗均中断确认。
     const sample=envelope(this.parts,this.checked,this.minHeight)
     this.checked=end
@@ -52,12 +52,14 @@ export class ScopeViewport {
     }
     const {stable}=sample
     this.minHeight=Math.max(.05,.08*(stable[3]-stable[2]))
-    if(this.previous){
+    // 暂停的文件首帧只扩展越界一侧。播放和采集仍要求两个独立窗口确认。
+    const previous=initialPreview ? stable : this.previous
+    if(previous){
       const next=this.bounds.map((limit,i)=>{
         const dir=i%2?1:-1
         const eps=1e-6*Math.max(1,Math.abs(limit))
-        if((stable[i]-limit)*dir<=eps || (this.previous[i]-limit)*dir<=eps)return limit
-        return (i%2?Math.max:Math.min)(padded(stable,i),padded(this.previous,i))
+        if((stable[i]-limit)*dir<=eps || (previous[i]-limit)*dir<=eps)return limit
+        return (i%2?Math.max:Math.min)(padded(stable,i),padded(previous,i))
       })
       if(next.some((v,i)=>v!==this.bounds[i]))this.bounds=next
     }

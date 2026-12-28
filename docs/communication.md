@@ -203,7 +203,8 @@ V5 默认由 `settings.raw_check.mode = "decide"` 决定总状态和异常事件
 - POST `/api/video/align` 通过桌面白名单执行一次手动对框。请求示例 `{"session_id":"wave-…"}`，权限同开启检测。仅原始主判定可用。返回 `active_layout`、`tracked_bounds`，会话失效返回 409，无法定位或模式不支持返回 422，不修改已存配置。布局可选的 `projection` 顺序为 SCAN 最小、最大和 BEAM 最小、最大。该字段只用于把框投影至显示视野，不应写入标定配置。
 - 监控和回放将既有 1–6 区的外包框绘制为框 1，原 7 区绘制为框 2。原始窗新增 `center_offset_pct`、`central_cross_arcs`、`central_cross_pairs`、`central_cross_share`、`central_cross_p80`、`shoulder_count`、`shoulder_votes`。证据不足时可缺省。两项新规则通过原有 `sample_rules` 和 `check_modes` 配置。
 
-- 原始主判定且 `track_points=true` 时，`POST /api/waveform/open` 的 `detecting=true` 允许没有已保存的布局。直接打开检测和 `POST /api/video/detection/start` 从停止转入检测都会请求一次会话内标定。等待首个可靠定位期间，无已保存框时 `active_layout` 可缺省，分区指标为空。原始判定照常推进。就绪后直接从 `active_layout` 取两框，无须另存配置。重复 start、seek 和断流恢复不重新定框。仅预览、固定框及七区主判定仍要求已保存布局。
+- 导入文件（`kind="csv"`）保存成功后，主界面用开发者令牌调用 `POST /api/waveform/open`，请求 `{"admin_token":"…","start_time_s":0,"detecting":false}`。允许无标定预览。返回的 `frame` 只绘制，不计入判定和报警。暂停期间不轮询 `/api/video/next`。在首帧调用 `POST /api/video/detection/start` 后，下一次读帧从选区第一个采样点开始。其他位置沿用原进度。
+- 原始主判定且 `track_points=true` 时，`POST /api/waveform/open` 的 `detecting=true` 允许没有已保存的布局。直接打开检测和 `POST /api/video/detection/start` 从停止转入检测都会请求一次会话内标定。等待首个可靠定位期间，无已保存框时 `active_layout` 可缺省，分区指标为空。原始判定照常推进。就绪后直接从 `active_layout` 取两框，无须另存配置。重复 start、seek 和断流恢复不重新定框。固定框及七区主判定在没有标定时启动检测返回 422。实时与模拟来源预览仍要求已保存布局。
 
 - POST `/api/video/snapshot` 首次只需传 `admin_token` 和 `time_s`。刷新可带上次快照的 `previous_bounds`，例如 `[-3,3,-0.2,2.2]`，顺序为 SCAN 最小值、最大值和 BEAM 最小值、最大值。响应中的 `original_bounds` 对应保存的布局，`display.bounds` 对应该次快照及自动标定建议。两者不一致时编辑器按电压位置换算已有布局。保存时将扩展后的范围随布局写入 `profile.calibration_bounds`，缺省或 null 时沿用来源的初始范围。每轴必须为递增的有限数值对，端点在 ±1000000 内。
 - POST `/api/video/snapshot` 返回 `auto_calibration`。原始波形主判定直接从同步电压点生成 `layout`、`height_anchor`，定位失败时建议为 null。`tracked_layout` 是顶框与侧框高度联动的当帧布局，仅用于显示。标定编辑使用已保存布局或显式请求的完整建议。读取不会修改配置。
