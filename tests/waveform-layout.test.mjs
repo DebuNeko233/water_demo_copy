@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { REGION_COLORS, REGION_FILL_OPACITY } from '../src/renderer/src/utils/waveform-colors.mjs'
-import { activeLayout, reprojectCalibration, defaultLayout, rectangles, validateLayout, dragLayout, withBaseline } from '../src/renderer/src/utils/waveform-layout.mjs'
+import { displayRectangles, dragBox, activeLayout, reprojectCalibration, defaultLayout, rectangles, validateLayout, dragLayout, withBaseline } from '../src/renderer/src/utils/waveform-layout.mjs'
 
 test('six linked rectangles share edges and mirror',()=>{
   const l=defaultLayout(1920,1080)
@@ -38,13 +38,14 @@ test('drag handles clamp and mirror without overlap',()=>{
 })
 
 
-test('six region colors are distinct and translucent, independent of verdict',()=>{
+test('six score colors remain distinct, calibration renders only two translucent boxes',()=>{
   assert.equal(REGION_COLORS.length,6)
   assert.equal(new Set(REGION_COLORS).size,6)
   assert.ok(REGION_FILL_OPACITY > 0 && REGION_FILL_OPACITY <= .25)
   const overlay=readFileSync(new URL('../src/renderer/src/components/WaveformCalibrationOverlay.vue',import.meta.url),'utf8')
   const monitor=readFileSync(new URL('../src/renderer/src/WaveformMonitor.vue',import.meta.url),'utf8')
-  assert.match(overlay, /:fill="palette\[r\.id-1\]" :fill-opacity="REGION_FILL_OPACITY"/)
+  assert.match(overlay, /displayRectangles\(props.modelValue\)/)
+  assert.match(overlay, /:fill-opacity="REGION_FILL_OPACITY"/)
   assert.match(monitor, /import \{ REGION_COLORS as colors \}/)
 })
 
@@ -139,4 +140,17 @@ test('expanding calibration bounds keeps all seven regions on their voltage coor
   const wide=reprojectCalibration(before,[-3,3,-.2,2.2],[-3,300,-.2,300],[80,400])
   assert.ok(validateLayout(wide.layout))
   assert.equal(wide.anchor,null)
+})
+
+test('two visible boxes hide legacy partitions without constraining resize',()=>{
+  const l=defaultLayout(640,480)
+  const [main,base]=displayRectangles(l)
+  assert.deepEqual(main,{id:1,x:l.center_x-l.outer_half_width,y:l.top_y,width:l.outer_half_width*2,height:l.bottom_y-l.top_y})
+  assert.deepEqual(base,{id:2,...l.baseline})
+  const narrow=dragBox(l,'outer-right',-199,0)
+  const short=dragBox(narrow,'top',0,85)
+  assert.ok(short.outer_half_width<l.inner_half_width && short.top_y>l.split_y)
+  assert.ok(validateLayout(short))
+  assert.equal(dragBox(l,'bottom',0,500).bottom_y,base.y)
+  assert.equal(dragBox(l,'baseline-move',0,-500).baseline.y,l.bottom_y)
 })

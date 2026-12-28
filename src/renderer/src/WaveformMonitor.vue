@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { regionFeatures, rawHitLabel, isSideCheck, sideLabel } from './utils/region-features'
+import { monitorScores, scoreLabels, rawHitLabel, isSideCheck, sideLabel } from './utils/region-features'
 import { verdictLabel } from './utils/verdict-label'
 import WaveAlarmDialog from './components/WaveAlarmDialog.vue'
 import WaveScope from './components/WaveScope.vue'
 import SignalDiagnostics from './components/SignalDiagnostics.vue'
-import { shallowRef } from 'vue'
+import { shallowRef, watch } from 'vue'
 import type { XYDisplay } from './services/scope-data'
 import MonitorSettings from './components/settings/MonitorSettings.vue'
 import SourceSettings from './components/settings/SourceSettings.vue'
@@ -17,7 +17,7 @@ import IncidentHistory from './components/IncidentHistory.vue'
 import { useIncidentNotice } from './composables/useIncidentNotice'
 import OperationHistory from './components/OperationHistory.vue'
 import { roles, signIn, type Session } from './services/accounts'
-import { loadAlgorithms, type Algorithm } from './services/waveform-video'
+import { alignWaveform, loadAlgorithms, type Algorithm } from './services/waveform-video'
 import LoginDialog from './components/LoginDialog.vue'
 import ConfirmLogoutDialog from './components/ConfirmLogoutDialog.vue'
 import WaveformCalibrationOverlay from './components/WaveformCalibrationOverlay.vue'
@@ -54,7 +54,7 @@ const mappingChanged=computed(()=>{
   return !mapping||mapping.scan_channel!==draft.scan_channel||mapping.beam_channel!==draft.beam_channel
     ||mapping.ttlb_channel!==draft.ttlb_channel
 })
-const {alarm,pendingAlarms,status,result,acquisition,error,records,frameGeometry,renderedFrame,sourceFrameRate,currentTime,duration,isLive,videoWidth,videoHeight,isPlaying,hasSession,isDetecting}=d
+const {alarm,pendingAlarms,status,result,acquisition,error,records,frameGeometry,renderedFrame,currentTime,duration,isLive,isPlaying,hasSession,isDetecting}=d
 const profile=ref<WaveProfile|null>(null)
 const draft=ref<WaveProfile|null>(null)
 const defaults=ref<WaveDefaults|null>(null)
@@ -78,24 +78,39 @@ const widthAnchor=ref<[number,number,number]|null>(null)
 const rawTracking=computed(()=>profile.value?.settings.raw_check.mode==='decide')
 const autoOnStart=computed(()=>rawTracking.value&&profile.value?.settings.track_points!==false)
 const displayLayout=computed(()=>activeLayout(profile.value?.layout,frameGeometry.value))
-const features=computed(()=>regionFeatures(result.value,profile.value?.settings))
-const baselineFeature=computed(()=>features.value[6])
-const baselineLabel=computed(()=>{
-  const base=baselineFeature.value
-  if(base.tone==='bad')return '基线越界'
-  if(base.tone==='observed')return '观察命中'
-  if(result.value?.raw_check?.mode==='decide')return base.level==null?'未检测':'未越界'
-  if(!profile.value)return '--'
-  if(!displayLayout.value?.baseline)return autoOnStart.value&&isDetecting.value?'等待波形':'未标定'
+const scores=computed(()=>monitorScores(result.value,profile.value?.settings))
+const history=shallowRef<{time:number;values:(number|null)[]}[]>([])
+watch(result,(r,prev)=>{
+  if(!r){history.value=[];return}
+  const t=r.time_s
+  const same=prev && prev.session_id===r.session_id && t>=prev.time_s && t-prev.time_s<1
+  const points=same?history.value.filter(p=>p.time>=t-5 && p.time<t):[]
+  history.value=[...points,{time:t,values:scores.value}].slice(-300)
+})
+const activeBoxes=computed(()=>{
   const r=result.value
-  if(r?.role_detection&&r.algorithms&&!r.algorithms.baseline)return '已停用'
-  if(r?.algorithms?.baseline?.mode==='observe')return '仅观察'
-  if(r?.baseline_pixels==null)return '未检测'
-  return r.baseline_bad?'基线越界':'未越界'
+  if(r?.status!=='NG')return [false,false]
+  if(r.raw_check?.mode!=='decide')return [r.bad_regions.some(n=>n<=6),r.baseline_bad]
+  const hits=Object.entries(r.raw_check.checks??{}).filter(([,c])=>c.mode==='decide' && c.hit)
+  return [false,true].map(base=>hits.some(([k])=>k.startsWith('base_')===base))
 })
 const followTop=ref(false)
 const heightAnchor=ref<[number,number]|null>(null)
-const chartMode=ref<'entropy'|'symmetry'>('entropy')
+const chartMode=ref<'body'|'baseline'>('body')
+const aligning=ref(false)
+async function alignCurrent(){
+  const session=d.currentSession()
+  if(!session || aligning.value || !renderedFrame.value)return
+  aligning.value=true
+  try {
+    const aligned=await alignWaveform(session)
+    if(session!==d.currentSession())return
+    frameGeometry.value={active_layout:aligned.active_layout}
+    message.value='已按基线中心对框'
+  } catch {
+    if(session===d.currentSession())message.value='对框失败，请检查当前波形和基线是否完整'
+  } finally {aligning.value=false}
+}
 // display 是增量包。切换工作区时直接移动同一个画布，保留已经累积的样点和跟踪框。
 const collectorStage=shallowRef<HTMLElement|null>(null)
 const settingsStage=shallowRef<HTMLElement|null>(null)
@@ -196,6 +211,7 @@ const reason=computed(()=>{
   if(r.reason==='ACQUISITION_GAP') return '采样中断，已重置连续计时'
   if(r.raw_check?.mode==='decide'){
     const c=r.raw_check
+    if(!isAdmin.value && c.phase==='confirming')return '正在确认'
     if(isSideCheck(c))return rawLabel.value
     const label=rawHitLabel(c)
     if(c.phase==='confirming' && label)return label+' · 正在确认'
@@ -206,7 +222,7 @@ const reason=computed(()=>{
   if(r.reason==='ALGORITHM_ERROR') parts.push('检测算法执行失败，结果不可用')
   if(r.reason==='INPUT_UNAVAILABLE') parts.push('判定所需输入缺失')
   if(r.reason==='INVALID_TRACE') parts.push('未识别到完整波形')
-  if(r.baseline_bad) parts.push('基线越过区域7警戒线')
+  if(r.baseline_bad) parts.push('基线越过基线框警戒线')
   if(r.reason==='HEIGHT_UNAVAILABLE') parts.push('无法稳定定位顶部或基线，请检查波形和显示量程')
   if(r.reason==='REFERENCE_REQUIRED') parts.push(r.continuity_unverified
     ?'七区缺少参考，可在检测参数中选择原始波形主判定'
@@ -263,7 +279,6 @@ const sourceNotice=computed(()=>{
   if(source.value.notice===reason.value)return ''
   return source.value.notice
 })
-const pairs=['1–2','3–4','5–6']
 const pairLabel=(pair:string)=>'区域'+pair.replace(/[–-]/g,'–区域')
 const timeLabel=(v:number)=>v.toFixed(1)
 const fmt=(v:number|null|undefined,digits=3)=>v==null?'--':v.toFixed(digits)
@@ -271,19 +286,18 @@ const percent=(v:number|null|undefined)=>v==null?'--':(100*v).toFixed(1)
 const copy=<T,>(v:T):T=>JSON.parse(JSON.stringify(v)) as T
 const progress=computed(()=>100*(seekDraft.value??currentTime.value)/Math.max(.01,duration.value))
 // 图例与曲线共用同一组标签/颜色，切换指标时同步更新。
-const chartSeries=computed(()=>chartMode.value==='entropy'
-  ? colors.map((color,i)=>({label:`区域${i+1}`,color}))
-  : pairs.map((pair,i)=>({label:pairLabel(pair),color:colors[i]})))
+const chartSeries=computed(()=>(chartMode.value==='body'?[0,2,3]:[1]).map(index=>({
+  index, label:scoreLabels[index].split(' · ').pop(), color:colors[index]
+})))
 const chartPaths=computed(()=>{
-  const h=result.value?.history??[]
   const end=result.value?.time_s??0
-  return chartSeries.value.map((_,i)=>{
+  return chartSeries.value.map(({index})=>{
     let path='',last=false
-    for(const p of h){
-      const v=p[chartMode.value][i]
-      if(v==null){last=false;continue}
-      const x=470*Math.max(0,Math.min(1,(p.time_s-end+5)/5))
-      const y=78*(1-v)
+    for(const p of history.value){
+      const value=p.values[index]
+      if(value==null){last=false;continue}
+      const x=470*Math.max(0,Math.min(1,(p.time-end+5)/5))
+      const y=78*(1-value/100)
       path+=(last?'L':'M')+x.toFixed(1)+' '+y.toFixed(1)+' '
       last=true
     }
@@ -334,7 +348,7 @@ function clearIdentity(){
   d.suspendDisplay()
   profile.value=null;algorithms.value=[];message.value=''
   source.value={kind:'csv'}
-  seekDraft.value=null;chartMode.value='entropy'
+  seekDraft.value=null;chartMode.value='body'
   user.value=undefined;token.value='';operationsOpen.value=false;incidentsOpen.value=false
   logoutConfirmOpen.value=false
   sourceDraft.value={...DEFAULT_VIDEO_SOURCE};sourceProfiles.value=undefined;csvFile.value=null
@@ -372,7 +386,7 @@ async function openVideo(detect=false){
   message.value=''
   if(!profile.value?.layout&&!(resume&&autoOnStart.value)){
     if(isAdmin.value) await openCalibration()
-    else message.value='请开发者先完成七区域标定'
+    else message.value='请开发者先完成区域标定'
     return
   }
   busy.value=true
@@ -517,7 +531,7 @@ async function applyCalibration(){
   const t=snapshotTime.value
   busy.value=true
   try{
-    if(!await confirmSessionChange('保存标定',false,'请确认当前画面为正常波形，区域7紧贴基线下方且框内没有波形。'))return
+    if(!await confirmSessionChange('保存标定',false,'请确认当前画面为正常波形，基线框紧贴基线下方且框内没有波形。'))return
     profile.value=await saveWaveProfile(p,token.value)
     closeModal(false);d.invalidate()
     await d.open(sourceIsLive.value?0:t,true,false)
@@ -700,7 +714,7 @@ function useNormalSamples(){
     message.value='需要最近至少 20 帧且跨越 1 秒的有效波形数据';return
   }
   if(recent.some(x=>isSideCheck(x.raw_check))){message.value='侧边判定不能用于建立完整波形参考';return}
-  if(recent.some(x=>x.baseline_bad)){message.value='近期波形越过区域7，不能建立正常参考';return}
+  if(recent.some(x=>x.baseline_bad)){message.value='近期波形越过基线框，不能建立正常参考';return}
   if(recent.some(x=>x.role_features!.expansion_pixels.some(v=>v>=draft.value!.settings.expansion_min_pixels))){
     message.value='正常轨迹进入了 1/2 扩展区，请把两区内边界放到正常侧边之外，再重新采样';return
   }
@@ -756,7 +770,7 @@ async function archive(action:'import'|'export'){
     const path=action==='import'?await window.desktop.system.chooseProfileArchive(token.value):await window.desktop.system.saveProfileArchive(token.value)
     if(!path||!token.value)return
     if(action==='import'){
-      if(!await confirmSessionChange('导入配置',false,'导入将替换七区域标定和检测参数。'))return
+      if(!await confirmSessionChange('导入配置',false,'导入将替换区域标定和检测参数。'))return
       profile.value=await importWaveArchive(path,token.value)
       d.invalidate();closeModal(false)
       message.value='配置已导入'
@@ -785,8 +799,8 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
 <template>
   <div class="zebo-app wave-app">
     <header class="app-header">
-      <div class="brand"><div class="brand-icon"><img :src="brandIconUrl" alt=""/></div><div class="brand-name">ZeboVision</div></div>
-      <div class="app-title">注入机波形检测系统</div>
+      <div class="brand"><div class="brand-icon"><img :src="brandIconUrl" alt=""/></div></div>
+      <div class="app-title">ZeboVision注入机礼帽图波形检测系统</div>
       <div class="header-actions">
         <button v-if="canReview" class="btn btn-muted incident-button" :class="{unread}"
                 :aria-label="unread?'异常记录，有新记录':'异常记录'" @click="incidentsOpen=true">异常记录</button>
@@ -803,26 +817,27 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
     <main ref="workspace" class="workspace" :class="{'wave-resizing':resizingPanels}" :style="{gridTemplateColumns:panelColumns}">
       <section class="panel video-panel">
         <div class="panel-heading"><span class="panel-title">检测画面</span><div class="heading-actions">
+          <button v-if="canDetect && rawTracking" class="btn btn-muted" :disabled="busy||aligning||!hasSession||!renderedFrame||frozen||offline" @click="alignCurrent">手动对框</button>
+          <button v-if="isAdmin" class="btn btn-muted" :disabled="busy" @click="openCalibration">区域标定</button>
           <RecordingTools v-if="isAdmin" :token="token" :session="hasSession?d.currentSession():null" :live="isWaveLive" :detecting="isDetecting"
             :playing="isPlaying" :monitor-error="error" @stage="collectorStage=$event" @toggle-display="togglePlay" @disconnected="d.invalidate()"/>
           <button v-if="token" class="btn btn-muted video-open-icon fit-view-icon" title="适应当前波形" aria-label="适应当前波形" :disabled="!renderedFrame" @click="fitMonitor">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6M6 14h3l2-5 2 6 2-4h3"/></svg>
           </button>
-          <button v-if="isAdmin" class="btn btn-muted" :disabled="busy" @click="openCalibration">区域标定</button>
           <button v-if="isAdmin" class="btn btn-muted video-open-icon" :title="openSourceLabel" :aria-label="openSourceLabel" :disabled="busy||status==='connecting'" @click="openVideo()"><svg v-if="!sourceIsLive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 8V6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v3"/><path d="M3 9h19l-3 11H5Z"/></svg><svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M5.7 9a7 7 0 0 1 12.1-2L20 12M4 12l2.2 5a7 7 0 0 0 12.1-2"/></svg></button>
         </div></div>
         <div class="video-stage">
           <span v-if="!token" class="data-label">登录后可使用检测</span>
           <Teleport v-else-if="renderedFrame" :to="scopeStage ?? 'body'" :disabled="!scopeStage">
             <div class="scope-fit">
-              <WaveScope :display="renderedFrame" ref="monitorScope" :key="d.currentSession()??''" :layout="displayLayout" :bad="result?.bad_regions" :baseline-bad="result?.baseline_bad"/>
+              <WaveScope :display="renderedFrame" ref="monitorScope" :key="d.currentSession()??''" :layout="displayLayout" :bad="activeBoxes[0]?[1]:[]" :baseline-bad="activeBoxes[1]"/>
             </div>
           </Teleport>
           <div v-if="token && error" class="video-error" role="alert">
             <span>{{error}}</span>
             <button v-if="canReopen" class="btn btn-muted" :disabled="busy||loginBusy" @click="openVideo()">{{isWaveLive?'手动重连':'重新打开数据'}}</button>
           </div>
-          <span v-else-if="token && !renderedFrame" class="data-label">{{!profile?.layout&&!autoOnStart?(isAdmin?'请先完成七区域标定':'等待开发者标定'):isAdmin?openSourceLabel:'等待启动检测'}}</span>
+          <span v-else-if="token && !renderedFrame" class="data-label">{{!profile?.layout&&!autoOnStart?(isAdmin?'请先完成区域标定':'等待开发者标定'):isAdmin?openSourceLabel:'等待启动检测'}}</span>
         </div>
         <div v-if="isAdmin" class="video-footer">
           <input v-if="!isLive" class="progress-range" type="range" min="0" :max="duration||1" step=".01" :value="seekDraft??currentTime" :style="{'--progress':progress+'%'}" :disabled="!hasSession||!duration" @input="inputSeek" @change="commitSeek"/>
@@ -841,38 +856,25 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
            @keydown="keyPanelResize" @dblclick="videoRatio=defaultVideoRatio"><span aria-hidden="true"></span></div>
       <div class="right-column wave-right">
         <section class="panel wave-verdict">
-          <div><div class="data-label">检测结果</div><div class="status-unavailable" :class="{'status-good':state==='OK','status-bad':state==='NG','status-error':status==='error'||offline}">{{state}}</div></div>
+          <div><div class="data-label">检测结果</div><div class="status-unavailable" :class="{'status-good':state==='波形正常','status-bad':state==='波形异常','status-error':status==='error'||offline}">{{state}}</div></div>
           <div><div class="data-label">异常持续时间</div><strong>{{offline||result?.raw_check?.inferred_blocks?'—':fmt(result?.abnormal_run_s,2)}}</strong></div>
-          <p v-if="state!=='OK' && state!=='NG' && reason" class="status-description" role="status">{{reason}}</p>
+          <p v-if="state!=='波形正常' && state!=='波形异常' && reason" class="status-description" role="status">{{reason}}</p>
         </section>
         <section class="panel wave-metrics">
           <div class="panel-heading"><span class="panel-title">分区检测特征向量</span></div>
           <div class="wave-metric-grid">
-            <div v-for="(feature,i) in features.slice(0,6)" :key="i" class="wave-metric feature"
-              :class="feature.tone" :title="feature.title"
-              :style="{'--feature-color':colors[i],'--level':Math.min(100,(feature.level??0)*50)+'%'}">
-              <span :style="{color:colors[i]}">区域{{i+1}}</span><b>{{feature.text}}</b>
+            <div v-for="(label,i) in scoreLabels" :key="label" class="wave-metric feature" :class="{bad:activeBoxes[i]}"
+              :style="{'--feature-color':colors[i],'--level':(scores[i]??0)+'%'}">
+              <span :style="{color:colors[i]}">{{label}}</span><b>{{scores[i]?.toFixed(1)??'—'}}</b>
             </div>
           </div>
-          <div class="panel-heading"><span class="panel-title">镜像对称性</span></div>
-          <div class="wave-metric-grid symmetry">
-            <div v-for="(p,i) in pairs" :key="p" class="wave-metric" :class="{bad:result?.bad_pairs.includes(p.replace('–','-'))}">
-              <span :aria-label="pairLabel(p)">{{p}}</span><b>{{percent(result?.symmetry[i])}}</b>
-            </div>
-          </div>
-          <div class="wave-baseline">
-            <div class="wave-metric feature" :class="baselineFeature.tone" :title="baselineFeature.title"
-              :style="{'--level':Math.min(100,(baselineFeature.level??0)*50)+'%'}">
-              <strong>区域 7 · 基线</strong>
-              <span>{{baselineLabel}}</span>
-              <b>{{baselineFeature.text}}</b>
-            </div>
-          </div>
-          <div v-if="result?.raw_check?.mode==='observe'" class="algorithm-note">原始波形 · 仅观察 · {{rawLabel}}</div>
-          <div v-for="a in alerts" :key="a.key" class="algorithm-note">{{a.title}} · {{a.status}}</div>
+          <template v-if="isAdmin">
+            <div v-if="result?.raw_check?.mode==='observe'" class="algorithm-note">原始波形 · 仅观察 · {{rawLabel}}</div>
+            <div v-for="a in alerts" :key="a.key" class="algorithm-note">{{a.title}} · {{a.status}}</div>
+          </template>
           <div v-if="isAdmin && acquisition?.dropped" class="algorithm-note">丢块 {{acquisition.dropped}} / {{acquisition.received_blocks}}</div>
           <SignalDiagnostics v-if="isAdmin && (result?.signal || result?.raw_check || acquisition || observing.length || observationHits.length)"
-            :crossing-alarm="state==='NG' && result?.raw_check?.mode==='decide' && result.raw_check.hit===true && result.raw_check.multi_hit===true"
+            :crossing-alarm="state==='波形异常' && result?.raw_check?.mode==='decide' && result.raw_check.hit===true && result.raw_check.multi_hit===true"
             :signal="showTrace?result?.signal:undefined" :source="source.kind" :collector="result?.continuity_unverified" :hits="observationHits">
             <template v-if="result?.raw_check">
               <div>原始波形 · {{rawLabel}}</div>
@@ -881,6 +883,9 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
                   {{check.title}} {{fmt(check.level,2)}}{{check.mode==='observe'?' · 观察':''}}
                 </span>
               </div>
+              <div v-if="result.raw_check.center_offset_pct!=null">相对基线中心 {{fmt(result.raw_check.center_offset_pct,2)}}%</div>
+              <div v-if="result.raw_check.central_cross_pairs!=null">内弧 {{result.raw_check.central_cross_arcs}} · 配对 {{result.raw_check.central_cross_pairs}} · 换序 {{fmt(result.raw_check.central_cross_share,1)}}% · P80 {{fmt(result.raw_check.central_cross_p80,1)}}%</div>
+              <div v-if="result.raw_check.shoulder_votes">肩部尖峰 · 左 {{result.raw_check.shoulder_votes[0]}} · 右 {{result.raw_check.shoulder_votes[1]}} / {{result.raw_check.shoulder_count}}</div>
               <template v-if="isSideCheck(result.raw_check)">
                 <div>触轨占比 {{fmt(result.raw_check.beam_rail,3)}} · 可比轮廓 {{result.raw_check.n50}}</div>
                 <div v-if="!result.raw_check.checks && result.raw_check.left_blocks!=null">外扩块数 · 左 {{result.raw_check.left_blocks}} · 右 {{result.raw_check.right_blocks}}</div>
@@ -900,7 +905,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
             <div v-for="a in observing" :key="a.key">{{a.title}} · {{a.status}}</div>
             <template v-if="result?.signal">
               <template v-if="showTrace && !isSideCheck(result.raw_check) && ['insufficient','no_evidence'].includes(result.signal.trace_state)">
-                <div>{{result.signal.trace_state==='insufficient'?'交叉 · 样本不足':'未见交叉'}}</div>
+                <div>{{result.signal.trace_state==='insufficient'?'左右分组 · 样本不足':'未见左右分组'}}</div>
                 <div>{{fmt(result.signal.trace_begin_s,2)}}–{{fmt(result.signal.trace_end_s,2)}} · 可比轮廓 {{result.signal.trace_count}}</div>
               </template>
               <div>有效采样 {{result.signal.valid.toLocaleString()}} / {{result.signal.samples.toLocaleString()}}</div>
@@ -914,19 +919,19 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
         </section>
         <section class="panel chart-panel wave-chart">
           <div class="panel-heading"><span class="panel-title">指标趋势</span><div class="heading-actions">
-            <button class="btn" :class="{'btn-primary':chartMode==='entropy'}" @click="chartMode='entropy'">熵值</button>
-            <button class="btn" :class="{'btn-primary':chartMode==='symmetry'}" @click="chartMode='symmetry'">对称性</button>
+            <button class="btn" :class="{'btn-primary':chartMode==='body'}" @click="chartMode='body'">主体</button>
+            <button class="btn" :class="{'btn-primary':chartMode==='baseline'}" @click="chartMode='baseline'">基线</button>
           </div></div>
           <div class="chart-body">
             <div class="trend-plot">
-              <div class="trend-scale"><span>1.0</span><span>0.5</span><span>0.0</span></div>
+              <div class="trend-scale"><span>100</span><span>50</span><span>0</span></div>
               <svg viewBox="0 0 470 78" preserveAspectRatio="none" role="img" aria-label="最近五秒的指标趋势">
                 <path d="M0 0H470 M0 39H470 M0 78H470" class="chart-grid" vector-effect="non-scaling-stroke"/>
                 <path v-for="(p,i) in chartPaths" :key="i" :d="p" fill="none" :stroke="chartSeries[i].color" stroke-width="1.6" vector-effect="non-scaling-stroke"/>
               </svg>
               <div class="trend-time"><span>-5</span><span>当前</span></div>
             </div>
-            <ul class="wave-chart-legend" :aria-label="chartMode==='entropy'?'熵值曲线图例':'对称性曲线图例'">
+            <ul class="wave-chart-legend" :aria-label="chartMode==='body'?'主体曲线图例':'基线曲线图例'">
               <li v-for="series in chartSeries" :key="series.label">
                 <span class="wave-chart-swatch" :style="{backgroundColor:series.color}" aria-hidden="true"></span>
                 <span>{{series.label}}</span>
@@ -944,7 +949,6 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
         <button v-if="offline&&canReopen" class="btn btn-muted" :disabled="busy||loginBusy" @click="openVideo()">手动重连</button>
         <span v-if="result?.archive_failed" class="offline" role="alert">异常归档失败，请检查存储</span>
         <span v-else-if="result?.archive_disabled" class="offline">异常归档已关闭</span>
-        <span v-if="videoWidth && isAdmin && !message && !offline">{{videoWidth}} × {{videoHeight}} · 帧率 {{sourceFrameRate.toFixed(1)}}</span>
         <span v-if="message" class="wave-message" role="status">{{message}}</span>
       </div>
       <div v-else class="file-info" role="status">{{configured===null?loginError:''}}</div>
@@ -963,8 +967,8 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
       @submit="authorize" @retry="reconnect" @cancel="loginOpen=false"/>
     <ConfirmLogoutDialog v-if="logoutConfirmOpen&&token" @cancel="logoutConfirmOpen=false" @confirm="confirmLogout"/>
     <div v-if="modal==='calibration'&&isAdmin" class="modal-mask">
-      <section class="calibration-modal wave-calibration" role="dialog" aria-modal="true" aria-label="七区域标定">
-        <div class="modal-header"><h2>七区域标定</h2><button class="modal-close" :disabled="busy" @click="closeModal()">×</button></div>
+      <section class="calibration-modal wave-calibration" role="dialog" aria-modal="true" aria-label="区域标定">
+        <div class="modal-header"><h2>区域标定</h2><button class="modal-close" :disabled="busy" @click="closeModal()">×</button></div>
         <div class="wave-calibration-body">
           <div v-if="snapshot&&layout" class="wave-calibration-frame" :style="{aspectRatio:layout.width+'/'+layout.height,width:'min(100%, calc((100vh - 280px) * '+(layout.width/layout.height)+'))'}">
             <WaveScope :display="snapshot"/>
@@ -973,13 +977,13 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
           <div v-else class="wave-empty">尚未获取标定画面</div>
         </div>
         <div class="wave-calibration-tools">
-          <span class="data-label">1–6 联动 · 7 独立，框顶贴近正常基线下方</span>
+          <span class="data-label">框 1 · 主体　框 2 · 基线下方</span>
           <input v-if="!sourceIsLive" v-model.number="snapshotTime" type="range" min="0" :max="snapshotDuration||1" step=".01" :disabled="busy||!snapshotDuration" @change="getSnapshot"/>
           <button class="btn btn-muted" :disabled="busy" @click="getSnapshot">刷新画面</button>
         </div>
         <div v-if="message" class="wave-modal-message">{{message}}</div>
         <div class="modal-footer">
-          <span>{{followTop?'区域 1–6 高度联动':'固定标定'}}</span>
+          <span>{{followTop?'跟踪顶部':'固定标定'}}</span>
           <div>
             <button class="btn btn-muted" :disabled="busy||!snapshot" @click="useAutoLayout">自动标定</button>
             <button class="btn btn-muted" :disabled="busy||!layout" @click="resetLayout">重置</button>
@@ -1013,8 +1017,8 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
 </template>
 <style scoped>
 .role-switch span{max-width:145px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wave-app .app-header{height:60px;padding:0 14px}
-.wave-app .app-title{font-size:20px}
+.wave-app .app-header{height:60px;padding:0 14px;grid-template-columns:auto minmax(0,1fr) auto;gap:14px}
+.wave-app .app-title{text-align:center;font-size:clamp(16px,1.55vw,24px)}
 .wave-app .header-actions{gap:8px;-webkit-app-region:no-drag}
 .incident-button{position:relative}
 .incident-button.unread::after{content:"";position:absolute;top:3px;right:3px;width:8px;height:8px;border-radius:50%;background:#ff485b;pointer-events:none}
@@ -1025,30 +1029,32 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
 .wave-panel-splitter:hover span,.wave-panel-splitter:focus-visible span,.wave-resizing .wave-panel-splitter span{background:#28b5fa;box-shadow:0 0 8px #28b5fa66}
 .wave-panel-splitter:focus-visible{outline:1px solid #56caff;outline-offset:-2px;border-radius:4px}
 .wave-resizing,.wave-resizing *{cursor:col-resize!important;user-select:none!important}
-.wave-right{overflow:auto}
+.video-panel{container-type:inline-size}
+.video-panel .heading-actions{gap:8px}
+.video-panel .heading-actions .btn{white-space:nowrap}
+@container (max-width:610px){
+  .video-panel .panel-heading{padding:6px 10px;gap:5px;flex-wrap:wrap}
+  .video-panel .heading-actions{gap:5px;flex-wrap:wrap}
+  .video-panel .heading-actions :deep(.btn){padding:6px 8px;font-size:12px}
+}
+.wave-right{overflow:auto;container-type:inline-size;display:grid;grid-template-rows:minmax(100px,3fr) minmax(min-content,5fr) minmax(126px,2fr)}
 .algorithm-note{font-size:12px;color:#f5ca83;margin:0 12px}
-.wave-verdict{display:grid;grid-template-columns:1fr 1fr;gap:6px 16px;padding:12px 16px;align-items:center;flex-shrink:0}
+.wave-verdict{display:grid;grid-template-columns:1.5fr 1fr;gap:8px 12px;padding:12px 4cqw;align-items:center;align-content:center}
 .wave-verdict .status-description{grid-column:1/-1;max-width:none;white-space:normal;overflow-wrap:anywhere;margin:0}
-.wave-baseline{padding:0 12px 10px}
-.wave-baseline .wave-metric{flex-direction:row;align-items:center;gap:12px}
-.wave-baseline b{margin-left:auto}
-.wave-baseline strong{font-size:13px;font-weight:500}
-.wave-verdict strong{display:block;font-size:20px;margin-top:6px}
-.wave-verdict .status-unavailable{font-size:clamp(22px,8cqw,33px);white-space:nowrap}
-.wave-metrics{flex-shrink:0}
+.wave-verdict strong{display:block;font-size:clamp(20px,5.8cqw,32px);font-variant-numeric:tabular-nums;margin-top:8px}
+.wave-verdict .status-unavailable{font-size:clamp(26px,10.5cqw,58px);white-space:nowrap;letter-spacing:.02em}
+.wave-metrics{display:flex;flex-direction:column;min-height:min-content}
 .wave-metrics .panel-heading{min-height:36px;padding:0 12px}
-.wave-metric-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:10px 12px}
-.wave-metric{display:flex;flex-direction:column;gap:5px;padding:7px 9px;border:1px solid #294357;border-radius:5px;background:#12263b;font-variant-numeric:tabular-nums}
-.wave-metric span{font-size:12px;color:#a7bed0}
-.wave-metric b{font-size:18px}
+.wave-metric-grid{display:grid;flex:1;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:10px 12px}
+.wave-metric{display:flex;flex-direction:column;justify-content:center;gap:6px;padding:7px 9px;border:1px solid #294357;border-radius:5px;background:#12263b;font-variant-numeric:tabular-nums}
+.wave-metric span{font-size:clamp(12px,2.9cqw,15px);color:#a7bed0}
+.wave-metric b{font-size:clamp(20px,5.7cqw,32px);line-height:1.2}
 .wave-metric.bad{border-color:#c24b58;color:#ff9198;background:#442631}
 .feature{position:relative;overflow:hidden}
 .feature::after{content:"";position:absolute;left:0;bottom:0;height:2px;width:var(--level);background:var(--feature-color,#dfc27b)}
 .feature.bad::after{background:#ff7784}
-.feature.observed{background:#352d20;border-color:#cc963d;color:#ffd48a}
-.feature.observed::after{background:#efb14c}
-.wave-metric.invalid{border-color:#b78b4a;color:#f2c271}
-.wave-chart{min-height:180px;flex:1}
+.wave-chart{height:auto;min-height:126px}
+.wave-chart .panel-heading{min-height:38px;padding:0 12px}
 .wave-chart .btn{padding:5px 8px}
 .wave-chart .chart-body{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:minmax(0,1fr);gap:10px}
 .trend-plot{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;gap:8px;padding-top:7px;font-size:11px;color:#91acbf}
@@ -1073,28 +1079,30 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
 .wave-calibration-tools{padding:10px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .wave-calibration-tools input{flex:1;min-width:100px}
 .wave-modal-message{padding:8px 20px;color:#ffc67c;font-size:12px}
-/* 矮屏将数值与标签并排，让七区和趋势图共用一屏。展开诊断时仍可滚动。 */
 @media(max-height:880px){
-  .wave-right{gap:8px;container-type:inline-size}
+  .wave-right{gap:8px}
   .wave-verdict{padding:8px 12px}
-  .wave-metrics .panel-heading{min-height:30px}
-  .wave-metric-grid{padding:6px 10px;gap:6px}
-  .wave-metric-grid .wave-metric{flex-direction:row;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:2px;padding:6px 7px}
-  .wave-metric-grid b{font-size:16px}
-  .wave-baseline{padding:0 10px 6px}
-  .wave-chart .panel-heading{min-height:38px;padding:0 10px}
+  .wave-metrics .panel-heading{min-height:32px}
+  .wave-metric-grid{padding:7px 10px;gap:6px}
   .wave-chart-legend{gap:2px;padding:4px 6px}
 }
 @container (max-width:395px){
-  .wave-metric-grid .wave-metric{padding:5px;display:grid;justify-content:start}
+  .wave-metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .wave-metric-grid .wave-metric{padding:5px 6px;flex-direction:row;align-items:center;justify-content:space-between;gap:2px}
   .wave-metric-grid b{font-size:15px}
+}
+@container (max-width:345px){
+  .wave-metric-grid{padding-inline:6px;gap:4px}
+  .wave-metric-grid .wave-metric{flex-wrap:wrap}
+  .wave-verdict .data-label{font-size:12px}
 }
 @media(max-width:1030px){
   .wave-app .app-header{grid-template-columns:auto 1fr auto;gap:12px}
   .wave-app .app-title{text-align:center;font-size:16px}
 }
 @media(max-width:905px){
-  .wave-app .brand-name{display:none}
+  .wave-app .role-switch span{max-width:80px}
+  .wave-app .app-title{letter-spacing:0}
 }
 @media(max-width:980px){
   .wave-app .app-title{font-size:16px}

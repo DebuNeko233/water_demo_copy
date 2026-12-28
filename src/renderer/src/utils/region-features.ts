@@ -134,3 +134,61 @@ export function sideLabel(raw: NonNullable<WaveResult['raw_check']>) {
   if (raw.status === 'WARMUP') return '侧边确认中'
   return prefix + (raw.sparse ? '轮廓不足' : '侧边证据不足')
 }
+
+type Reading = number | null
+function mean(values: Reading[]) {
+  const items=values.filter((v):v is number=>v!=null && Number.isFinite(v))
+  return items.length ? items.reduce((a,b)=>a+b,0)/items.length : null
+}
+
+// 连续轮廓的折返与弯曲。缺测处断开，按每一条轮廓的跨度归一。
+function smoothness(profiles: Reading[][]) {
+  const scores: number[]=[]
+  for(const line of profiles) {
+    const values=line.filter((v):v is number=>v!=null && Number.isFinite(v))
+    if (values.length<5)continue
+    const scale=Math.max(Math.max(...values)-Math.min(...values),1)
+    const bends:number[]=[]
+    for(let j=2;j<line.length;j++){
+      const a=line[j-2], b=line[j-1], c=line[j]
+      if (a!=null && b!=null && c!=null) bends.push(Math.abs(a-2*b+c)/scale)
+    }
+    const bend=mean(bends)
+    if(bend!=null && bends.length>=3)scores.push(1/(1+bend))
+  }
+  return mean(scores)
+}
+
+export const scoreLabels=['框 1 · 轮廓稳定度','框 2 · 基线稳定度','镜像对称性','平滑度','形态复杂度','填充均匀性']
+
+// 六项仅作摘要，始终由后端独立确认判定。稳定度以偏离量/阈值换算，
+// 形态复杂度取有效分区的平均归一化熵，均匀性比较左右对应区的填充量。
+export function monitorScores(r?:WaveResult|null, settings?:WaveSettings|null) {
+  const empty:Reading[]=Array(6).fill(null)
+  if (!r || r.status==='PAUSED' || r.status==='UNKNOWN')return empty
+  const raw=r.raw_check?.mode==='decide'?r.raw_check:undefined
+  if (raw && ['filling','changeover','standby','timeout'].includes(raw.phase))return empty
+  const levels:number[][]=[[],[]]
+  if(raw){
+    for(const [key,c] of Object.entries(raw.checks??{})){
+      if(c.mode==='off'||!Number.isFinite(c.level))continue
+      levels[key.startsWith('base_')?1:0].push(Math.max(0,c.level))
+    }
+  } else if (settings) {
+    regionFeatures(r,settings).forEach(({level},i)=>{
+      if(level!=null)levels[i===6?1:0].push(Math.max(0,level))
+    })
+  }
+  const symmetry=mean(r.symmetry??[])
+  const complexity=mean(r.entropy??[])
+  const counts=r.pixel_counts??[]
+  const balance:Reading[]=[]
+  for(let i=0;i<6;i+=2){
+    const a=counts[i], b=counts[i+1]
+    if(a+b>0) balance.push(2*Math.min(a,b)/(a+b))
+  }
+  return [
+    ...levels.map(list=>list.length?1/(1+Math.max(...list)):null),
+    symmetry,smoothness(r.role_features?.profiles??[]),complexity,mean(balance),
+  ].map(x=>x==null || !Number.isFinite(x)?null:Math.min(100,Math.max(0,100*x)))
+}

@@ -1,5 +1,17 @@
-import type { ReplayClip, ReplayFrame } from '../services/incidents'
+import type { IncidentDetail, ReplayClip, ReplayFrame } from '../services/incidents'
 import type { XYDisplay } from '../services/scope-data'
+
+// 保持旧档的区域号语义，旧区域 2 仍属于主体。
+export function incidentBoxLabel(regions:number[], baseline?:boolean|null) {
+  return [regions.some(id=>id>=1 && id<=6) && '框 1 · 主体',
+          (baseline || regions.includes(7)) && '框 2 · 基线'].filter(Boolean).join('、')
+}
+
+export function replayAnnotation(incident:IncidentDetail, frame?:ReplayFrame) {
+  // 旧片段的首帧可能没有归档标注。只在该事件的定位点使用详情里恢复的标注。
+  if(!frame || (frame.time===0 && frame.frame===incident.frame))return incident
+  return frame
+}
 
 // 用源时间定位，不能假定独立触发、合帧和文件回放都有相同帧间隔。
 export function frameAt(frames:ReplayFrame[], time:number) {

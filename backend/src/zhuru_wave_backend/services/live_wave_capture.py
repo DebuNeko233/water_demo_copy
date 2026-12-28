@@ -132,8 +132,10 @@ class LiveWaveCapture:
                   round(self.source.raw_window_s * chunk.rate))
         window = self.window.append(chunk, length, self.reader.hardware)
         if self.pipeline is None or self.pipeline.rate != chunk.rate:
+            projection = self.pipeline.projection if self.pipeline else None
             self.pipeline = WaveformPipeline(self.source, length/chunk.rate, recording=self.window,
                                              hi=length, unverified=self.reader.hardware)
+            self.pipeline.set_projection(projection)
             if self.reader.hardware:
                 self.pipeline.limits = [8*VOLTS[self.source.device_ranges[CHANNELS.index(ch)]]/255
                                         for ch in self.window.channels]

@@ -158,7 +158,10 @@ class DisplayWindow:
         # 一个显示包可能合并多帧、多个已完成的检测窗。观察模式命中也要保留交叉证据。
         raw = result.get('raw_check') or {}
         self.protect_pending |= result.get('status') == 'NG' or any(
-            row.get('status') == 'NG' or row.get('checks', {}).get('inner_cross', {}).get('hit') is True
+            row.get('status') == 'NG' or any(
+                row.get('checks', {}).get(key, {}).get('hit') is True
+                for key in ('inner_cross', 'central_cross')
+            )
             for row in (raw, *raw.get('windows', ()))
         )
 

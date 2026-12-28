@@ -2,6 +2,7 @@ export interface BaselineROI { x:number; y:number; width:number; height:number }
 export interface WaveLayout {
   width: number
   height: number
+  projection?: [number,number,number,number]
   center_x: number
   top_y: number
   split_y: number
@@ -15,6 +16,8 @@ export interface WaveRectangle { id:number; x:number; y:number; width:number; he
 export type WaveHandle = 'move'|'center'|'outer-left'|'outer-right'|'inner-left'|'inner-right'|'top-left'|'top-right'|'top'|'split'|'bottom'|'baseline-move'|'baseline-left'|'baseline-right'|'baseline-top'|'baseline-bottom'
 export function validateLayout(l: WaveLayout): boolean
 export function defaultLayout(width:number,height:number): WaveLayout
+export function displayRectangles(l:WaveLayout): WaveRectangle[]
+export function dragBox(l:WaveLayout,handle:WaveHandle,dx:number,dy:number): WaveLayout
 export function rectangles(l:WaveLayout): WaveRectangle[]
 export function dragLayout(l:WaveLayout,handle:WaveHandle,dx:number,dy:number): WaveLayout
 

@@ -86,10 +86,10 @@ test('signed-out startup shows the monitor with disabled controls and no login o
 test('verdict hides OK and NG explanations but keeps pending and invalid hints', async () => {
   const Monitor = (await vite.ssrLoadModule('/src/renderer/src/WaveformMonitor.vue')).default
   for (const [status,phase,quality,title,hint] of [
-    ['OK','measuring','ok','OK',null], ['NG','measuring','ok','NG',null], ['NG','timeout','flat','NG',null],
-    ['WARMUP','confirming','ok','准备中','正在确认'],
-    ['WARMUP','standby','flat','准备中','仅有基线'],
-    ['WARMUP','changeover','flat','准备中','换片等待'],
+    ['OK','measuring','ok','波形正常',null], ['NG','measuring','ok','波形异常',null], ['NG','timeout','flat','波形异常',null],
+    ['WARMUP','confirming','ok','检测中','正在确认'],
+    ['WARMUP','standby','flat','仅基线','仅有基线'],
+    ['WARMUP','changeover','flat','仅基线','换片等待'],
     ['UNKNOWN','invalid','few_points','等待波形','有效样点不足'],
     ['UNKNOWN','invalid','gate','检查门控','无有效门控样点'],
     ['UNKNOWN','invalid','algorithm_error','检测失败','计算失败'],
@@ -117,7 +117,7 @@ test('verdict labels preserve source errors, ignore observation-only checks and 
   const {verdictLabel} = await vite.ssrLoadModule('/src/renderer/src/utils/verdict-label.ts')
   const raw = Object.freeze({mode:'decide',phase:'invalid',quality:'gate'})
   for (const [reason, title] of [
-    ['ACQUISITION_GAP','采集中断'], ['ACQUISITION_WAITING','等待采样'], ['ACQUISITION_FILLING','等待确认'],
+    ['ACQUISITION_GAP','采集中断'], ['ACQUISITION_WAITING','等待采集'], ['ACQUISITION_FILLING','检测中'],
     ['ACQUISITION_OFFLINE','离线'], ['NO_DECISION_RULE','未设判定'], ['ALGORITHM_ERROR','检测失败'],
     ['REFERENCE_REQUIRED','缺少参考'], ['HEIGHT_UNAVAILABLE','等待波形'],
   ]) {
@@ -130,7 +130,7 @@ test('verdict labels preserve source errors, ignore observation-only checks and 
   assert.equal(label({quality:'top_clipped'}), '检查量程')
   assert.equal(label({quality:'ok',phase:'invalid_scan'}), '检查扫描')
   assert.equal(label({quality:'unknown_quality'}), '无法判定')
-  assert.equal(verdictLabel(null), '--')
+  assert.equal(verdictLabel(null), '等待采集')
 })
 
 test('only developers see diagnostics when the monitor has signal and observation data', async () => {
@@ -461,4 +461,19 @@ test('source drafts isolate imported axes, hardware ranges and live simulation u
   state.save()
   assert.deepEqual(submitted,{...profiles.hantek,scan_min:-7,device_ranges:[1,10,3,4],device_block_size:4096})
   assert.deepEqual(profiles,saved)
+})
+
+test('two-box monitor summaries are measured, bounded and separate from verdict codes', async () => {
+  const {monitorScores}=await features()
+  const {verdictLabel}=await vite.ssrLoadModule('/src/renderer/src/utils/verdict-label.ts')
+  const sample={status:'NG',raw_check:{mode:'decide',phase:'measuring',checks:{
+    central_cross:{level:3,mode:'decide',hit:true},base_drop:{level:0,mode:'decide',hit:false},
+  }},symmetry:[.95,null,.85],entropy:[.8,.6],pixel_counts:[6,2,0,0,0,0],role_features:{profiles:[[1,2,3,4,5]]}}
+  assert.deepEqual(monitorScores(sample).map(Math.round),[25,100,90,100,70,50])
+  for(const [status,label] of [['NG','波形异常'],['OK','波形正常'],['WARMUP','检测中']])
+    assert.equal(verdictLabel({...sample,status}),label)
+  const waiting={status:'WARMUP',raw_check:{mode:'decide',phase:'changeover'}}
+  assert.equal(verdictLabel(waiting),'仅基线')
+  assert.ok(monitorScores(waiting).every(x=>x===null))
+  assert.equal(verdictLabel({...waiting,status:'UNKNOWN',reason:'ACQUISITION_GAP'}),'采集中断')
 })

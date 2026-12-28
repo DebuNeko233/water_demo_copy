@@ -41,21 +41,24 @@ def protrusion(pairs, cfg):
         c, w = c[ix], w[ix]
     wide = np.percentile(w, 85)
     inner = np.flatnonzero((w >= 0.32 * wide) & (w <= 0.83 * wide))
-    votes = []
-    for j in inner:
-        use = (w >= w[j] + 0.06 * wide) & (w <= w[j] + 0.26 * wide)
-        if use.sum() < 3:
-            continue
-        # 以较宽组的左右边界中位数为包络，避免一条孤立轨迹影响所有判断。
-        left = median(c[use] - 0.5 * w[use])
-        right = median(c[use] + 0.5 * w[use])
-        extra = max(left - c[j] + 0.5 * w[j], c[j] + 0.5 * w[j] - right)
-        outside = extra / wide >= cfg.protrusion / 100
-        votes.append(outside)
-    if len(votes) < 4:
+    # 一次构造比较掩码，各行独立求两个端点中位数，避免高频窗逐弧 Python 排序。
+    # 矩阵两维均不超过 384。无效元素排到末尾，不参与取中间位置。
+    use = (w >= w[inner, None] + .06 * wide) & (w <= w[inner, None] + .26 * wide)
+    counts = use.sum(axis=1)
+    valid = counts >= 3
+    if np.count_nonzero(valid) < 4:
         return None
-    count = sum(votes)
-    return float(count / len(votes)) if count >= 3 else 0.0
+    inner, counts, use = inner[valid], counts[valid], use[valid]
+    row = np.arange(len(inner))
+
+    def medians(values):
+        ordered = np.sort(np.where(use, values, np.inf), axis=1)
+        return (ordered[row, (counts - 1) // 2] + ordered[row, counts // 2]) * .5
+
+    left, right = medians(c - .5*w), medians(c + .5*w)
+    extra = np.maximum(left - c[inner] + .5*w[inner], c[inner] + .5*w[inner] - right)
+    count = np.count_nonzero(extra / wide >= cfg.protrusion / 100)
+    return float(count / len(inner)) if count >= 3 else 0.0
 
 
 def shifted_inner(levels, cfg):

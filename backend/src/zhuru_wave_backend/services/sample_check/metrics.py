@@ -3,9 +3,12 @@
 import numpy as np
 
 from ..dual_trace import classify
+from ..point_tracking import baseline_span
+from .central import central_cross
 from .sections import extract, geometry, inner_cross, pairs_only
 from .clipped import side_features, side_levels
 from .shape import measurements, profile
+from .shoulders import shoulder_peaks
 from .stability import nesting, rising_slopes
 
 
@@ -109,6 +112,7 @@ def evaluate(blocks, steps, cfg, prepared=None):
         spread98=float(peak - bottom),
         adc_step=steps[1] if steps else 0.0,
     )
+    out['baseline_bounds'] = baseline_span(x, y, base, height, out['adc_step'])
     if top_clipped:
         # 幅高太小，截面滞回带会落在量化噪声或饱和带内。
         if height < 16 * steps[1]:
@@ -129,7 +133,9 @@ def evaluate(blocks, steps, cfg, prepared=None):
     points = extract(usable, cfg) if prepared is None else prepared
     pairs = pairs_only(points)
     levels = [pairs[h] for h in cfg.core]
-    flags = [shape.get('shape_hit', False)]
+    section = points.get(50) if cfg.enabled('inner_cross') else None
+    shoulder = shoulder_peaks(usable, cfg, out, section)
+    flags = [shape.get('shape_hit', False), shoulder]
     if cfg.enabled('base_noise') and height > 0:
         flags.append(cfg.report(out, 'base_noise', (base - bottom) * 100 / height))
     if any(cfg.enabled(k) for k in ('center', 'symmetry', 'left_expansion', 'right_expansion')):
@@ -140,6 +146,11 @@ def evaluate(blocks, steps, cfg, prepared=None):
         if sides:
             flags.append(cfg.report(out, 'dispersion', max(sides) * 10))
     flags.append(inner_cross(points, cfg, step, out))
+    flags.append(central_cross(usable, cfg, out))
+    # 若只开启了内弧或肩部判据，不能借无关的外轮廓数量给出正常结论。
+    selected = {k for k, mode in cfg.check_modes.items() if mode == 'decide'}
+    if selected and selected <= {'central_cross', 'shoulder'} and selected.isdisjoint(out.get('checks', {})):
+        return dict(out, quality='few_contours')
     nested = nesting(levels, cfg)
     out.setdefault('checks', {}).update(nested.pop('checks', {}))
     out.update(nested)
@@ -157,7 +168,7 @@ def evaluate(blocks, steps, cfg, prepared=None):
     out.update(zip(('n30', 'n50', 'n70'), counts))
     out['core_sections'] = cfg.core
     enough = min(counts[1], max(counts[0], counts[2])) >= 16
-    if not enough and not shape.get('shape_hit'):
+    if not enough and not shape.get('shape_hit') and not shoulder:
         return dict(out, quality='few_contours')
     flags.append(out['nest_hit'])
     if groups and enough:
@@ -165,6 +176,10 @@ def evaluate(blocks, steps, cfg, prepared=None):
         flags.append(out['multi_hit'])
     if not any(flags) and not shape and any(cfg.decides(k) for k in ('flank', 'depression', 'notch', 'imbalance')):
         return dict(out, quality='coverage')
+    # 触发稀疏且内弧太少时沿用原有的相邻整秒扩窗，不延后其他判据已命中的异常。
+    if (not any(flags) and 1 < len(blocks) < 16 and cfg.decides('central_cross')
+            and 0 < out.get('central_cross_candidates', 0) < 16):
+        out['sparse'] = True
     return dict(out, hit=bool(any(flags)), quality='ok')
 
 

@@ -23,6 +23,7 @@ ACTIONS = {
     '/api/waveform/archive/import': '导入配置',
     '/api/waveform/archive/export': '导出配置',
     '/api/waveform/open': '打开监测会话',
+    '/api/video/align': '手动对框',
     '/api/video/detection/start': '开启检测',
     '/api/video/detection/stop': '停止检测',
     '/api/video/seek': '回放定位',

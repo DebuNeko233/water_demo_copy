@@ -105,7 +105,7 @@ test('a transient read failure retries the same session and clears the stale ver
   assert.equal(page.state.value,'重试中')
   assert.equal(page.result.value,null)
   await sleep(340)
-  assert.equal(page.state.value,'OK')
+  assert.equal(page.state.value,'波形正常')
   assert.equal(env.opens.length,1)
   assert.equal(page.isDetecting.value,true)
   assert.ok(env.reads>=2)
@@ -127,7 +127,7 @@ test('failed live reader offers an explicit restart, even if reopening fails onc
   assert.equal(page.canReopen.value,true)
   env.failOpen=false
   await page.openVideo()
-  assert.equal(page.state.value,'OK')
+  assert.equal(page.state.value,'波形正常')
   assert.ok(env.opens.every(req=>req.detecting && req.start_time_s===0 && !req.admin_token))
 })
 

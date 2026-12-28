@@ -12,6 +12,7 @@ export interface Incident {
   duration: number|null
 }
 export interface IncidentDetail extends Incident {
+  can_view_rules?: boolean
   continuity_unverified?: boolean
   actor: Pick<Operation,'username'|'role'|'account_id'>|null
   hits: string[]

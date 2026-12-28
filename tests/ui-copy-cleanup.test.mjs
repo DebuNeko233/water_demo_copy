@@ -52,7 +52,8 @@ test('live monitoring keeps actionable warnings outside collapsed diagnostics', 
   assert.match(visible, /丢块 {{acquisition\.dropped}}/)
   assert.match(visible, /row.status==='执行失败'/)
   assert.doesNotMatch(visible, /trace-diagnostic|trace-row/)
-  assert.doesNotMatch(visible, /波形正常|acquisition\.queued/)
+  assert.match(visible, /波形正常.*波形异常/)
+  assert.doesNotMatch(visible, /准备中|acquisition\.queued/)
 })
 
 test('playback reserves its footer for feedback and retains recording integrity warnings', () => {

@@ -61,3 +61,15 @@ test('independent trigger exports preserve both the verdict and the continuity f
   assert.equal(row[header.indexOf('continuity_unverified')],'true')
   assert.equal(row[header.indexOf('abnormal_run_s')],'1.000000')
 })
+
+test('one export row can carry two raw windows including central, signed offset and paired shoulder votes',()=>{
+  const row = {time_s:2,frame_index:60,status:'NG',entropy:Array(6).fill(null),symmetry:Array(3).fill(null),
+    abnormal_run_s:0,bad_regions:[],bad_pairs:[],invalid_regions:[],
+    raw_check:{mode:'decide',windows:[{central_cross_share:32,center_offset_pct:-2,shoulder_votes:[2,9]},
+                                    {central_cross_share:26,center_offset_pct:3,shoulder_votes:[1,8]}]}}
+  const [columns,values]=waveformCSV([row]).split('\r\n').map(line=>line.split(','))
+  assert.equal(columns.length,values.length)
+  assert.equal(values[columns.indexOf('raw_center_offset_pct')],'-2;3')
+  assert.equal(values[columns.indexOf('raw_central_cross_share')],'32;26')
+  assert.equal(values[columns.indexOf('raw_shoulder_votes')],'2/9;1/8')
+})

@@ -11,7 +11,7 @@ const { monitorRequestAllowed: allowed } = await import('data:text/javascript;ba
 
 test('desktop exposes only the monitor routes and expected methods', () => {
   for (const [method, path] of [['GET', '/api/waveform/algorithms'], ['POST','/api/users/operations'],
-    ['POST','/api/waveform/open'], ['POST','/api/video/detection/stop']]) {
+    ['POST','/api/waveform/open'], ['POST','/api/video/align'], ['POST','/api/video/detection/stop']]) {
     assert.equal(allowed(method, path), true)
     assert.equal(allowed(method === 'GET' ? 'POST' : 'GET', path), false)
     for (const suffix of ['/', '?x', '/../open', '%2f']) assert.equal(allowed(method, path+suffix), false)

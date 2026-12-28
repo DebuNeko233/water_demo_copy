@@ -13,7 +13,7 @@ const writes = new Set([
   '/api/video/source/config', '/api/video/source/save', '/api/video/source/recording-info',
   '/api/video/snapshot', '/api/waveform/profile/save', '/api/waveform/archive/export',
   '/api/waveform/archive/import', '/api/waveform/open', '/api/waveform/alarm', '/api/waveform/acquisition/status', '/api/video/next',
-  '/api/video/seek', '/api/video/detection/start', '/api/video/detection/stop',
+  '/api/video/seek', '/api/video/align', '/api/video/detection/start', '/api/video/detection/stop',
 ])
 
 export function monitorRequestAllowed(method: string, path: string): boolean {

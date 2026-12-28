@@ -2,6 +2,7 @@
 
 from base64 import b64decode
 from dataclasses import asdict
+import json
 
 import numpy as np
 import pytest
@@ -155,8 +156,22 @@ def test_api_raw_decision_batch_seek_and_archive(tmp_path, monkeypatch):
         detail = post(c, 'incidents/detail', admin_token=token, id=event['id'])
         assert detail['rules']['raw_check']['mode'] == 'decide'
         assert detail['wave']['geometry'] == [30000, 40000]
-        assert detail['regions'] == []
+        assert detail['regions'] == [7] and detail['baseline_bad']
+        assert detail['hits'] == ['基线下移']
         assert detail['raw_check']['stability_hit']
+        replay = post(c, 'incidents/replay', admin_token=token, id=event['id'])
+        anchor, = [frame for frame in replay['frames'] if frame['time'] == 0]
+        assert anchor['regions'] == [7] and anchor['baseline_bad']
+        # 已有旧档未写入原始判定的命中区域。只读时恢复，不改数据库或原始压缩包。
+        store = c.app.state.incidents
+        with store.connection() as db:
+            old = json.loads(db.execute('SELECT info FROM incidents').fetchone()[0])
+            old.update(hits=['原始波形'], regions=[], baseline_bad=False)
+            db.execute('UPDATE incidents SET info=?', (json.dumps(old),))
+        restored = post(c, 'incidents/detail', admin_token=token, id=event['id'])
+        assert restored['hits'] == detail['hits'] and restored['regions'] == [7] and restored['baseline_bad']
+        with store.connection() as db:
+            assert json.loads(db.execute('SELECT info FROM incidents').fetchone()[0]) == old
         seek = post(c, 'video/seek', session_id=sid, time_s=2, admin_token=token)
         assert not seek['display'].get('protect_crossings')
         assert post(c, 'video/next', session_id=sid)['result']['raw_check']['phase'] == 'filling'

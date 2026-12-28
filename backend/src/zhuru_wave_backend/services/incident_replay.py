@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 import zstandard as zstd
 
 from .recording_bundle import MAX_ARCHIVE
+from .wave_alarm import describe
 
 SECONDS = 3
 # 仅用于首帧余辉初始化，不扩展用户可拖动的时间轴。
@@ -79,9 +80,14 @@ class ReplayBuffer:
             ref.users += 1
             batches.append(ref)
         display = dict(display, batches=batches)
-        self.frames.append(dict(time=t, trigger=bool(uid), frame=result['frame_index'], ng=result['status'] == 'NG',
-                                layout=result.get('active_layout') or layout, regions=result['bad_regions'],
-                                baseline_bad=result.get('baseline_bad'), display=display))
+        ng = result['status'] == 'NG'
+        regions, baseline = result['bad_regions'], result.get('baseline_bad')
+        if ng and ((result.get('raw_check') or {}).get('mode') == 'decide' or result.get('bad_pairs')):
+            regions = describe(result)[1]
+            baseline = 7 in regions
+        self.frames.append(dict(time=t, trigger=bool(uid), frame=result['frame_index'], ng=ng,
+                                layout=result.get('active_layout') or layout, regions=regions,
+                                baseline_bad=baseline, display=display))
         while self.pending and t >= self.pending[0][1] + SECONDS - EPS:
             self._flush()
         # 高频硬件超出预算时缩短片段，绝不丢掉已触发事件的零点。

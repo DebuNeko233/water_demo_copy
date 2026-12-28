@@ -42,7 +42,8 @@ class IncidentCapture:
         self.recent = deque()
         self.last = 0.
         self.started = 0.
-        self.alarm_id = None
+        self.incident_id = None
+        self.replay_uid = None
         self.first_uid = None
         self.elapsed = 0.
 
@@ -171,7 +172,8 @@ class IncidentCapture:
                     truncated=first>lo-pad or stop<hi+pad)
         self.store.submit_followup(self.store.save_wave, uid, meta, values)
 
-    def observe(self, source, cap, detector, result, live, *, freeze=None, alarm_id=None):
+    def observe(self, source, cap, detector, result, live, *, freeze=None, incident_id=None):
+        self.replay_uid = None
         if not self.store.enabled or not self.store.worker:
             return
         try:
@@ -199,12 +201,12 @@ class IncidentCapture:
                 return
             self.in_ng = True
             self.started = self.last
-            # 同一会话的报警编号跨短暂恢复保持不变。只累计 NG 时长，不重写首帧或重复打包。
-            if alarm_id and alarm_id == self.alarm_id and self.first_uid:
+            # 同一会话的事件编号跨短暂恢复保持不变。只累计 NG 时长，不重写首帧或重复打包。
+            if incident_id and incident_id == self.incident_id and self.first_uid:
                 if self.store.resume(self.first_uid):
                     self.active = self.first_uid
                 return
-            self.alarm_id = alarm_id
+            self.incident_id = incident_id
             self.first_uid = None
             self.elapsed = 0.
             projection = None
@@ -232,6 +234,8 @@ class IncidentCapture:
                     self.store.failure()
             self.active = self.store.begin(source, detector, result, self.actor, projection, display)
             self.first_uid = self.active
+            # 重提醒也会冻结新画面，但只有首次建档才能创建回放锚点。
+            self.replay_uid = self.active
             if self.active and result.get('signal'):
                 try:
                     self._signal(self.active, cap, live, raw)

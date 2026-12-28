@@ -15,13 +15,13 @@ from .incident_capture import IncidentCapture
 from .wave_alarm import WaveAlarms
 from .sample_check.stream import SampleStream
 from .waveform_alignment import active_geometry, align_trace
-from .point_tracking import PointTracker
+from .point_tracking import PointTracker, preserve_guard
 from .waveform_detection import WaveLayout, WaveSettings, WaveformDetector
 from .wave_errors import InvalidFrame, SessionExpired
 from .video_source import VideoSourceSettings, open_capture, LIVE_SOURCES, LIVE_WAVES
 from .live_wave_capture import LiveWaveCapture
 from .scope_data import DisplayWindow
-from .calibration_view import calibration_snapshot
+from .calibration_view import bounds_of, calibration_snapshot
 
 
 class VideoDimensionsMismatch(InvalidFrame):
@@ -112,6 +112,7 @@ class PythonVideoStream:
         self._live_event = None
         self._live_packet: dict | None = None
         self._live_overlay_result: dict | None = None
+        self._overlay_ms: int | None = None
         self._live_serial = 0
         self._live_served = 0
         self._live_error = ''
@@ -185,7 +186,7 @@ class PythonVideoStream:
         settings = source_settings or VideoSourceSettings()
         if waveform_settings is None or (waveform_layout is None and not (
                 req.detecting and waveform_settings.auto_calibrate)):
-            raise InvalidFrame('请先完成七区域标定')
+            raise InvalidFrame('请先完成波形标定')
         if settings.kind in LIVE_WAVES:
             if req.start_time_s:
                 raise InvalidFrame('实时采集只允许从当前时刻打开波形会话')
@@ -476,6 +477,35 @@ class PythonVideoStream:
         finally:
             cap.release()
 
+    def align(self, session_id: str) -> dict:
+        """使用当前门控窗口当场对框，暂停回放时也无需读取下一帧。"""
+        with self._lock:
+            self._verify(session_id)
+            cap = self._cap
+            if self._detector.settings.raw_check.mode != 'decide':
+                raise InvalidFrame('请在原始波形判定模式使用手动对框')
+            valid = cap.summary and cap.quality in ('', 'ACQUISITION_CONTINUITY_UNVERIFIED')
+            fit = cap.pipeline.points.fit(cap.source, cap.pipeline.projection) if valid else None
+            if fit is None:
+                raise InvalidFrame('未找到完整波形和基线，已保留原框')
+            self._calibrate_once(fit)
+            self._points.last = fit.layout
+            self._points.updated = self._point_time()
+            result = dict(active_geometry(fit.layout), tracked_bounds=[fit.top, fit.base])
+            self._layout_projection(result)
+            if self._live_packet and not self._live_packet.get('ended'):
+                self._live_packet = dict(self._live_packet, result={**self._live_packet['result'], **result})
+            return result
+
+    def _point_time(self):
+        if isinstance(self._cap, LiveWaveCapture):
+            return self._cap.previous.received if self._cap.previous is not None else None
+        return self._next_index / self._fps
+
+    def _layout_projection(self, result):
+        if result.get('active_layout') and self._cap.pipeline and self._cap.pipeline.projection:
+            result['active_layout'] = dict(result['active_layout'], projection=list(self._cap.pipeline.projection))
+
     def _point_geometry(self, summary, realtime, blocking):
         cfg = self._detector.settings
         if cfg.raw_check.mode != 'decide':
@@ -487,7 +517,8 @@ class PythonVideoStream:
             self._calibration_since = None
         cap = self._cap
         valid = summary and not blocking
-        fit = cap.pipeline.points.fit(cap.source) if valid else None
+        pipe = cap.pipeline
+        fit = pipe.points.fit(cap.source, pipe.projection) if valid else None
         if self._calibration_pending and valid:
             # 硬件按首个有效块开始计时，设备打开或断流等待时间不能充当采样时间。
             ready = True
@@ -497,23 +528,35 @@ class PythonVideoStream:
                 ready = cap.previous.received - self._calibration_since >= cap.source.raw_window_s
             if ready and fit is not None:
                 self._calibrate_once(fit)
+            elif fit and fit.projection != pipe.projection:
+                fit = None
+        elif fit and fit.projection != pipe.projection:
+            # 只有视野越界才重投影。不得把本窗基线下移当成新的正常高度。
+            anchored = fit
+            if self._detector.layout and cfg.height_anchor:
+                anchored = preserve_guard(fit, self._detector.layout, cfg.height_anchor,
+                                          pipe.projection or bounds_of(cap.source))
+            if anchored is None:
+                fit = None
+            else:
+                self._calibrate_once(anchored)
         layout = self._detector.layout
         if layout is None:
             return None, None
-        bounds, tracked = self._points.follow(fit, layout, self._detector.settings)
+        bounds, tracked = self._points.follow(fit, layout, self._detector.settings, self._point_time())
         return bounds, tracked or layout
 
     def _calibrate_once(self, fit):
         # 只替换会话内的几何和锚点。旧框的轮廓参考不能套在新框上，也不从未知波形学习。
         layout = fit.layout
-        cfg = replace(self._detector.settings, height_anchor=(fit.top, fit.base),
+        cfg = replace(self._detector.settings, track_points=True, height_anchor=(fit.top, fit.base),
                       center_anchor=layout.center_x, role_reference=(), entropy_ranges=(),
                       width_anchor=(layout.outer_half_width, layout.inner_half_width, layout.top_half_width))
-        self._detector = WaveformDetector(layout, cfg)
+        self._cap.pipeline.set_projection(fit.projection)
+        self._detector.realign(layout, cfg)
         self._points = PointTracker()
         self._calibration_pending = False
         self._live_overlay_result = None
-        self._history.clear()
 
     def _reset_live_clock(self) -> None:
         # 会话起点与解码完成时刻使用同一个高精度时钟。采集接收、超时仍用 monotonic。
@@ -550,7 +593,7 @@ class PythonVideoStream:
                     display = self._display.live(self._cap, time.monotonic(), preview_only=True)
             if not display:
                 return
-            uid = capture.active if display.get('capture') else None
+            uid = capture.replay_uid if display.get('capture') else None
             if not display.get('capture'):
                 display = self._display.keyframe(display, self._view_state())
             layout = self._detector.layout
@@ -583,7 +626,20 @@ class PythonVideoStream:
         sample_stream = self._sample_stream
         # 独立触发限制结论的覆盖范围，不否决已经采到的观测窗。
         blocking = quality if quality != 'ACQUISITION_CONTINUITY_UNVERIFIED' else ''
-        point_geometry = self._point_geometry(summary, realtime, blocking)
+        # 原始主判定逐触发消费。硬件可能每秒上百次触发，只有画面观察量按 30 Hz 刷新。
+        # PointWindow 仍收集每块的门控点和峰值，过短的显示窗口按半窗刷新。
+        if (realtime and cap.reader.hardware and self._detecting and not blocking and summary
+                and sample_stream and sample_stream.cfg.mode == 'decide'):
+            now = cap.previous.host_ms
+            if (self._live_overlay_result is not None and self._overlay_ms is not None
+                    and 0 < now - self._overlay_ms < min(1000 / 30, cap.source.raw_window_s * 500)):
+                summary['geometry_updated'] = False
+            else:
+                self._overlay_ms = now
+        else:
+            self._overlay_ms = None
+        reuse = (summary and not summary['geometry_updated'] and self._live_overlay_result is not None)
+        point_geometry = None if reuse and realtime else self._point_geometry(summary, realtime, blocking)
         if blocking:
             if sample_stream and blocking != 'ACQUISITION_FILLING':
                 sample_stream.reset()
@@ -592,7 +648,7 @@ class PythonVideoStream:
         if self._detecting:
             assert isinstance(self._detector, WaveformDetector)
             # 最后一个完整形态窗可以继续展示，但不能再次推进报警时长和学习历史。
-            if summary and not summary['geometry_updated'] and self._live_overlay_result is not None:
+            if reuse:
                 data = dict(self._live_overlay_result, time_s=t)
             else:
                 try:
@@ -634,6 +690,7 @@ class PythonVideoStream:
             _, tracked = align_trace(self._detector.layout, self._detector.settings.height_anchor,
                                      cap.pipeline.trace)
             result.update(active_geometry(tracked))
+        self._layout_projection(result)
         result.update(session_id=self._id, frame_index=index,
                       continuity_unverified=cap.continuity_unverified,
                       history_ready=result['status'] not in ('WARMUP', 'UNKNOWN', 'PAUSED'),
@@ -668,7 +725,7 @@ class PythonVideoStream:
                 packet['alarm_id'] = self._alarms.latest
         if self._incidents and self._detecting:
             self._incidents.observe(self._source_kind, cap, self._detector, result, realtime,
-                                    freeze=freeze, alarm_id=self._alarms.latest)
+                                    freeze=freeze, incident_id=self._alarms.incident_id)
             result['archive_failed'] = self._incidents.store.failed
             result['archive_disabled'] = not self._incidents.store.enabled
         if with_preview and 'display' not in packet:

@@ -21,6 +21,7 @@ from .scope_render import render
 from . import replay_storage
 from .wave_storage import output_folder
 from .recording_bundle import MAX_ARCHIVE, pack_event, read_event
+from .wave_alarm import describe
 
 
 def now():
@@ -36,14 +37,25 @@ def digest(value):
     return sha256(encode(value).encode()).hexdigest()[:16]
 
 
+def review_titles(info):
+    # 保留原规则 ID、版本与已归档的配置，避免把旧规则名中的“区域 2”误读成基线框。
+    names = {'区域熵值': '主体轮廓异常'}
+    rules = info['profile']['rules']
+    for key, label in (('expansion', '外扩'), ('contour', '侧边与顶部'), ('baseline', '基线入侵')):
+        if key in rules:
+            names[rules[key]['title']] = label
+            rules[key]['title'] = label
+    info['hits'] = [names.get(title, title) for title in info['hits']]
+
+
 def snapshot(detector, result):
     settings = asdict(detector.settings)
     rules = {a.key: {'title': a.title, 'mode': mode, 'version': a.version}
              for a, mode in detector.plan.enabled}
-    if result.get('raw_check',{}).get('mode') == 'decide':
+    if (result.get('raw_check') or {}).get('mode') == 'decide':
         for rule in rules.values():
             rule['mode'] = 'observe'
-        rules['raw_check'] = dict(title='原始波形',mode='decide',version='5')
+        rules['raw_check'] = dict(title='原始波形',mode='decide',version='6')
     profile = dict(layout=asdict(detector.layout) if detector.layout else None, settings=settings, rules=rules)
     hits = [rules[key]['title'] for key in result['triggered_algorithms'] if key in rules]
     if not settings['role_detection']:
@@ -54,12 +66,19 @@ def snapshot(detector, result):
     if result['baseline_bad'] and 'baseline' not in result['triggered_algorithms']:
         hits.append('基线越界')
     reference = settings['role_reference'] if settings['role_detection'] else settings['entropy_ranges']
+    regions = result['bad_regions']
+    baseline_bad = result.get('baseline_bad')
     if 'raw_check' in rules:
+        # 原始主判定会清空旧分区的命中信息，归档与报警应使用同一份判定窗。
+        hits, regions = describe(result)
+        baseline_bad = 7 in regions
         reference = None
+    elif result['bad_pairs']:
+        regions = describe(result)[1]
     return dict(continuity_unverified=result.get('continuity_unverified', False),
                 raw_check=result.get('raw_check'), profile=profile, reference=digest(reference) if reference else None,
-                active_layout=result.get('active_layout'), baseline_bad=result.get('baseline_bad'),
-                hits=hits, regions=result['bad_regions'], pairs=result['bad_pairs'],
+                active_layout=result.get('active_layout'), baseline_bad=baseline_bad,
+                hits=hits, regions=regions, pairs=result['bad_pairs'],
                 reports=result['algorithms'], baseline_pixels=result['baseline_pixels'],
                 entropy=result['entropy'], symmetry=result['symmetry'], frame=result['frame_index'],
                 time_s=result['time_s'], abnormal_s=result['abnormal_run_s'])
@@ -343,6 +362,14 @@ class IncidentStore:
         if row is None:
             raise LookupError
         info, assets = json.loads(row['info']), json.loads(row['assets'])
+        # 旧档只写了“原始波形”。用随档案保留的证据恢复标注，不套用当前阈值或改写原文件。
+        if (info.get('raw_check') or {}).get('mode') == 'decide' and not info['regions']:
+            titles, regions = describe(info)
+            if regions:
+                info.update(hits=titles, regions=regions, baseline_bad=7 in regions)
+        elif info.get('pairs'):
+            info['regions'] = describe(dict(bad_regions=info['regions'], bad_pairs=info['pairs']))[1]
+        review_titles(info)
         wave_data, display = self._evidence(row, assets, detail=True)
         missing = (bool(info.get('wave')) and wave_data is None) or ('scope' in assets and display is None)
         wave = info.get('wave') if wave_data is not None else None

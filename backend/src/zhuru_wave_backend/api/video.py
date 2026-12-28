@@ -44,6 +44,16 @@ def video_seek(req: VideoSeekInput, request: Request) -> dict:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.post('/align')
+def align(req: VideoStopInput, request: Request) -> dict:
+    try:
+        return stream_for(request, req, 'detect').align(req.session_id)
+    except SessionExpired as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except InvalidFrame as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.post('/detection/start')
 def start_detection(req: VideoStopInput, request: Request) -> dict:
     try:

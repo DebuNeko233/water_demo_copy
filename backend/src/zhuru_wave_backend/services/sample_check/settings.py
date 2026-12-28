@@ -24,12 +24,14 @@ RULES = (
     Rule('left_expansion', '左侧异常外扩', '外部轮廓'),
     Rule('right_expansion', '右侧异常外扩', '外部轮廓'),
     Rule('flank', '两侧斜率异常', '外部轮廓'),
+    Rule('central_cross', '中央内弧交叉', '内部轮廓', 'decide', (('central_share', '换序配对占比'),)),
     Rule('inner_cross', '内部波形交叉', '内部轮廓', 'observe', (('cross_share', '交叉轨迹占比'),)),
     Rule('protrusion', '内部轮廓外伸', '内部轮廓', 'decide', (('nesting', '外伸轨迹占比'),)),
     Rule('inner_shift', '内部轮廓偏移', '内部轮廓'),
     Rule('dispersion', '轨迹异常离散', '内部轮廓', 'observe'),
     Rule('dual', '交叉', '多重波形', 'decide', (('fine_gap', '小间距复查'),)),
     Rule('multiple', '三重及以上交叉', '多重波形'),
+    Rule('shoulder', '肩部尖峰', '顶部形态', 'decide', (('shoulder_share', '同侧复现占比'),)),
     Rule('depression', '顶部中央凹陷', '顶部形态'),
     Rule('notch', '顶部局部缺口', '顶部形态'),
     Rule('imbalance', '顶部左右倾斜', '顶部形态'),
@@ -46,6 +48,8 @@ CATALOG = {r.key: r for r in RULES}
 class SampleSettings:
     mode: Mode = 'decide'
     timeout_s: int = 5
+    shoulder: float = 5
+    shoulder_share: float = 40
     depression: float = 25
     notch: float = 12
     imbalance: float = 12
@@ -59,6 +63,8 @@ class SampleSettings:
     symmetry: float = 10
     left_expansion: float = 42.5
     right_expansion: float = 42.5
+    central_cross: float = 15
+    central_share: float = 20
     inner_cross: float = 1.5
     cross_share: float = 15
     inner_shift: float | None = None

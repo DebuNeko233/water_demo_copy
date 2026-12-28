@@ -53,7 +53,13 @@ def page(body: Page, request: Request):
 
 @router.post('/detail')
 def detail(body: Event, request: Request):
-    return read(request, body, lambda store: store.detail(body.id, request.app.state.audit))
+    result = read(request, body, lambda store: store.detail(body.id, request.app.state.audit))
+    result['can_view_rules'] = request.state.actor['role'] == 'developer'
+    if not result['can_view_rules']:
+        # 保留现场可见的异常现象、两框标注和回放，不下发检测配置与规则诊断。
+        result.update(raw_check=None, rules={}, reports={}, reference=None, version='',
+                      pairs=[], baseline_pixels=None)
+    return result
 
 
 @router.post('/view')

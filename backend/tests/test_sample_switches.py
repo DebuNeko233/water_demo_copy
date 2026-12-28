@@ -15,7 +15,8 @@ def test_registry_and_saved_switches(tmp_path, monkeypatch):
     old = WaveProfile(version=5, settings={'raw_check': {'mode': 'observe', 'protrusion': 5}})
     cfg = old.settings.raw_check
     assert cfg.inner_shift == 15 and cfg.mode == 'observe'
-    assert cfg.sections == HEIGHTS and len(cfg.check_modes) == 21
+    assert cfg.sections == HEIGHTS and set(cfg.check_modes) == set(CATALOG)
+    assert cfg.decides('central_cross') and (cfg.central_cross, cfg.central_share) == (15, 20)
     assert {k for k, v in cfg.check_modes.items() if v == 'observe'} == {'inner_cross', 'dispersion', 'base_noise'}
     assert not cfg.enabled('top_shift')
     with TestClient(create_app()) as client:
@@ -24,8 +25,9 @@ def test_registry_and_saved_switches(tmp_path, monkeypatch):
         assert [r['key'] for r in defaults['sample_rules']] == list(CATALOG)
         profile = client.get('/api/waveform/profile').json()
         raw = profile['settings']['raw_check']
-        raw.update(sections=[70, 20, 40, 60], inner_cross=1.75, cross_share=25)
-        raw['check_modes'].update(inner_cross='decide', notch='off')
+        raw.update(sections=[70, 20, 40, 60], inner_cross=1.75, cross_share=25,
+                   central_cross=18, central_share=23)
+        raw['check_modes'].update(inner_cross='decide', central_cross='observe', notch='off')
         saved = client.post('/api/waveform/profile/save', json={'admin_token': token, 'profile':profile})
         assert saved.status_code == 200
     with TestClient(create_app()) as client:
@@ -35,6 +37,7 @@ def test_registry_and_saved_switches(tmp_path, monkeypatch):
     assert check.sections == (20, 40, 60, 70) and set(check.core) <= set(check.sections)
     assert check.decides('inner_cross') and not check.enabled('notch')
     assert check.cross_share == 25 and check.inner_cross == 1.75
+    assert check.check_modes['central_cross'] == 'observe' and (check.central_cross, check.central_share) == (18, 23)
     path = tmp_path / 'profile.zip'
     export_wave_profile(loaded, path)
     assert read_wave_profile(path) == loaded
@@ -43,7 +46,7 @@ def test_registry_and_saved_switches(tmp_path, monkeypatch):
 @pytest.mark.parametrize('bad', [
     {'check_modes': {'bad': 'off'}}, {'check_modes': {'dual': 'enabled'}},
     {'sections': [20, 55]}, {'sections': [25, 25, 50]}, {'sections': [25, 51, 75]},
-    {'cross_share': 0}, {'base_noise': 101},
+    {'cross_share': 0}, {'base_noise': 101}, {'central_share': 0}, {'central_cross': 101},
 ])
 def test_reject_invalid(bad):
     with pytest.raises(ValueError):

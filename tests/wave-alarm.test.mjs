@@ -76,3 +76,73 @@ test('可切换未读报警，先读第二条也不丢第一条或重复弹出',
   await tick()
   assert.equal(queue.alarm.value,undefined)
 })
+
+test('同一事件按新提醒刷新未读波形，已读后再次命中仍弹出，不抢其他事件选中状态', async () => {
+  const alerts = [
+    {id:1,incident_id:1}, {id:2,incident_id:2},
+    {id:3,incident_id:2}, {id:4,incident_id:2}, {id:5,incident_id:2},
+  ]
+  globalThis.window = {desktop:{backend:{request:async (_,__,body)=>alerts[body.after]}}}
+  const queue=useWaveAlarm()
+  queue.notify('live',2)
+  await tick()
+  queue.notify('live',3)
+  await tick()
+  assert.deepEqual(queue.pending.value.map(x=>x.id),[1,3])
+  assert.equal(queue.alarm.value.id,1)
+  queue.select(3)
+  queue.notify('live',4)
+  await tick()
+  assert.equal(queue.alarm.value.id,4)
+  queue.acknowledge()
+  queue.acknowledge()
+  queue.notify('live',4)
+  await tick()
+  assert.equal(queue.alarm.value,undefined)
+  queue.notify('live',5)
+  await tick()
+  assert.equal(queue.alarm.value.id,5)
+})
+
+test('读确认期间的迟到画面不会使原事件立即重弹',async()=>{
+  let reply
+  globalThis.window={desktop:{backend:{request:(_,__,body)=>body.after===0
+    ? Promise.resolve({id:1,incident_id:1}):new Promise(resolve=>{reply=resolve})}}}
+  const queue=useWaveAlarm()
+  queue.notify('live',1)
+  await tick()
+  queue.notify('live',2)
+  queue.acknowledge()
+  reply({id:2,incident_id:1})
+  await tick()
+  assert.equal(queue.alarm.value,undefined)
+  queue.notify('live',3)
+  reply({id:3,incident_id:1})
+  await tick()
+  assert.equal(queue.alarm.value.id,3)
+})
+
+test('满 12 条未读时原位更新，第 13 个事件在已读后再补取',async()=>{
+  let calls=0
+  globalThis.window={desktop:{backend:{request:async(_,__,body)=>{
+    calls++
+    const id=body.after+1
+    return {id,incident_id:id===13?12:id}
+  }}}}
+  const queue=useWaveAlarm()
+  queue.notify('live',12)
+  await tick()
+  queue.notify('live',13)
+  await tick()
+  assert.equal(queue.pending.value.length,12)
+  assert.equal(queue.pending.value.at(-1).id,13)
+  queue.notify('live',14)
+  await tick()
+  queue.notify('live',14)
+  await tick()
+  assert.equal(calls,14)
+  queue.acknowledge()
+  await tick()
+  assert.equal(queue.pending.value.length,12)
+  assert.equal(queue.pending.value.at(-1).id,14)
+})

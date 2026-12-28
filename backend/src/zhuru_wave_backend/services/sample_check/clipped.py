@@ -2,6 +2,7 @@
 
 import numpy as np
 
+from ..point_tracking import center_offset
 from .sections import extract, inner_cross, pairs_only
 
 # 只有三个截面都能稳定测量时，才允许给出侧边正常结论。
@@ -128,7 +129,12 @@ def side_features(blocks, steps, out, lo, hi, cfg, *, quality='top_clipped'):
         hit = all(sections) and min(out[f'center_spread{k}'] for k in (30, 50, 70)) >= 2 * cfg.center / 100
     # 无 TTL 时回扫也可能经过两端，不能只凭单侧散点补判。
     if out['center_spread50'] is not None:
-        hit = cfg.report(out, 'center', out['center_spread50'] * 100, hit)
+        # 整体偏移和双侧来回分离是两类证据。保留旧分离检测的多层确认。
+        shift = center_offset([(a + b) / 2 for a, b in bounds], out.get('baseline_bounds'))
+        if shift is not None and cfg.enabled('center'):
+            out['center_offset_pct'] = shift
+        hit = cfg.report(out, 'center', max(out['center_spread50'] * 100, abs(shift or 0.)),
+                         hit or (shift is not None and abs(shift) >= cfg.center))
     expanded = outer_blocks(x, y, valid, triggers, lo, hi, out, cfg)
     outer = not normal_size and expanded
     # 外扩补判只针对稀疏窗。密集窗的外扩迹象可以阻止判正常，不额外触发 NG。

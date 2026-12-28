@@ -1,21 +1,22 @@
 import { computed, ref, shallowRef } from 'vue'
 import { readWaveAlarm, type WaveAlarm } from '../services/waveform-video'
 
-// 取图与读帧独立。收到新报警时只追加到左侧，不覆盖正在查看的波形。
+// 新事件追加标签，持续命中只更新本事件的画面。旧后端每次提醒即一个独立事件。
+const incident = (item:WaveAlarm) => item.incident_id ?? item.id
 export function useWaveAlarm() {
   const pending = shallowRef<WaveAlarm[]>([])
   const selected = ref(0)
   const alarm = computed(() => pending.value.find(item => item.id === selected.value) ?? pending.value[0])
   let session = '', latest = 0, fetched = 0, read = 0, generation = 0
-  const readAhead = new Set<number>()
-  let loading = false
+  const readAhead = new Map<number, number>()
+  let loading = false, waitingForSlot = false
   let retry: ReturnType<typeof setTimeout> | undefined
 
   function clear(keepRead = false) {
     generation++
     clearTimeout(retry)
     retry = undefined
-    loading = false
+    loading = waitingForSlot = false
     selected.value = 0
     pending.value = []
     latest = 0
@@ -28,20 +29,33 @@ export function useWaveAlarm() {
   }
 
   async function load() {
-    if (loading || retry || fetched >= latest) return
+    if (loading || waitingForSlot || retry || fetched >= latest) return
     const current = generation
     loading = true
     try {
       // 长时间无人值守时限制前端常驻波形数量，读完再从会话缓存补取。
-      while (fetched < latest && pending.value.length < 12) {
+      while (fetched < latest) {
         const item = await readWaveAlarm(session, fetched)
         if (current !== generation) return
         if (!item || item.id <= fetched) {
           latest = fetched
           break
         }
+        const key = incident(item)
+        const existing = pending.value.find(row => incident(row) === key)
+        // 标签已满时仍可原位刷新现有事件。新事件留在后端，腾出位置后再取。
+        if (!existing && pending.value.length >= 12) {
+          waitingForSlot = true
+          break
+        }
         fetched = item.id
-        if (!readAhead.has(item.id)) pending.value = [...pending.value, item]
+        if (item.id <= (readAhead.get(key) ?? 0)) continue
+        if (existing) {
+          pending.value = pending.value.map(row => row === existing ? item : row)
+          if (selected.value === existing.id) selected.value = item.id
+        } else {
+          pending.value = [...pending.value, item]
+        }
       }
     } catch {
       if (current === generation) {
@@ -70,9 +84,11 @@ export function useWaveAlarm() {
     const index = pending.value.indexOf(item)
     const rest = pending.value.filter(row => row !== item)
     // 允许先读后来的报警。换班重取未读画面时，不能重新弹出已处理的项。
-    readAhead.add(item.id)
+    // 已通知但取图仍在路上的同一事件也归本次已读。不同事件不受影响。
+    readAhead.set(incident(item), Math.max(item.id, latest))
     read = rest.length ? rest[0]!.id - 1 : fetched
-    for (const id of readAhead) if (id <= read) readAhead.delete(id)
+    for (const [key, id] of readAhead) if (id <= read) readAhead.delete(key)
+    waitingForSlot = false
     pending.value = rest
     selected.value = (rest[index] ?? rest[index - 1])?.id ?? 0
     void load()

@@ -521,3 +521,48 @@ def test_queue_peak_survives_drain_and_resets_per_session():
     assert stats['received_blocks'] == 20 and stats['dropped_full'] == stats['dropped'] == 4
     reader.close()
     assert Acquisition(source).stats()['queue_peak'] == 0
+
+
+def test_hardware_display_throttle_preserves_all_new_samples(monkeypatch):
+    from dataclasses import replace
+    from zhuru_wave_backend.services.video_stream import PythonVideoStream, WaveVideoOpenInput
+    from zhuru_wave_backend.services.waveform_detection import WaveSettings
+    from test_monitor_phase_one import LAYOUT
+
+    source = VideoSourceSettings(kind='hantek')
+    cap = LiveWaveCapture(source, start=False)
+    stream = PythonVideoStream()
+    monkeypatch.setattr(stream, '_live_loop', lambda sid: None)
+    monkeypatch.setattr(cap.reader, 'take', lambda: (replace(signal(0), host_ms=1000), cap.reader.stats()))
+    try:
+        stream._open_capture(WaveVideoOpenInput(detecting=True), source, LAYOUT, WaveSettings(), cap)
+        fresh = []
+        for i in range(1, 11):
+            cap.accept(replace(signal(i), host_ms=1000+10*i), cap.reader.stats())
+            result = stream._next_locked(with_preview=False, received=True)['result']
+            assert result['signal']['start_index'] == 400*i
+            assert stream._sample_stream.expected == 400*(i+1)
+            assert result['raw_check']['windows'] == []
+            if result['signal']['geometry_updated']:
+                fresh.append(i)
+        assert fresh == [4, 8]
+        cap.accept(replace(signal(13), host_ms=1110), cap.reader.stats())
+        row = stream._next_locked(with_preview=False, received=True)['result']
+        assert row['reason'] == 'ACQUISITION_GAP' and row['status'] == 'UNKNOWN'
+        assert stream._sample_stream.expected is None
+    finally:
+        stream.close()
+
+
+@pytest.mark.parametrize('size', [4096, 8192])
+def test_trigger_queue_limits_by_points_without_extending_expiry(size):
+    from dataclasses import replace
+    reader = Acquisition(VideoSourceSettings(kind='hantek', device_block_size=size))
+    capacity = reader.stats()['capacity']
+    assert capacity * size == 40 * 8192
+    for i in range(capacity + 1):
+        reader.publish(replace(signal(i), received=time.monotonic()-1))
+    block, state = reader.take(0)
+    assert block is None and state['dropped_full'] == 1
+    assert state['dropped_expired'] == capacity
+    reader.close()

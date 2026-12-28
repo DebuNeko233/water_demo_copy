@@ -44,6 +44,7 @@ class WaveformPipeline:
         self.density = np.zeros((self.height, self.width), np.int64)
         self.previous = None
         self.points = PointWindow()
+        self.projection = None
         self.trace = None
         self.limits = self._limits()
         self.trace_interval = None
@@ -99,15 +100,25 @@ class WaveformPipeline:
         return (valid & (x >= s.scan_min) & (x <= s.scan_max)
                 & (y >= s.beam_min) & (y <= s.beam_max))
 
-    def _accumulate(self, first, stop, sign, received=None):
+    def _accumulate(self, first, stop, sign, received=None, *, collect=True):
         s = self.source
+        bounds = self.projection or (s.scan_min, s.scan_max, s.beam_min, s.beam_max)
+        x0, x1, y0, y1 = bounds
         for block in self.blocks(first, stop):
             x, y, valid = self.gated(block)
-            inside = self._visible(x, y, valid)
-            if sign > 0:
-                self.points.add(block.start, x, y, inside, received)
-            accumulate(block.samples, self.columns, inside,
-                       (s.scan_min, s.scan_max, s.beam_min, s.beam_max), sign, self.density)
+            if sign > 0 and collect:
+                self.points.add(block.start, x, y, valid, received)
+            inside = valid & (x >= x0) & (x <= x1) & (y >= y0) & (y <= y1)
+            accumulate(block.samples, self.columns, inside, bounds, sign, self.density)
+
+    def set_projection(self, bounds):
+        """重投影当前观察栅格，计数和判定仍使用原始电压。"""
+        if bounds != self.projection:
+            self.projection = bounds
+            if self.previous:
+                self.density.fill(0)
+                self._accumulate(*self.previous.geometry, 1, collect=False)
+                self._refresh_trace()
 
     def project(self, window, *, received=None, gap=False):
         old = self.previous
@@ -118,7 +129,7 @@ class WaveformPipeline:
         if received is not None:
             if gap:
                 self.points = PointWindow()
-            self.points.trigger(self.base+lo, received, self.source.raw_window_s)
+            self.points.trigger(self.base+lo, received, self.source.raw_window_s, self.rate)
         else:
             self.points.begin(self.base+lo, self.base+hi, reset=not rolling)
         if rolling:
@@ -128,10 +139,13 @@ class WaveformPipeline:
             self.density.fill(0)
             self._accumulate(lo, hi, 1, received)
         self.previous = window
+        self._refresh_trace()
+        return True
+
+    def _refresh_trace(self):
         # 七区沿用历史一像素邻域，计数栅格不膨胀。
         self.trace = cv2.dilate((self.density > 0).astype(np.uint8),
                                 np.ones((3, 3), np.uint8)).astype(bool)
-        return True
 
     def dual_trace(self, index):
         tick = math.floor(2*index/self.fps + 1e-10)

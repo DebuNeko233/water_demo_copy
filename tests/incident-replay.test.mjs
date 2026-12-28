@@ -7,12 +7,24 @@ const code=readFileSync(new URL('../src/renderer/src/utils/incident-replay.ts',i
 const {outputText}=ts.transpileModule(code,{
   compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022},
 })
-const {frameAt,abnormalBands,replayDisplay}=await import('data:text/javascript;base64,'+Buffer.from(outputText).toString('base64'))
+const {frameAt,abnormalBands,replayDisplay,incidentBoxLabel,replayAnnotation}=await import('data:text/javascript;base64,'+Buffer.from(outputText).toString('base64'))
 const frames=[-.6,-.12,0,.03,.09,.4].map((time,i)=>({
   time,ng:i===2||i===3||i===5,trigger:i===2||i===5,indices:[i,i+1],
   display:{reset:true,bounds:[0,2,0,3],capture:{view:{level:1},restart:false}},
 }))
 const clip={frames,batches:[0,1,2,3,4,5,6].map(stop=>({stop}))}
+
+test('报警和历史合并旧区域，定位点恢复标注且不污染其他帧',()=>{
+  assert.equal(incidentBoxLabel([2,3,4,5,6]),'框 1 · 主体')
+  assert.equal(incidentBoxLabel([7]),'框 2 · 基线')
+  assert.equal(incidentBoxLabel([],true),'框 2 · 基线')
+  assert.equal(incidentBoxLabel([1,2,7]),'框 1 · 主体、框 2 · 基线')
+  const incident={frame:30,regions:[3,4]}
+  const anchor={frame:30,time:0,regions:[]}
+  assert.equal(replayAnnotation(incident,anchor),incident)
+  assert.deepEqual(replayAnnotation(incident,{...anchor,time:.1}).regions,[])
+  assert.deepEqual(replayAnnotation(incident,{...anchor,frame:31}).regions,[])
+})
 
 test('source time clamps irregular frames and marks each NG interval',()=>{
   assert.deepEqual([-9,-.31,-.01,0,.03,.2,1].map(t=>frameAt(frames,t)),[0,0,1,2,3,4,5])

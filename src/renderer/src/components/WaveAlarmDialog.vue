@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { WaveAlarm } from '../services/waveform-video'
+import { incidentBoxLabel } from '../utils/incident-replay'
 import WaveScope from './WaveScope.vue'
 
 const props = defineProps<{alarm: WaveAlarm; pending: WaveAlarm[]}>()
@@ -40,7 +41,7 @@ onBeforeUnmount(() => dialog.value?.close())
     <div class="body">
       <div v-if="pending.length>1" class="tabs" role="tablist" aria-label="未读报警" aria-orientation="vertical"
            @keydown.up.prevent="moveTab(-1)" @keydown.down.prevent="moveTab(1)">
-        <button v-for="item in pending" :id="'alarm-tab-'+item.id" :key="item.id" role="tab"
+        <button v-for="item in pending" :id="'alarm-tab-'+item.id" :key="item.incident_id ?? item.id" role="tab"
                 :aria-selected="item.id===alarm.id" :tabindex="item.id===alarm.id?0:-1"
                 aria-controls="alarm-detail" @click="emit('select',item.id)">
           <b>{{item.titles.join('、')}}</b>
@@ -51,11 +52,11 @@ onBeforeUnmount(() => dialog.value?.close())
                :aria-labelledby="pending.length>1?'alarm-tab-'+alarm.id:undefined">
         <div id="wave-alarm-issue">
           <strong :class="{multiple:alarm.titles.length>1}">{{alarm.titles.join('、')}}</strong>
-          <span v-if="alarm.regions.length">区域 {{alarm.regions.join('、')}}</span>
+          <span v-if="alarm.regions.length">{{incidentBoxLabel(alarm.regions)}}</span>
         </div>
         <div class="stamp">{{alarm.clock?'发生时间':'回放位置'}}<time>{{timestamp(alarm)}}</time></div>
         <div v-if="alarm.display?.batches.length" class="alarm-wave" aria-label="报警时波形">
-          <WaveScope :key="alarm.id" recorded :display="alarm.display" :layout="alarm.layout"
+          <WaveScope :key="alarm.incident_id ?? alarm.id" recorded :display="alarm.display" :layout="alarm.layout"
                      :bad="alarm.regions" :baseline-bad="alarm.regions.includes(7)"/>
         </div>
         <p v-else>报警时无可显示的波形</p>

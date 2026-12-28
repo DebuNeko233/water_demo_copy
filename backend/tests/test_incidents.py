@@ -54,7 +54,9 @@ def test_batch_event_matches_first_ng_and_synchronized_samples(root):
         query = dict(id=event['id'], admin_token=token)
         detail = post('incidents/detail', **query)
         assert detail['frame']==ng[0]['frame_index'] and detail['regions']==[7]
-        assert detail['rules']['baseline']['version'] and detail['version']
+        assert detail['can_view_rules'] and detail['rules']['baseline']['version'] and detail['version']
+        assert all('区域' not in item['title'] for item in detail['rules'].values())
+        assert all('区域' not in title for title in detail['hits'])
         assert detail['reports']['baseline']['triggered']
         assert '开启检测' in {r['action'] for r in detail['operations']}
         assert 'images' not in detail
@@ -125,7 +127,11 @@ def test_reader_boundaries_and_stale_login(root):
         key = post('users/login', username='supervisor',password='incident-reader')['admin_token']
         query = dict(id=1,admin_token=key)
         assert post('incidents/list',admin_token=key)['rows']
-        assert post('incidents/detail', **query)['display']
+        detail = post('incidents/detail', **query)
+        assert detail['display'] and detail['hits'] and detail['regions'] == [7]
+        assert not detail['can_view_rules']
+        assert not any(detail[key] for key in ('rules', 'reports', 'raw_check', 'reference',
+                                               'version', 'pairs', 'baseline_pixels'))
         assert post('incidents/view', **query)['display']
         assert post('incidents/replay', **query)['frames']
         assert client.post('/api/incidents/replay',json={**query,'path':'elsewhere'}).status_code==422
@@ -432,14 +438,18 @@ def test_short_recovery_reuses_event_and_excludes_ok_time(root):
     alarms = WaveAlarms()
     detector = WaveformDetector(None, WaveSettings())
     try:
-        for t, status in [(0, 'NG'), (3, 'OK'), (13, 'NG'), (15, 'OK'), (25.1, 'NG'), (29, 'OK')]:
-            result = dict(detector.empty_result(t), frame_index=int(30*t), status=status)
+        for t, status in [(0, 'NG'), (1, 'NG'), (3, 'OK'), (13, 'NG'), (14, 'NG'),
+                          (15, 'OK'), (25.1, 'NG'), (29, 'OK')]:
+            result = dict(detector.empty_result(t), frame_index=int(30*t), status=status,
+                          bad_regions=[7] if status == 'NG' else [])
             alarms.observe(result, None, False, lambda: None)
-            capture.observe('demo', None, detector, result, False, alarm_id=alarms.latest)
+            capture.observe('demo', None, detector, result, False, incident_id=alarms.incident_id)
+            assert bool(capture.replay_uid) == (t in (0, 25.1))
             store.jobs.join()
             if t == 13:
                 event, = store.page(None, 5)['rows']
                 assert event['outcome'] == 'active'
+        assert alarms.latest == 5
         newer, older = store.page(None, 5)['rows']
         assert older['outcome'] == newer['outcome'] == 'recovered'
         assert older['duration'] == 5 and newer['duration'] == pytest.approx(3.9)

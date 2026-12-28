@@ -79,7 +79,10 @@ def simulated(source, stop):
 
 class Acquisition:
     """采集从不等待检测。满队列保留最新块，以丢弃计数和序号共同判定缺口。"""
-    def __init__(self, source, capacity=16):
+    def __init__(self, source, capacity=None):
+        if capacity is None:
+            # 按每通道点数限制硬件缓存，覆盖秒窗计算的短时积压。仍按 500 ms 丢弃过期块。
+            capacity = 40 * MAX_BLOCK_SIZE // source.device_block_size if source.kind == 'hantek' else 16
         if capacity < 1:
             raise ValueError('检测队列容量必须大于零')
         self.source = source

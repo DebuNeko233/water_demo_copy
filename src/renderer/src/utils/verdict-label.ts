@@ -2,8 +2,8 @@ import type { WaveResult } from '../services/waveform-video'
 
 const reasonLabels: Record<string, string> = {
   ACQUISITION_OFFLINE: '离线',
-  ACQUISITION_WAITING: '等待采样',
-  ACQUISITION_FILLING: '等待确认',
+  ACQUISITION_WAITING: '等待采集',
+  ACQUISITION_FILLING: '检测中',
   ACQUISITION_GAP: '采集中断',
   NO_DECISION_RULE: '未设判定',
   ALGORITHM_ERROR: '检测失败',
@@ -33,9 +33,14 @@ const qualityLabels: Record<string, string> = {
 
 // 只替换界面标题。采集状态优先于旧的分窗结果，观察项不参与主判定。
 export function verdictLabel(result?: WaveResult | null): string {
-  if (!result || result.status === 'PAUSED') return '--'
-  if (result.status === 'WARMUP') return '准备中'
-  if (result.status !== 'UNKNOWN') return result.status
+  if (!result || result.status === 'PAUSED') return '等待采集'
+  if (result.status === 'OK') return '波形正常'
+  if (result.status === 'NG') return '波形异常'
+  if (result.status === 'WARMUP') {
+    const raw = result.raw_check
+    if (raw?.mode === 'decide' && ['standby','changeover'].includes(raw.phase)) return '仅基线'
+    return '检测中'
+  }
   const reason = reasonLabels[result.reason]
   if (reason) return reason
   const raw = result.raw_check

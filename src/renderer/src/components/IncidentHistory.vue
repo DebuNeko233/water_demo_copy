@@ -4,6 +4,7 @@ import WaveScope from './WaveScope.vue'
 import IncidentPlayback from './IncidentPlayback.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { getIncident, getPlot, listIncidents, type Incident, type IncidentDetail, type IncidentPlot } from '../services/incidents'
+import { incidentBoxLabel } from '../utils/incident-replay'
 
 const props=defineProps<{token:string;liveState:string}>()
 const emit=defineEmits<{close:[];viewed:[latest:Incident|undefined]}>()
@@ -11,6 +12,9 @@ const dialog=ref<HTMLDialogElement>()
 const rows=ref<Incident[]>([]), selected=ref<IncidentDetail>(), plot=ref<IncidentPlot>()
 const busy=ref(false), more=ref(false), error=ref(''), warning=ref('')
 const tabs={snapshot:'异常波形',wave:'同步波形',rules:'判定依据',audit:'邻近操作'}
+const visibleTabs=computed(()=>(Object.keys(tabs) as (keyof typeof tabs)[])
+  .filter(key=>key!=='rules'||selected.value?.can_view_rules))
+const boxes=computed(()=>selected.value?incidentBoxLabel(selected.value.regions,selected.value.baseline_bad):'')
 const tab=ref<keyof typeof tabs>('snapshot')
 const annotated=ref(true)
 const currentId=ref<number>()
@@ -72,7 +76,7 @@ async function choose(item:Incident,refresh=false){
     selected.value=data
     Object.assign(item,{evidence:data.evidence,outcome:data.outcome,duration:data.duration})
     if(!refresh){
-      tab.value=data.display||data.evidence==='writing'?'snapshot':data.wave?'wave':'rules'
+      tab.value=data.display||data.evidence==='writing'?'snapshot':data.wave?'wave':data.can_view_rules?'rules':'audit'
       mode.value='split'
       zoom.value=false
     }
@@ -120,7 +124,7 @@ onBeforeUnmount(()=>{request++;clearTimeout(pending);dialog.value?.close()})
       <svg class="pulse" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>
       <h2>异常记录</h2>
       <span v-if="warning" class="warn">{{warning}}</span>
-      <span class="live" :class="{danger:liveState==='NG'}">现场 <b>{{liveState}}</b></span>
+      <span class="live" :class="{danger:liveState==='波形异常'}">现场 <b>{{liveState}}</b></span>
       <button class="icon" aria-label="刷新异常记录" title="刷新" :disabled="busy" @click="load()">
         <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/></svg>
       </button>
@@ -152,6 +156,7 @@ onBeforeUnmount(()=>{request++;clearTimeout(pending);dialog.value?.close()})
                 <time>{{day(selected.at)}}　{{clock(selected.at)}}</time>
                 <span>{{sources[selected.source]}}</span>
                 <span>帧 {{selected.frame}}</span>
+                <span v-if="boxes">{{boxes}}</span>
                 <span v-if="selected.duration!==null">持续 {{selected.duration.toFixed(2)}} s</span>
                 <span v-if="evidence[selected.evidence]" class="warn">{{evidence[selected.evidence]}}</span>
               </div>
@@ -163,15 +168,15 @@ onBeforeUnmount(()=>{request++;clearTimeout(pending);dialog.value?.close()})
             </div>
           </div>
           <nav aria-label="异常证据">
-            <button v-for="(title,key) in tabs" :key="key" :aria-pressed="tab===key" @click="show(key)">{{title}}</button>
+            <button v-for="key in visibleTabs" :key="key" :aria-pressed="tab===key" @click="show(key)">{{tabs[key]}}</button>
             <label v-if="tab==='snapshot'&&selected.display&&selected.layout">
-              <input v-model="annotated" type="checkbox" role="switch">七区标注
+              <input v-model="annotated" type="checkbox" role="switch">显示标注
             </label>
           </nav>
           <template v-if="tab==='snapshot'">
             <IncidentPlayback v-if="selected.display&&selected.replay" :key="selected.id" :incident="selected" :token="token" :annotated="annotated"/>
             <div v-else-if="selected.display" class="picture">
-              <WaveScope :display="selected.display" :layout="annotated?selected.layout:null"
+              <WaveScope recorded :display="selected.display" :layout="annotated?selected.layout:null"
                          :bad="selected.regions" :baseline-bad="selected.baseline_bad"/>
               <small v-if="selected.reconstructed">判定窗重绘</small>
             </div>
@@ -201,15 +206,13 @@ onBeforeUnmount(()=>{request++;clearTimeout(pending);dialog.value?.close()})
               </template>
             </template>
           </template>
-          <section v-else-if="tab==='rules'">
+          <section v-else-if="tab==='rules'&&selected.can_view_rules">
             <dl>
               <template v-if="selected.actor"><dt>启动账号</dt><dd>{{selected.actor.username}} · {{roles[selected.actor.role]}}</dd></template>
               <dt>监测时间</dt><dd>{{selected.time_s.toFixed(3)}} s</dd>
               <dt>配置</dt><dd>{{selected.version}}</dd>
               <dt>参考</dt><dd>{{selected.reference||'无'}}</dd>
-              <template v-if="selected.regions.length"><dt>命中区域</dt><dd>{{selected.regions.join('、')}}</dd></template>
-              <template v-if="selected.baseline_pixels!==null"><dt>区域 7</dt><dd>{{selected.baseline_pixels}} px</dd></template>
-              <template v-if="selected.pairs.length"><dt>对称异常</dt><dd>{{selected.pairs.join('、')}}</dd></template>
+              <template v-if="!selected.rules.raw_check&&selected.baseline_pixels!==null"><dt>基线越界像素</dt><dd>{{selected.baseline_pixels}}</dd></template>
             </dl>
             <table>
               <thead><tr><th>检测项</th><th>版本</th><th>模式</th><th>命中</th></tr></thead>

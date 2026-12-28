@@ -2,6 +2,7 @@
 import numpy as np
 
 from ..dual_trace import contours
+from ..point_tracking import center_offset
 
 
 # 每窗只保留有限数量的交点。超过预算时用完整样点重算，绝不截短后判定。
@@ -142,8 +143,11 @@ def geometry(levels, cfg, lo, hi, out):
     if len(centers) < 2 or hi <= lo:
         return False
     mid, scale = (hi + lo) / 2, 100 / (hi - lo)
+    shift = center_offset(centers, out.get('baseline_bounds'))
+    if shift is not None and cfg.enabled('center'):
+        out['center_offset_pct'] = shift
     flags = [
-        cfg.report(out, 'center', abs(np.median(centers) - mid) * scale),
+        cfg.report(out, 'center', abs(shift) if shift is not None else None),
         cfg.report(out, 'symmetry', np.ptp(centers) * 2 * scale),
         cfg.report(out, 'left_expansion', max(0, mid - np.median(left)) * scale),
         cfg.report(out, 'right_expansion', max(0, np.median(right) - mid) * scale),

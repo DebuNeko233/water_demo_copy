@@ -16,6 +16,6 @@ def simulation_defaults():
         'profile': WaveProfile.model_validate_json(path.read_text(encoding='utf-8')),
         'display': dict(RAW_DISPLAY),
         'notice': '适用于中央隆起并入外框的模拟 CSV：200 kSa/s、640×480、0.04 s 窗口。'
-                  '按截图标定：1/2 外侧扩展、3/4 两侧、5/6 窄顶条、7 基线下方。'
-                  '将同时采用测试用七区域位置和量程；仅在使用七区轮廓判定时需要为实测数据建立正常参考。',
+                  '上框覆盖波形主体，下框位于基线下方。'
+                  '将同时采用测试用框位和量程。仅使用轮廓判定时需要建立正常参考。',
     }

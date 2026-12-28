@@ -193,6 +193,11 @@ def count_baseline_intrusion(frame, roi, settings):
 
 class WaveformDetector:
     def __init__(self, layout: WaveLayout | None, settings: WaveSettings | None = None):
+        self.realign(layout, settings)
+        self.reset()
+
+    def realign(self, layout, settings):
+        """仅更新分区观察几何，保留正在进行的报警及恢复计时。"""
         self.layout = layout
         self.settings = settings or WaveSettings()
         modes = self.settings.algorithm_modes
@@ -200,7 +205,6 @@ class WaveformDetector:
         if layout is not None and layout.baseline is None and 'baseline' not in modes:
             modes = {**modes, 'baseline': 'off'}
         self.plan = AlgorithmPlan(modes)
-        self.reset()
 
     def reset(self):
         self.status = "WARMUP"
@@ -365,6 +369,7 @@ REGION_FILL_OPACITY = 0.16
 def render_waveform_frame(frame, layout, result):
     if result.get('active_layout'):
         current = dict(result['active_layout'])
+        current.pop('projection', None)
         current.pop('side_top_y', None)  # 兼容旧结果中的独立侧框上沿。
         roi = current.get('baseline')
         layout = WaveLayout(**{**current, 'baseline': BaselineROI(**roi) if roi else None})

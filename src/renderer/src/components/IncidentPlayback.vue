@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, onBeforeUnmount, onMounted, ref, shallowRef} from 'vue'
 import {getReplay, type IncidentDetail, type ReplayClip} from '../services/incidents'
-import {abnormalBands, frameAt, replayDisplay} from '../utils/incident-replay'
+import {abnormalBands, frameAt, replayAnnotation, replayDisplay} from '../utils/incident-replay'
 import WaveScope from './WaveScope.vue'
 
 const props=defineProps<{incident:IncidentDetail;token:string;annotated:boolean}>()
@@ -9,6 +9,7 @@ const clip=shallowRef<ReplayClip>()
 const display=shallowRef(props.incident.display!)
 const index=ref(0), playing=ref(false), speed=ref(1)
 const frame=computed(()=>clip.value?.frames[index.value])
+const annotation=computed(()=>replayAnnotation(props.incident,frame.value))
 const start=computed(()=>clip.value?.frames[0].time??0)
 const end=computed(()=>clip.value?.frames.at(-1)?.time??0)
 const bands=computed(()=>clip.value?abnormalBands(clip.value.frames):[])
@@ -72,8 +73,8 @@ onBeforeUnmount(()=>{closed=true;clearTimeout(timer);pause()})
 
 <template>
   <div class="screen">
-    <WaveScope :display="display" :layout="annotated?(frame?frame.layout:incident.layout):null"
-               :bad="frame?.regions??incident.regions" :baseline-bad="frame?frame.baseline_bad:incident.baseline_bad"
+    <WaveScope :display="display" :layout="annotated?annotation.layout:null"
+               :bad="annotation.regions" :baseline-bad="annotation.baseline_bad"
                :recorded="true"/>
     <small v-if="!clip">{{message}}</small>
   </div>
@@ -93,7 +94,7 @@ onBeforeUnmount(()=>{closed=true;clearTimeout(timer);pause()})
     <select aria-label="回放速度" :value="speed" @change="speed=Number(($event.target as HTMLSelectElement).value)">
       <option v-for="rate in [0.25,0.5,1,2]" :key="rate" :value="rate">{{rate}}×</option>
     </select>
-    <button @click="seek(0)">定位 NG</button>
+    <button @click="seek(0)">定位异常</button>
   </div>
 </template>
 

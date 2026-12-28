@@ -25,11 +25,11 @@ SCAN/BEAM 通过原有源设置、标定、播放和检测接口接入；扩展�
 | POST /api/users/password | 开发者提交 admin_token 和 password 修改本人密码 |
 | POST /api/users/operations | 设备账号或开发者提交 admin_token、可选 before 和 limit（1 至 100），返回 rows 和 more。记录含 id、at（UTC）、role、username、account_id、action、status |
 | POST /api/incidents/list | 设备账号或开发者提交 admin_token、可选 before 和 limit（1 至 50），按事件 ID 倒序分页 |
-| POST /api/incidents/detail | 同上权限，提交 admin_token、id，返回事件详情和邻近操作，含可选的 display、layout、baseline_bad、reconstructed 和 replay（pending、ready 或 null） |
+| POST /api/incidents/detail | 同上权限，提交 admin_token、id，返回事件详情和邻近操作，含可选的 display、layout、baseline_bad、reconstructed 和 replay（pending、ready 或 null）。仅开发者 can_view_rules 为 true，可查看判定依据和诊断读数 |
 | POST /api/incidents/replay | 同上权限，仅提交 admin_token、id。例如 `{"admin_token":"<当前凭据>","id":1}`。写入中返回 `{"pending":true}`，无片段返回 `{"pending":false}`。完成后返回 frames、warmup、batches。time 为相对首次 NG 的秒数，indices 指向共享显示块。warmup 只初始化余辉。文件损坏或离线返回 404 |
 | POST /api/incidents/view | 同上权限，提交 admin_token、id，可选 start、count、cursor 和 mode（split 或 xy），仅限该事件的波形 |
 | GET /api/waveform/algorithms | 返回 key、title、requires、default、decision_allowed。配置使用 v5 settings.algorithm_modes，按稳定 ID 选择 decide、observe 或 off。缺省使用目录默认值，未标定第七区的旧配置默认停用基线 |
-| POST /api/waveform/alarm | 已登录角色提交当前 session_id 和 after（上次已读编号，初始 0）。按序返回一条更晚的报警或 null。仅限当前会话，不读取历史归档。 |
+| POST /api/waveform/alarm | 已登录角色提交当前 session_id 和 after（上次取得的提醒编号，初始 0）。按序返回缓存中一条更新的提醒或 null。仅限当前会话，不读取历史归档。 |
 | POST /api/waveform/open | 开启检测用 detecting=true、start_time_s=0。三个角色均可启动检测。只预览或指定非零起点需开发者 admin_token |
 | POST /api/video/next、/api/video/seek、/api/video/detection/start、/api/video/detection/stop | 波形 session_id 以 wave- 开头。登录后各角色均可读取数值窗口和启停检测，跳转和关闭会话需开发者。更换来源或配置后重新打开 |
 
@@ -178,7 +178,7 @@ Vue 组件
 
 ## 波形区间与数值绘图
 
-主画面请求 `/api/waveform/open`、`/api/video/next` 和 `/api/video/seek` 可携带 `scope_view`。首次打开可仅发 `{"level":1}`，后续附上当前 bounds、previous、checked、end 和 min_height。level 取 0 至 3，另外五项用于恢复视野和连续越界确认。它们不进入检测配置或原始数据。异常首帧发出 `reset=true` 的完整显示窗，`display.capture.view` 保存上述状态，`display.capture.restart` 标记是否同时重置越界确认。批量回放可在首个 NG 处提前返回，实际帧数见 performance.frames。实时检测独立运行，最近 150 ms 内优先交付未读的异常首帧，超时直接恢复当前显示窗。
+主画面请求 `/api/waveform/open`、`/api/video/next` 和 `/api/video/seek` 可携带 `scope_view`。首次打开可仅发 `{"level":1}`，后续附上当前 bounds、previous、checked、end 和 min_height。level 取 0 至 3，另外五项用于恢复视野和连续越界确认。它们不进入检测配置或原始数据。首次确认异常及后续新提醒都发出 `reset=true` 的完整显示窗，`display.capture.view` 保存上述状态，`display.capture.restart` 标记是否同时重置越界确认。批量回放可在报警提醒帧提前返回，实际帧数见 performance.frames。实时检测独立运行，最近 150 ms 内优先交付尚未显示的提醒帧，超时直接恢复当前显示窗。
 
 主监控的打开、跳转和下一帧响应在 XY 显示包中增加可选布尔字段 `display.protect_crossings`。例如 `"protect_crossings": true` 表示该包覆盖的结果中有 NG 或内部交叉命中，画布应保留完整实测轨迹。观察模式也生效。批量回放和实时队列在发送前合并保护标记，发送后清除。缺省时按显示点检查交叉，旧客户端可以忽略此字段。接口路径、权限和检测结果结构不变。
 
@@ -190,7 +190,7 @@ Vue 组件
 
 V5 默认由 `settings.raw_check.mode = "decide"` 决定总状态和异常事件。启用的七区规则在结果中标为 observe，保存的七区设置留作手动切换。旧 V1–V4 本地配置和 ZIP 会一次性升级为原始主判定。新导出的 ZIP 使用 `waveform-profile-v5.json`，导入仍兼容 V1–V4。
 
-原始规则 v5 沿用 V5 配置和原权限。GET `/api/waveform/profile/defaults` 增加 `sample_rules[]`，每项含 key、title、group、default 和 extra。extra 是附加阈值键名和标题的二元组列表。主阈值与检测项同名。`settings.raw_check.check_modes` 按 key 保存 off、observe、decide，缺项从注册表补齐，拒绝未知键。`sections` 是 20 至 80 间的 5 的倍数，至少三个且不重复，保存时升序排列。原始主判定没有开启项时，有效完整波形返回 UNKNOWN 和 quality=no_rules。无效数据保留质量原因。
+原始规则 v6 沿用 V5 配置和原权限，新增中央内弧交叉与肩部尖峰，旧档案仍保留各自的算法版本。GET `/api/waveform/profile/defaults` 增加 `sample_rules[]`，每项含 key、title、group、default 和 extra。extra 是附加阈值键名和标题的二元组列表。主阈值与检测项同名。`settings.raw_check.check_modes` 按 key 保存 off、observe、decide，缺项从注册表补齐，拒绝未知键。`sections` 是 20 至 80 间的 5 的倍数，至少三个且不重复，保存时升序排列。原始主判定没有开启项时，有效完整波形返回 UNKNOWN 和 quality=no_rules。无效数据保留质量原因。
 
 `raw_check` 和各完整窗可携带 `checks[key]`，字段为 title、mode、level 和 hit。level 是相对阈值的读数，hit 包含一致性等额外判据，观察命中不参与确认。`core_sections` 给出低中高三层的实际百分数，按顺序对应历史 n30、n50、n70 字段，CSV 新增 raw_core_sections 列，每个窗口内以斜线分隔。`cross_levels` 为左右两侧内部交叉轨迹占比与配置限值之比。无读数时不填充虚假零值。
 
@@ -200,9 +200,10 @@ V5 默认由 `settings.raw_check.mode = "decide"` 决定总状态和异常事件
 
 ## 波形自动标定
 
-复用现有检测接口和结果，不增加 IPC 权限。
+- POST `/api/video/align` 通过桌面白名单执行一次手动对框。请求示例 `{"session_id":"wave-…"}`，权限同开启检测。仅原始主判定可用。返回 `active_layout`、`tracked_bounds`，会话失效返回 409，无法定位或模式不支持返回 422，不修改已存配置。布局可选的 `projection` 顺序为 SCAN 最小、最大和 BEAM 最小、最大。该字段只用于把框投影至显示视野，不应写入标定配置。
+- 监控和回放将既有 1–6 区的外包框绘制为框 1，原 7 区绘制为框 2。原始窗新增 `center_offset_pct`、`central_cross_arcs`、`central_cross_pairs`、`central_cross_share`、`central_cross_p80`、`shoulder_count`、`shoulder_votes`。证据不足时可缺省。两项新规则通过原有 `sample_rules` 和 `check_modes` 配置。
 
-- 原始主判定且 `track_points=true` 时，`POST /api/waveform/open` 的 `detecting=true` 允许没有已保存的布局。直接打开检测和 `POST /api/video/detection/start` 从停止转入检测都会请求一次会话内标定。等待首个可靠定位期间，无已保存框时 `active_layout` 可缺省，分区指标为空。原始判定照常推进。就绪后直接从 `active_layout` 取七区，无须另存配置。重复 start、seek 和断流恢复不重新定框。仅预览、固定框及七区主判定仍要求已保存布局。
+- 原始主判定且 `track_points=true` 时，`POST /api/waveform/open` 的 `detecting=true` 允许没有已保存的布局。直接打开检测和 `POST /api/video/detection/start` 从停止转入检测都会请求一次会话内标定。等待首个可靠定位期间，无已保存框时 `active_layout` 可缺省，分区指标为空。原始判定照常推进。就绪后直接从 `active_layout` 取两框，无须另存配置。重复 start、seek 和断流恢复不重新定框。仅预览、固定框及七区主判定仍要求已保存布局。
 
 - POST `/api/video/snapshot` 首次只需传 `admin_token` 和 `time_s`。刷新可带上次快照的 `previous_bounds`，例如 `[-3,3,-0.2,2.2]`，顺序为 SCAN 最小值、最大值和 BEAM 最小值、最大值。响应中的 `original_bounds` 对应保存的布局，`display.bounds` 对应该次快照及自动标定建议。两者不一致时编辑器按电压位置换算已有布局。保存时将扩展后的范围随布局写入 `profile.calibration_bounds`，缺省或 null 时沿用来源的初始范围。每轴必须为递增的有限数值对，端点在 ±1000000 内。
 - POST `/api/video/snapshot` 返回 `auto_calibration`。原始波形主判定直接从同步电压点生成 `layout`、`height_anchor`，定位失败时建议为 null。`tracked_layout` 是顶框与侧框高度联动的当帧布局，仅用于显示。标定编辑使用已保存布局或显式请求的完整建议。读取不会修改配置。
@@ -332,8 +333,11 @@ POST /api/waveform/acquisition/status 请求体为 {"session_id":"wave-…"}。�
 
 ### 检测报警
 
-检测帧和实时采集状态通过 `alarm_id` 提示最新事件，缺省或 0 表示暂无报警。暂停实时画面仍可由状态查询发现报警。确认 NG 时复用归档首帧，后端缓存最近 4 条，停止检测、切换会话或跳转回放后清空。前端按序异步取图，最多保留 12 张未读波形。多条未读在左侧切换，后来的报警不会抢选，已读只处理当前项。长时间未读时，超出缓存的事件可按原有权限在已开启的异常归档中查看。
+检测帧和实时采集状态的 `alarm_id` 是最新提醒编号，缺省或 0 表示暂无提醒。暂停实时画面时，前端仍从采集状态查询中获取编号。收到更大编号时，以当前波形会话及上次取得的提醒编号请求 `POST /api/waveform/alarm`，例如 `{"session_id":"wave-…","after":7}`。返回缓存中第一条 `id > 7` 的提醒，没有时返回 null，失效会话返回 409。
 
-同一检测会话内，首次 OK 启动 10 秒合并窗口，重复 OK 不改变起点。按检测帧的 `time_s` 计时。10 秒内（含边界）再次 NG 沿用原编号，下一次恢复 OK 重新计时。持续 NG、缺帧或预热都不单独开启新事件。异常记录沿用首段波形和回放，累计各段 NG 时长，不把中间的 OK 算进去。
-
-返回 `id`、`titles`、`regions`、`clock`（实时本地时分秒，回放为 null）、`time_s`、`layout` 和可选的 `display`。未命中具体区域的整体判据不标区号。前端沿用 WaveScope 和触发帧视口，取图失败时保留问题描述。旧会话返回 409。
+- `id` 随新提醒递增，`incident_id` 取同一事件首次提醒的编号，供弹窗合并标签和后台关联存档。查询异常历史时仍使用异常记录列表返回的数据库编号。
+- 提醒另含 `titles`、`regions`、`clock`（实时本地时分秒，回放为 null）、`time_s`、`layout` 和可选的 `display`。弹窗沿用 WaveScope 和触发帧视口。取图失败时保留问题描述。
+- 提醒、归档和回放的 `regions` 沿用原区域编号。1–6 合并到框 1（主体），7 对应框 2（基线）。原始判定只标记参与判定且命中的项，中央内弧交叉和肩部尖峰均标记主体。首个异常窗的 `hits` 和框号随归档固定，旧档可从保存的检测证据还原定位点标注，不重新检测。设备账号仍可看到异常现象、框号和回放，详情不下发规则、阈值读数或配置版本。
+- 首次确认 NG 立即提醒。原始判定仅对新完成且实际命中的 NG 窗再次提醒。重复显示同一结论、采样缺口和等待恢复时保持的 NG 都不会重报。旧分区判定按照检测时间持续命中时每秒最多提醒一次。
+- 首次 OK 启动 10 秒合并窗口，以检测帧 `time_s` 计时，重复 OK 不改变起点。10 秒内（含边界）再次确认 NG 会发出新提醒，沿用原 `incident_id`。超过 10 秒则建立新事件。每次重新恢复 OK 后单独计时。归档保留事件首次确认的波形与回放锚点，累计各段 NG 时长，扣除中间的 OK 时段。重提醒不重复打包。
+- 后端缓存最近 4 个事件各自的最新提醒，编号可能跳跃。停检、切换会话或跳转回放会清空缓存。前端最多保留 12 条未读报警，同一事件原位更新问题、时间和波形，其他事件追加左侧标签。已读只处理当前项，之后若同一事件再次命中仍会弹窗。超过缓存的事件可按原有权限在已开启的异常归档中查看。

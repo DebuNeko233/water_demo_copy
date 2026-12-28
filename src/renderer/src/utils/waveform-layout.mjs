@@ -46,6 +46,37 @@ export function rectangles(l) {
     .map(([x,y,x1,y1],j)=>({id:j+1,x,y,width:x1-x,height:y1-y}))
 }
 
+// 兼容七区参数和历史记录。画面只显示主体外包框和基线下框。
+export function displayRectangles(l) {
+  if (!validateLayout(l)) throw new Error('Invalid waveform calibration')
+  const boxes=[{id:1,x:l.center_x-l.outer_half_width,y:l.top_y,
+    width:2*l.outer_half_width,height:l.bottom_y-l.top_y}]
+  if(l.baseline) boxes.push({...l.baseline,id:2})
+  return boxes
+}
+
+// 旧分界和内框随外边界收缩，不能用不可见的旧分界限制拖动范围。
+export function dragBox(l, handle, dx, dy) {
+  const n={...l}
+  const edge=l.baseline?.y ?? l.height
+  if (handle==='top' || handle==='bottom') {
+    if (handle==='top') n.top_y=clamp(l.top_y+dy,0,l.bottom_y-16)
+    else n.bottom_y=clamp(l.bottom_y+dy,l.top_y+16,Math.max(l.top_y+16,edge))
+    n.split_y=clamp(l.split_y,n.top_y+8,n.bottom_y-8)
+  } else if (handle==='outer-left' || handle==='outer-right') {
+    n.outer_half_width=clamp(l.outer_half_width+(handle==='outer-left'?-dx:dx),
+      16,Math.min(l.center_x,l.width-l.center_x))
+    n.inner_half_width=Math.min(l.inner_half_width,n.outer_half_width-8)
+    n.top_half_width=Math.min(l.top_half_width,n.outer_half_width)
+  } else {
+    if (handle==='move') dy=Math.min(dy,edge-l.bottom_y)
+    if (l.baseline && (handle==='baseline-top' || handle==='baseline-move'))
+      dy=Math.max(dy,l.bottom_y-edge)
+    return dragLayout(l,handle,dx,dy)
+  }
+  return n
+}
+
 export function dragLayout(l, handle, dx, dy) {
   if (!validateLayout(l)) throw new Error('Invalid waveform calibration')
   const n = {...l}
