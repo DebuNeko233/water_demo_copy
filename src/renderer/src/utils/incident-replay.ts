@@ -29,7 +29,8 @@ export function replayDisplay(clip:ReplayClip, index:number, previous=-1):XYDisp
   const view=frame.display.capture?.view, last=prior?.display.capture?.view
   // 顺播只送新增块，让主画布自己处理余辉。拖动、首个 NG 和视野切换均恢复整窗。
   if(prior && previous<index && !clip.frames.slice(previous+1,index+1).some(f=>f.trigger||f.display.capture?.restart) &&
-     view?.level===last?.level && String(view?.bounds??frame.display.bounds)===String(last?.bounds??prior.display.bounds)){
+     view?.level===last?.level && view?.fitted_ratio===last?.fitted_ratio &&
+     String(view?.bounds??frame.display.bounds)===String(last?.bounds??prior.display.bounds)){
     const retained=new Set(prior.indices)
     return {...frame.display,reset:false,capture:undefined,
             batches:frame.indices.filter(i=>!retained.has(i)).map(i=>clip.batches[i])}

@@ -1,5 +1,6 @@
 export interface ScopeView {
   level: number
+  fitted_ratio?: number | null
   bounds?: number[] | null
   previous?: number[] | null
   checked?: number | null

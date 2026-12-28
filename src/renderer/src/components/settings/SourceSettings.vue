@@ -131,10 +131,7 @@ const rates = [50000,125000,250000,500000,1250000,2500000,5000000,12500000]
     <div v-if="kind!=='hantek'" class="form-grid two">
       <label>形态统计窗口 (s)<input v-model.number="source.raw_window_s" type="number" min=".02" max="2" step=".02"/></label>
     </div>
-    <div class="form-grid two">
-      <label><input v-model="source.auto_expand" type="checkbox"/>自动适应波形</label>
-      <button @click="emit('reset')">恢复默认范围</button>
-    </div>
+    <button @click="emit('reset')">恢复默认范围</button>
   </details>
   <p v-if="displayChanged" class="warn">显示参数已修改，保存后请核对标定框位置。</p>
 </template>

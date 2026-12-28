@@ -4,7 +4,7 @@ export class Scope {
   setFit(level:number):void
   readonly viewState: ScopeView
   readonly viewBounds?: number[]
-  fitView():boolean
+  fitView(ratio?:number):boolean
   resize():void
   update(data:ScopeDisplay):void
 }

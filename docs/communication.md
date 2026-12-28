@@ -178,13 +178,13 @@ Vue 组件
 
 ## 波形区间与数值绘图
 
-主画面请求 `/api/waveform/open`、`/api/video/next` 和 `/api/video/seek` 可携带 `scope_view`。首次打开可仅发 `{"level":1}`，后续附上当前 bounds、previous、checked、end 和 min_height。level 取 0 至 3，另外五项用于恢复当前电压范围、上次取景时的稳定范围、收缩计时、上一帧时刻和最小有效高度。它们不进入检测配置或原始数据。首次确认异常及后续新提醒都发出 `reset=true` 的完整显示窗，`display.capture.view` 保存上述状态，`display.capture.restart` 标记是否同时重置自动取景。批量回放可在报警提醒帧提前返回，实际帧数见 performance.frames。实时检测独立运行，最近 150 ms 内优先交付尚未显示的提醒帧，超时直接恢复当前显示窗。
+主画面请求 `/api/waveform/open`、`/api/video/next` 和 `/api/video/seek` 可携带 `scope_view`。首次打开可仅发 `{"level":1}`，后续附上当前 bounds、previous、checked、end 和 min_height。level 取 0 至 3。点击「适应当前波形」后还可传 `fitted_ratio`，范围为 1.20 至 3.00，表示本次手动取景已应用的目标比例，供异常画面复现。未手动取景时省略，使用 4∶3 画布。previous、checked 保留以兼容旧数据，不再触发自动收缩。显示状态不参与检测。首次确认异常及后续新提醒都发出 `reset=true` 的完整显示窗，`display.capture.view` 保存上述状态，`display.capture.restart` 标记是否同时重置自动取景。批量回放可在报警提醒帧提前返回，实际帧数见 performance.frames。实时检测独立运行，最近 150 ms 内优先交付尚未显示的提醒帧，超时直接恢复当前显示窗。
 
 主监控的打开、跳转和下一帧响应在 XY 显示包中增加可选布尔字段 `display.protect_crossings`。例如 `"protect_crossings": true` 表示该包覆盖的结果中有 NG 或内部交叉命中，画布应保留完整实测轨迹。观察模式也生效。批量回放和实时队列在发送前合并保护标记，发送后清除。缺省时按显示点检查交叉，旧客户端可以忽略此字段。接口路径、权限和检测结果结构不变。
 
 原始主判定开启跟踪时，XY 包的可选字段 `display.tracking` 保存当前显示窗的四条纵向边界。`top`、`bottom` 是主体框上下沿，`baseline`、`baseline_bottom` 是下框上下沿，单位均为 BEAM 电压，数值依次递减。前端按当前画布视野直接投影，横向位置和宽度仍取标定布局。为容纳框号，下框显示高度最小为画布高度的 4%，只向下延伸。固定标定、无有效定位或旧包没有这些值时，沿用布局投影。此字段随显示关键帧一起保留，独立于检测端的 `active_layout`、`tracked_bounds` 和原始判定。
 
-主监控 XY 包提供 `display.viewport`，其中 `auto` 对应来源设置 `auto_expand`（默认开启），`span` 与 begin、end 同单位。各批次 `ranges` 的每行依次为 SCAN 和 BEAM 的最小值、最大值，用于区分基线的四个同序稳定边界，以及有效样点数。1 至 7 个有效点的稀疏批次直接复用完整边界。客户端在绘图前用完整极值容纳当前窗口，包括门控后超出初始范围的点。自动适应开启时可重新收紧视野。宽高比、缩放和位置为本机偏好，独立于采样和判定。
+主监控 XY 包提供 `display.viewport`，其中 `auto` 固定为 false，旧来源设置 `auto_expand` 仍可读取，`span` 与 begin、end 同单位。各批次 `ranges` 的每行依次为 SCAN 和 BEAM 的最小值、最大值，用于区分基线的四个同序稳定边界，以及有效样点数。1 至 7 个有效点的稀疏批次直接复用完整边界。客户端在绘图前用完整极值容纳当前窗口，包括门控后超出初始范围的点。客户端忽略旧包的自动取景开关，只有主监控的手动按钮能按目标比例收紧视野。
 
 见[传输格式与跨批次连线](scope-data.md)。XY 的首个链接标记可指向前一批末点，可选的 display.sample_rate 与 batches[].steps 提供原始采样时间，步长 0 强制断开。batches[].thinned 与 paths 逐条对应，标明显示抽稀。可选 batches[].seams 是与 paths 对齐的二维整数数组，每个索引指向触发交界右端点。步长仍为 0，原始折线始终断开，渲染器可另画候选弧线。字段缺失时不推算。可选的 display.trail_span 与 begin 同单位，缺省不额外保留余辉。时域数据按采样时间连线并用 cuts 标记实际缺口。主监控、标定、回放和异常详情均使用 display 字段。异常详情的 reconstructed 为真时，数据来自归档判定窗。缺少可绘制样点时 display 为空。详情接口不返回 images。异常 XY 设置 protect_crossings，分轨游标仍按全量样点定位。旧水流、工位和视频打开接口已移除。
 

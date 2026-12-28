@@ -507,18 +507,28 @@ function show(scope,end,full,stable=full,count=300,options={}){
   return scope.viewBounds
 }
 
-test('导入和实时首帧取景一致，小幅波动不重绘，孤立尖峰同帧完整显示',()=>{
+test('旧设置开启自动适应时，首帧和回落仍不取景，仅越界的一侧扩展',()=>{
   const scope=new Scope({getContext(){}})
   const first=show(scope,1,normalRange)
-  assert.deepEqual(first,[-2.04,2.04,-.14,2.14])
+  assert.deepEqual(first,baseBounds)
+  assert.equal(scope.viewState.fitted_ratio,undefined)
   assert.equal(show(scope,1.1,[-2.01,2.01,-.03,2.02]),first)
   const expanded=show(scope,1.2,[-2,2,0,5],normalRange)
   assert.deepEqual(expanded.slice(0,3),first.slice(0,3))
   assert.ok(expanded[3]>5)
   assert.equal(show(scope,2,normalRange),expanded)
   assert.equal(show(scope,3,normalRange),expanded)
-  assert.deepEqual(show(scope,4,normalRange),first)
-  assert.deepEqual(show(scope,5,normalRange,normalRange,300,{reset:true}),first)
+  assert.equal(show(scope,4,normalRange),expanded)
+  assert.equal(show(scope,5,normalRange,normalRange,300,{reset:true}),expanded)
+  assert.ok(scope.fitView(2.12))
+  const fitted=scope.viewBounds
+  assert.deepEqual(fitted,[-2.04,2.04,-.14,2.14])
+  const small=[-1,1,0,.8]
+  for(let i=6;i<=12;i++)assert.equal(show(scope,i,small),fitted)
+  assert.equal(scope.viewState.fitted_ratio,2.12)
+  assert.ok(scope.fitView(1.5))
+  assert.equal(scope.viewState.fitted_ratio,1.5)
+  assert.ok(scope.viewBounds[3]<1)
 })
 
 test('只剩基线或空窗保持视野，稀疏点只扩展，跳转时丢弃旧窗',()=>{
@@ -530,7 +540,12 @@ test('只剩基线或空窗保持视野，稀疏点只扩展，跳转时丢弃�
   const out=show(scope,7,[7,7,3,3],undefined,1)
   assert.ok(out[1]>7 && out[3]>3)
   assert.equal(scope.fitView(),false)
-  assert.deepEqual(show(scope,7.2,normalRange,undefined,300,{reset:true}),first)
+  assert.equal(show(scope,7.2,normalRange,undefined,300,{reset:true}),out)
+  assert.ok(scope.fitView(2.12))
+  assert.deepEqual(scope.viewBounds,[-2.04,2.04,-.14,2.14])
+  show(scope,9,null,null,0)
+  assert.equal(scope.fitView(3),false)
+  assert.equal(scope.viewState.fitted_ratio,2.12)
 })
 
 test('多批次共用完整包络，手动取景也不能裁掉未过期的点',()=>{

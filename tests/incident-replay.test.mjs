@@ -45,3 +45,13 @@ test('seek and NG restore full windows, sequential playback sends new blocks onl
   assert.equal(warmed.warmup[0].reset,true)
   assert.deepEqual(warmed.batches,[clip.batches[2]])
 })
+
+test('相同电压范围下手动修改比例，异常回放仍恢复按键后的画幅',()=>{
+  const saved=structuredClone(clip)
+  saved.frames[0].display.capture.view.fitted_ratio=2.12
+  saved.frames[1].display.capture.view.fitted_ratio=2.6
+  const next=replayDisplay(saved,1,0)
+  assert.equal(next.reset,true)
+  assert.equal(next.capture.view.fitted_ratio,2.6)
+  assert.deepEqual(next.batches,saved.batches.slice(1,3))
+})

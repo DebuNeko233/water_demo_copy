@@ -321,7 +321,7 @@ def test_import_window_rejects_invalid_values(value):
 
 @pytest.mark.parametrize('size', [4096, 8192])
 def test_gated_display_extent_before_thinning_does_not_recalibrate_detector(size):
-    source = VideoSourceSettings(kind='hantek', auto_expand=False, ttlb_channel='X2', device_block_size=size)
+    source = VideoSourceSettings(kind='hantek', auto_expand=True, ttlb_channel='X2', device_block_size=size)
     pipe = SimpleNamespace(rate=1250000, columns=(0, 1), ttl=2)
     values = np.zeros((10000, 3))
     values[1:5000, :2] = (4, 3)

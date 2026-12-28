@@ -321,7 +321,7 @@ def test_monitor_keyframe_is_the_archived_frame_even_inside_a_batch(root):
     with TestClient(create_app()) as client:
         token, post, sid = play(client)
         view = dict(level=3, bounds=[-3.2, 3.1, -.3, 2.5], previous=[-3., 3., 0., 2.],
-                    checked=0, end=0, min_height=.05)
+                    checked=0, end=0, min_height=.05, fitted_ratio=2.12)
         for _ in range(30):
             frame = post('video/next', session_id=sid, batch_frames=6, scope_view=view)
             assert not frame['ended']

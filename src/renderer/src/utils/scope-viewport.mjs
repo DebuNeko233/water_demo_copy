@@ -33,12 +33,13 @@ export class ScopeViewport {
     this.original=bounds
     this.bounds=view?.bounds??bounds
     this.minHeight=view?.min_height??.05
+    this.fittedRatio=view?.fitted_ratio
     this.checked=view?.checked
     this.previous=view?.previous
     this.end=view?.end
     this.parts=[]
   }
-  update({begin,end,reset,batches,viewport:{auto,span}}){
+  update({begin,end,reset,batches,viewport:{span}}){
     if(reset || this.checked==null || end<this.end || end-this.end>2*span){
       this.parts=[]
       this.checked=begin
@@ -49,35 +50,21 @@ export class ScopeViewport {
     for(const {stop,ranges} of batches)if(ranges?.length && stop>=begin)this.parts.push({stop,ranges})
     const sample=envelope(this.parts,this.minHeight)
     this.activeRange=sample?.active ? sample.full : undefined
-    if(!sample){
-      this.checked=end
-      return this.bounds
-    }
-    const {full,active}=sample
-    if(auto && active && !this.previous){
-      this.fit(sample)
-      return this.bounds
-    }
+    if(!sample)return this.bounds
 
-    // 先兜住当前窗的所有有效点，包括孤立尖峰。关闭自动取景时保留设定范围作下限。
+    // 首帧、跳转和幅度回落都不主动取景。只扩展确实越界的一侧，保留其余边界。
+    const {full}=sample
     const next=this.bounds.map((limit,i)=>{
       if(i%2 ? full[i]<=limit : full[i]>=limit)return limit
       return padded(full,i)
     })
-    if(next.some((v,i)=>v!==this.bounds[i])){
-      this.bounds=next
-      this.checked=end
-    }else{
-      // 仅在大幅缩小持续两个窗口后收回余量。换片、空窗及小幅波动都不追踪。
-      const smaller=auto && active && [0,2].some(i=>
-        padded(full,i+1)-padded(full,i)<.75*(next[i+1]-next[i]))
-      if(!smaller)this.checked=end
-      else if(end-this.checked>=2*span)this.fit(sample)
-    }
+    if(next.some((v,i)=>v!==this.bounds[i]))this.bounds=next
     return this.bounds
   }
-  fit(sample=envelope(this.parts,this.minHeight)){
+  fit(ratio){
+    const sample=envelope(this.parts,this.minHeight)
     if(!sample?.active)return false
+    this.fittedRatio=ratio
     this.bounds=sample.full.map((_,i)=>padded(sample.full,i))
     this.minHeight=Math.max(.05,.08*(sample.stable[3]-sample.stable[2]))
     this.checked=this.end

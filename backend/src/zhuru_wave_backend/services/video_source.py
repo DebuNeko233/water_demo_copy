@@ -35,7 +35,7 @@ class VideoSourceSettings(BaseModel):
     raw_window_s: float = Field(default=.5, ge=.02, le=2, allow_inf_nan=False)
     recording_start_s: float = Field(default=0, ge=0, le=86400, allow_inf_nan=False)
     recording_duration_s: float = Field(default=0, ge=0, le=86400, allow_inf_nan=False)
-    auto_expand: bool = True
+    auto_expand: bool = False  # 保留旧配置字段，按比例取景仅由监控按钮触发。
     scan_min: float = Field(default=-3, ge=-1e6, le=1e6, allow_inf_nan=False)
     scan_max: float = Field(default=3, ge=-1e6, le=1e6, allow_inf_nan=False)
     beam_min: float = Field(default=-.2, ge=-1e6, le=1e6, allow_inf_nan=False)

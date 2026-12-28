@@ -41,7 +41,7 @@ export const DEFAULT_VIDEO_SOURCE: VideoSourceSettings = {
   capture_window_ms: 250, import_window_ms: 250, device_ranges: [8, 8, 8, 8],
   demo_case: 'normal', demo_seed: 42, demo_duration: 6, demo_sample_rate: 20000,
   recording_start_s: 0, recording_duration_s: 0,
-  auto_expand: true, raw_window_s: .5, scan_min: -3, scan_max: 3, beam_min: -.2, beam_max: 2.2,
+  auto_expand: false, raw_window_s: .5, scan_min: -3, scan_max: 3, beam_min: -.2, beam_max: 2.2,
   scan_channel: 'X1', beam_channel: 'Y1', ttlb_channel: '', raw_id: '', raw_collector: false,
   kind: 'csv',
 }

@@ -48,6 +48,7 @@ class ScopeView(BaseModel):
     checked: FiniteFloat | None = None
     end: FiniteFloat | None = None
     min_height: FiniteFloat = Field(default=.05, ge=0)
+    fitted_ratio: FiniteFloat | None = Field(default=None, ge=1.2, le=3)
 
     @model_validator(mode='after')
     def valid_view(self):
@@ -588,7 +589,7 @@ class PythonVideoStream:
         return elapsed
 
     def _view_state(self):
-        return self._scope_view.model_dump(mode='json') if self._scope_view else None
+        return self._scope_view.model_dump(mode='json', exclude_none=True) if self._scope_view else None
 
     def _remember_display(self, packet):
         capture = self._incidents

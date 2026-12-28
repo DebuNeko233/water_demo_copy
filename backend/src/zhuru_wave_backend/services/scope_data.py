@@ -240,7 +240,7 @@ class DisplayWindow:
         result = packet(cap.source, batches, reset=reset, begin=lo, end=hi, rate=pipe.rate)
         if not analysis:
             seconds = cap.source.import_window_ms / 1000 if cap.source.kind == 'csv' else cap.source.raw_window_s
-            result['viewport'] = dict(auto=cap.source.auto_expand, span=seconds * pipe.rate)
+            result['viewport'] = dict(auto=False, span=seconds * pipe.rate)
             self._retain(batches, lo, reset)
             if self.tracker:
                 self.tracker.attach(result)
@@ -293,7 +293,7 @@ class DisplayWindow:
         items = [] if preview_only else [b for b in self.pending if b['stop'] >= lo]
         result = packet(cap.source, items, reset=self.reset, begin=lo, end=now,
                         rate=getattr(cap.pipeline, 'rate', 0), live=True)
-        result['viewport'] = dict(auto=source.auto_expand, span=span)
+        result['viewport'] = dict(auto=False, span=span)
         if self.tracker:
             self.tracker.attach(result, preview_only=preview_only)
         if preview_only:

@@ -15,7 +15,8 @@ function displayValue(key: keyof typeof scopeFraming) {
       <button type="button" aria-label="恢复默认显示" @click="resetScopeFraming">恢复默认</button>
     </div>
     <div class="sliders">
-      <label v-for="{ key, label, min, max, step } in framingControls" :key="key">
+      <label v-for="{ key, label, min, max, step } in framingControls" :key="key"
+        :title="key==='ratio'?'点击检测画面的「适应当前波形」应用比例':undefined">
         <span>{{ label }}<strong>{{ displayValue(key) }}</strong></span>
         <input type="range" v-model.number="scopeFraming[key]" :min="min" :max="max" :step="step"
           :aria-label="label" :aria-valuetext="displayValue(key)">

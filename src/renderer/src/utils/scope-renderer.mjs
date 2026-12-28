@@ -176,11 +176,12 @@ export class Scope {
  get viewBounds(){return this.viewport?.bounds}
  get viewState(){
    const v=this.viewport
-   return {level:this.fitLevel,bounds:v?.bounds.slice(),previous:v?.previous?.slice(),
+   return {level:this.fitLevel,fitted_ratio:v?.fittedRatio,bounds:v?.bounds.slice(),previous:v?.previous?.slice(),
            checked:v?.checked,end:v?.end,min_height:v?.minHeight}
  }
- fitView(){
-   if(!this.viewport?.fit())return false
+ fitView(ratio){
+   if(!this.viewport?.fit(ratio))return false
+   this.manualView=true
    this.reframe(this.viewport.bounds)
    return true
  }
@@ -269,11 +270,15 @@ export class Scope {
    if(data.warmup)for(const prior of data.warmup)this.update(prior)
    if(data.viewport){
      // 异常首帧自带全部在窗显示块。主画面和历史从同一视野继续取景。
-     if(data.capture || !this.viewport || String(this.viewport.original)!==String(data.bounds)){
+     // 主画面已手动取景时，在途报警包可能携带点击前的视野。独立回放仍还原存档。
+     const newSource=!this.viewport || String(this.viewport.original)!==String(data.bounds)
+     if(newSource)this.manualView=false
+     if(newSource || (data.capture && !this.manualView)){
        this.viewport=new ScopeViewport(data.bounds,data.capture?.view)
      }
      if(data.capture?.view)this.fitLevel=data.capture.view.level
-     const bounds=this.viewport.update(data.capture?{...data,reset:data.capture.restart}:data)
+     // 关键帧已含完整窗口。复用手动视野时也要清空旧批次，避免同一批极值被重复计算。
+     const bounds=this.viewport.update(data.capture && !this.manualView ? {...data,reset:data.capture.restart} : data)
      if(!data.reset && this.data?.viewport && this.data.bounds!==bounds)this.reframe(bounds)
      data={...data,bounds}
    }else this.viewport=undefined

@@ -29,6 +29,7 @@ function source(kind) {
 
 test('hardware shows the continuity warning with channel controls and accessible bounds', async () => {
   const html = await source('hantek')
+  assert.doesNotMatch(html,/自动适应波形/)
   assert.match(html, /独立触发连续性未验证/)
   assert.doesNotMatch(html, /独立触发连续性未验证.*UNKNOWN/)
   assert.match(html, /V\/div/)

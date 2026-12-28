@@ -11,8 +11,10 @@ import { REGION_COLORS } from '../utils/waveform-colors.mjs'
 const props=defineProps<{display:ScopeDisplay;recorded?:boolean;layout?:WaveLayout|null;bad?:number[];baselineBad?:boolean|null}>()
 const canvas=ref<HTMLCanvasElement>()
 const view=ref<number[]>()
+const fittedRatio=ref<number|null>()
 function fitView(){
-  if(!scope?.fitView())return false
+  if(!scope?.fitView(scopeFraming.ratio))return false
+  fittedRatio.value=scopeFraming.ratio
   view.value=scope.viewBounds
   return true
 }
@@ -21,6 +23,7 @@ function update(display:ScopeDisplay){
   if(display.format==='xy-f32le-link-v1'&&!display.capture&&!props.recorded)scope?.setFit(fitLevel.value)
   scope?.update(display)
   view.value=scope?.viewBounds
+  fittedRatio.value=scope?.viewState.fitted_ratio
 }
 const boxes=computed(()=>{
   if (!props.layout) return []
@@ -30,13 +33,16 @@ const boxes=computed(()=>{
 })
 // 检测图和两框共用一个坐标平面。标定编辑器与采集器时域图保留原始坐标。
 const framed=computed(()=>props.display.format==='xy-f32le-link-v1' && !!props.display.viewport)
-const aspect=computed(()=>scopeFraming.ratio * planeRatioFactor)
+// 使用原始标定画幅，只有手动取景才应用点击时的目标比例。
+const aspect=computed(()=>fittedRatio.value ? fittedRatio.value * planeRatioFactor : 4/3)
 const planeStyle=computed(()=>{
   if(!framed.value)return
   const {size,x,y}=scopeFraming
   // 标定框可能伸到电压视野之外，取并集留出边线，偏移只使用剩余空间。
   // 满幅时也能利用投影留白微调，但不允许触及轨迹或标定框。
-  let left=.025,top=.03,right=.975,bottom=.97
+  // 给跟踪框预留固定上下边距，避免框线靠边时反复改变画布大小。
+  const tracking=props.display.format==='xy-f32le-link-v1' && props.display.tracking
+  let left=.025,top=tracking?-.02:.03,right=.975,bottom=tracking?1.04:.97
   if(props.layout){
     const {width,height}=props.layout
     for(const r of boxes.value){
