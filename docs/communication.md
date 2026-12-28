@@ -192,6 +192,8 @@ Vue 组件
 
 V5 默认由 `settings.raw_check.mode = "decide"` 决定总状态和异常事件。启用的七区规则在结果中标为 observe，保存的七区设置留作手动切换。旧 V1–V4 本地配置和 ZIP 会一次性升级为原始主判定。新导出的 ZIP 使用 `waveform-profile-v5.json`，导入仍兼容 V1–V4。
 
+原始规则 v7 保留 V5 配置和旧阈值。`raw_check` 和 `raw_check.windows[]` 的可选字段 `early=true` 标记已提前确认的异常。常规整窗可能与该窗共享样点，统计耗时和样点数时不能将两者直接相加。详见[提前确认](raw-window-detection.md#独立触发的提前确认)。
+
 原始规则 v6 沿用 V5 配置和原权限，新增中央内弧交叉与肩部尖峰，旧档案仍保留各自的算法版本。GET `/api/waveform/profile/defaults` 增加 `sample_rules[]`，每项含 key、title、group、default 和 extra。extra 是附加阈值键名和标题的二元组列表。主阈值与检测项同名。`settings.raw_check.check_modes` 按 key 保存 off、observe、decide，缺项从注册表补齐，拒绝未知键。`sections` 是 20 至 80 间的 5 的倍数，至少三个且不重复，保存时升序排列。原始主判定没有开启项时，有效完整波形返回 UNKNOWN 和 quality=no_rules。无效数据保留质量原因。
 
 `raw_check` 和各完整窗可携带 `checks[key]`，字段为 title、mode、level 和 hit。level 是相对阈值的读数，hit 包含一致性等额外判据，观察命中不参与确认。`core_sections` 给出低中高三层的实际百分数，按顺序对应历史 n30、n50、n70 字段，CSV 新增 raw_core_sections 列，每个窗口内以斜线分隔。`cross_levels` 为左右两侧内部交叉轨迹占比与配置限值之比。无读数时不填充虚假零值。
@@ -289,8 +291,8 @@ POST /api/waveform/acquisition/status 请求体为 {"session_id":"wave-…"}。�
 | host_ms、received_ms、analyzed_ms | 主机完成 Unix 毫秒，接收与分析完成为本会话单调时钟毫秒。不同时间基准不能直接相减 |
 | queue_ms、processing_ms | 从接收到开始消费、从接收到分析完成的毫秒数。显示端另记帧请求与解码耗时，两者不代表采样到屏幕的端到端测量 |
 | queued、capacity、dropped、gaps、restarts、offline | 排队块数、容量、丢块、断点、重试次数、断线状态 |
-| received_blocks、queue_peak | 当前会话已发布给检测队列的总块数、入队后深度的历史最大值。默认容量 16 块 |
-| dropped_full、dropped_expired、dropped_restart | 队满淘汰、超过 500 ms 过期、重连清空的累计块数，三项之和等于 dropped。与录制队列分开计数 |
+| received_blocks、queue_peak | 当前会话已发布给检测队列的总块数、入队后深度的历史最大值。模拟源 16 块，硬件 8192 点为 160 块、4096 点为 320 块 |
+| dropped_full、dropped_expired、dropped_restart | 队满淘汰、超龄过期（硬件持续入队时 2 秒，其余 500 ms）、重连清空的累计块数，三项之和等于 dropped。与录制队列分开计数 |
 | quality | 正常可用时为空。等待为 ACQUISITION_WAITING，离线为 ACQUISITION_OFFLINE，缺口为 ACQUISITION_GAP，窗口未满为 ACQUISITION_FILLING，触发连续性未证实为 ACQUISITION_CONTINUITY_UNVERIFIED。停检显示 PAUSED |
 
 例如，接收 20 块后因队满淘汰 4 块，随即消费 1 块，此时 `received_blocks=20`、`queue_peak=16`、`queued=15`、`dropped_full=4`、`dropped=4`。状态查询返回实时深度，帧内为该块出队时的快照。

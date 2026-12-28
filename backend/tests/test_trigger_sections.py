@@ -4,6 +4,7 @@ import pytest
 
 from zhuru_wave_backend.services.sample_check import metrics, sections
 from zhuru_wave_backend.services.sample_check.settings import SampleSettings
+from zhuru_wave_backend.services.sample_check.stability import rising_slopes
 from zhuru_wave_backend.services.sample_check.stream import SampleStream, Bucket
 
 
@@ -45,23 +46,63 @@ def test_merge_consumes_each_completed_trigger_once(monkeypatch):
     blocks = [triangle(160, i % 2 * .1) for i in range(17)]
     baseline = metrics.evaluate(blocks[:16], None, cfg)
     calls = []
-    extract = sections.contours
+    extract = sections.contour_levels
 
     def count(*args, **kwargs):
+        rows = extract(*args, **kwargs)
+        assert len(rows) == len(cfg.sections)
         calls.append(1)
-        return extract(*args, **kwargs)
+        return rows
 
-    monkeypatch.setattr(sections, 'contours', count)
+    monkeypatch.setattr(sections, 'contour_levels', count)
     for i, block in enumerate(blocks):
         pieces = [tuple(col[part] for col in block) for part in (slice(0, 60), slice(60, None))]
         checker._trigger(i * 160, (i + 1) * 160, i * 125, pieces)
-        assert len(calls) == (i + 1) * len(cfg.sections)
+        assert len(calls) == i + 1
     row, = checker.finished
     assert (row['start'], row['stop']) == (0, 2)
     for k in ('quality', 'n30', 'n50', 'n70', 'checks'):
         assert row[k] == baseline[k]
     checker.reset()
     assert checker.current is None and checker.pending is None
+
+
+@pytest.mark.parametrize('bounds', [False, True])
+def test_batched_levels_do_not_pair_edges_across_height_gate_or_trigger(bounds):
+    cfg = SampleSettings(check_modes={'inner_cross': 'decide' if bounds else 'off'})
+    x, y, valid = [np.tile(v, 6) for v in triangle()]
+    # 首尾半弧、内部消隐和触发断点不应在批量计算时拼成完整扫描。
+    valid[:80] = valid[-80:] = False
+    valid[360:440] = False
+    start = 4 * 160 + 80
+    triggers = np.array([[0, start], [start, len(x) - start]], dtype=np.uint64)
+    actual = sections.extract([(x, y, valid)], cfg, triggers=triggers)
+    for height, rows in actual.items():
+        assert rows == sections.contours(x, y, valid, triggers=triggers, fraction=height/100, bounds=bounds)
+    assert len(actual[50]) == 2
+
+
+def test_scan_speed_ignores_gaps_and_backsteps_and_includes_final_sample():
+    x = np.tile(np.arange(74, dtype=float), 10)
+    valid = np.ones_like(x, dtype=bool)
+    valid[31:50] = False
+    x[74 + 50] = 33
+    assert rising_slopes([(x, x, valid)], 0., 100.) == {'sweep_count': 8, 'slope': 1.0}
+
+
+@pytest.mark.parametrize('heights', [(30, 50, 70), (20, 35, 50, 65, 80)])
+def test_inner_cross_counts_each_eligible_trace_once_per_side(heights):
+    cfg = SampleSettings(sections=heights, check_modes={'inner_cross': 'decide'})
+    points = {}
+    for h in heights:
+        # 前四条左边缘分两组反序，第五条不变，第六条缺层，外轮廓仅用于确定宽度。
+        change = np.sign(h - 50) * .05
+        widths = [.6 + change] * 2 + [.6 - change] * 2 + [.42, .6] + [1.] * 10
+        points[h] = [(.3 - w/2, w, i*30, i*30+20) for i, w in enumerate(widths)
+                     if i != 5 or h == 50]
+    out = {}
+    assert sections.inner_cross(points, cfg, 0., out)
+    assert out['cross_levels'] == [80 / cfg.cross_share, 0.]
 
 
 @pytest.mark.parametrize('clipped', [False, True])

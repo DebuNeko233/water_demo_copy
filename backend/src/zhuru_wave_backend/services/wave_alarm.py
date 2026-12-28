@@ -69,6 +69,7 @@ class WaveAlarms:
         self.active = False
         self.incident_id = None
         self.last_evidence = None
+        self.early = None
         self.recovered_at = None
         self.events.clear()
 
@@ -76,48 +77,76 @@ class WaveAlarms:
     def latest(self):
         return self.serial if self.events else 0
 
-    def _new_hit(self, result):
-        raw = result.get('raw_check') or {}
-        if raw.get('mode') == 'decide':
-            # 原始流每帧都会带上最近的结论。只有本次结束的窗实际命中才提醒，
-            # 不把连续恢复期间暂时保持的 NG 和画面刷新算成新异常。
-            rows = raw.get('windows')
-            if not rows:
+    def _raw_hit(self, row):
+        # 一次提前确认只抵扣接下来的重叠整窗，不屏蔽下一秒的持续异常。
+        previous = self.early
+        if not row.get('early'):
+            self.early = None
+        if row.get('status') != 'NG' or not row.get('hit'):
+            return False
+        keys = frozenset(k for k, c in (row.get('checks') or {}).items()
+                         if c.get('mode') == 'decide' and c.get('hit'))
+        evidence = (row.get('end_sample'), row.get('stop'), keys)
+        if self.active and evidence == self.last_evidence:
+            return False
+        self.last_evidence = evidence
+        if row.get('early'):
+            self.early = (row['end_sample'], keys)
+        elif previous:
+            end, prior = previous
+            if row.get('first_sample', end) < end <= row['end_sample'] and keys <= prior:
                 return False
-            row = rows[-1]
-            if row.get('status') != 'NG' or not row.get('hit'):
-                return False
-            evidence = (row.get('end_sample'), row.get('stop'))
-            if self.active and evidence == self.last_evidence:
-                return False
-        else:
-            # 旧分区模式逐帧判定。持续异常按检测时间每秒最多提醒一次。
-            if self.active and not (result.get('triggered_algorithms') or result.get('bad_regions')
-                                    or result.get('bad_pairs') or result.get('baseline_bad')):
-                return False
-            signal = result.get('signal') or {}
-            evidence = signal.get('geometry_start', result['time_s'])
-            if self.active and (evidence == self.last_evidence or
-                                result['time_s'] - self.events[-1]['time_s'] < REGION_REMINDER_SECONDS - 1e-9):
-                return False
+        return True
+
+    def _region_hit(self, result):
+        # 旧分区模式逐帧判定。持续异常按检测时间每秒最多提醒一次。
+        if self.active and not (result.get('triggered_algorithms') or result.get('bad_regions')
+                                or result.get('bad_pairs') or result.get('baseline_bad')):
+            return False
+        signal = result.get('signal') or {}
+        evidence = signal.get('geometry_start', result['time_s'])
+        if self.active and (evidence == self.last_evidence or
+                            result['time_s'] - self.events[-1]['time_s'] < REGION_REMINDER_SECONDS - 1e-9):
+            return False
         self.last_evidence = evidence
         return True
 
-    def observe(self, result, layout, live, freeze):
-        status = result['status']
+    def _observe_window(self, result, row=None):
+        status = result['status'] if row is None else row.get('status')
         # 用首个 OK 的检测时间计时。后续 OK 不续期，暂停文件回放也不消耗时间。
         if status == 'OK' and self.active:
             self.active = False
             self.recovered_at = result['time_s']
-        if status != 'NG' or not self._new_hit(result):
-            return
-        self.serial += 1
+            self.early = None
+        new_hit = self._raw_hit(row) if row is not None else status == 'NG' and self._region_hit(result)
+        if not new_hit:
+            return False
         # 提醒编号每次递增。持续异常、短暂恢复后的复发均沿用首次提醒所属的档案。
         recovered, self.recovered_at = self.recovered_at, None
         if not self.active and not (recovered is not None and
                                     0 <= result['time_s'] - recovered <= MERGE_SECONDS + 1e-9):
-            self.incident_id = self.serial
+            self.incident_id = self.serial + 1
         self.active = True
+        return True
+
+    def observe(self, result, layout, live, freeze):
+        raw = result.get('raw_check') or {}
+        if raw.get('mode') == 'decide':
+            # 同帧可能先提前报警，随后整窗保持 NG 但未再命中。逐窗推进状态，
+            # 按本帧最后一个真实新命中的原因提醒一次，不使用末窗或缓存的诊断。
+            selected = None
+            rows = raw.get('windows') or ()
+            if not rows and result['status'] == 'OK':
+                self._observe_window(result)
+            for row in rows:
+                if self._observe_window(result, row):
+                    selected = row
+            if selected is None:
+                return
+            result = dict(result, raw_check=dict(selected, mode='decide'))
+        elif not self._observe_window(result):
+            return
+        self.serial += 1
         titles, regions = describe(result)
         event = dict(id=self.serial, incident_id=self.incident_id, titles=titles,
                      regions=regions, time_s=result['time_s'],

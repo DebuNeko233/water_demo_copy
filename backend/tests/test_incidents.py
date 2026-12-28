@@ -456,3 +456,21 @@ def test_short_recovery_reuses_event_and_excludes_ok_time(root):
         assert store.reserved == 0 and not store.failed
     finally:
         store.shutdown()
+
+
+def test_early_incident_uses_confirmed_interval_when_frame_ends_with_another_window():
+    from zhuru_wave_backend.services.incident_capture import IncidentCapture
+
+    saved = []
+    store = SimpleNamespace(enabled=True, worker=True,
+                            begin=lambda source, detector, result, *args: saved.append(result) or 'first')
+    capture = IncidentCapture(store)
+    short = dict(early=True, status='NG', hit=True, first_sample=400, end_sample=900)
+    whole = dict(status='UNKNOWN', hit=None, first_sample=0, end_sample=1000)
+    raw = dict(whole, mode='decide', windows=[short, whole])
+    result = dict(time_s=1., status='UNKNOWN', raw_check=raw)
+    capture.observe('csv', None, None, result, False, incident_id=1)
+    event, = saved
+    assert event['status'] == 'NG' and capture.replay_uid == 'first'
+    assert event['raw_check']['first_sample'] == 400 and event['raw_check']['end_sample'] == 900
+    assert result['status'] == 'UNKNOWN' and result['raw_check']['end_sample'] == 1000

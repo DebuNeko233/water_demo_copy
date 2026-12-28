@@ -1,5 +1,6 @@
 """七区观察使用原始点跟踪结果。旧七区主判定保留独立警戒框。"""
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 import math
 
 import cv2
@@ -172,6 +173,12 @@ def spatial_entropy(mask, grid=8):
     return float(np.clip(-np.sum(p * np.log2(p)) / math.log2(gy*gx), 0, 1)) if gy*gx > 1 else 0.0
 
 
+@lru_cache(maxsize=16)
+def _disk(radius):
+    y, x = np.ogrid[-radius:radius+1, -radius:radius+1]
+    return (x*x + y*y <= radius*radius).astype(np.uint8)
+
+
 def symmetry_score(left, right, tolerance_ratio=.03):
     """Bidirectional nearest foreground coverage after horizontal reflection."""
     if left.shape != right.shape:
@@ -180,6 +187,13 @@ def symmetry_score(left, right, tolerance_ratio=.03):
     if not left.any() or not right.any():
         return None
     radius = max(1, round(min(left.shape) * tolerance_ratio)) if tolerance_ratio else 0
+    # 只需判断最近距离是否在半径内。小半径用欧氏圆盘膨胀等价于精确距离比较，
+    # 避免每个观察帧启动多次全图距离变换。大半径保留原路径限制卷积开销。
+    if radius <= 12:
+        kernel = _disk(radius)
+        a = cv2.dilate(left.view(np.uint8), kernel).view(bool)
+        b = cv2.dilate(right.view(np.uint8), kernel).view(bool)
+        return float((b[left].mean() + a[right].mean()) / 2)
     da = cv2.distanceTransform((~left).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
     db = cv2.distanceTransform((~right).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
     return float(((db[left] <= radius).mean() + (da[right] <= radius).mean()) / 2)

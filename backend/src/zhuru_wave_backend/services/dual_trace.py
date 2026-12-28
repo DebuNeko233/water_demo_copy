@@ -4,49 +4,78 @@ import numpy as np
 
 def contours(x, y, valid, start=0, triggers=None, *, fraction=.5, bounds=False, scale=None):
     """返回同方向完整轮廓的中心和宽度。只允许同一触发内的小间隙。"""
-    if valid.sum() < 32:
-        return []
-    base, top = np.percentile(y[valid], [5, 95]) if scale is None else scale
+    return contour_levels(x, y, valid, start, triggers, (fraction,), bounds=bounds, scale=scale)[0]
+
+
+def contour_levels(x, y, valid, start, triggers, fractions, *, bounds=False, scale=None):
+    """同一触发内批量提取多个高度，返回顺序与 fractions 一致。"""
+    rows = [[] for _ in fractions]
+    gate = np.flatnonzero(valid)
+    if len(gate) < 32:
+        return rows
+    signal = y[gate]
+    base, top = np.percentile(signal, [5, 95]) if scale is None else scale
     height = top - base
     if height <= 1e-7:
-        return []
-    # 上下滞回带消除门限附近来回翻转。仅在可见采样间估计半高位置。
-    low, high = base+(fraction-.1)*height, base+(fraction+.1)*height
-    pos = np.flatnonzero(valid & ((y <= low) | (y >= high)))
-    state = y[pos] >= high
+        return rows
+    # 上下滞回带消除门限附近来回翻转。各高度共享门控后的实际采样索引。
+    levels = np.asarray(fractions, dtype=float)
+    dtype = np.result_type(y, base)
+    low = (base + (levels - .1) * height).astype(dtype)
+    high = (base + (levels + .1) * height).astype(dtype)
+    targets = (base + levels * height).astype(dtype)
+    if len(levels) == 1:
+        # 长连续录制逐层计算，不为单层复制门控索引。
+        order = np.flatnonzero((signal <= low[0]) | (signal >= high[0]))
+        pos = gate[order]
+        state = signal[order] >= high[0]
+    else:
+        upper = signal >= high[:, None]
+        order = np.flatnonzero((signal <= low[:, None]) | upper)
+        pos = np.tile(gate, len(levels))[order]
+        state = upper.ravel()[order]
     changes = np.flatnonzero(state[1:] != state[:-1])
     if len(changes) < 2:
-        return []
+        return rows
     if state[0]:
         changes = changes[1:]
     changes = changes[:len(changes)//2*2]
+    if not len(changes):
+        return rows
     a, b = pos[changes], pos[changes+1]
-    if not len(a):
-        return []
     left, right = a[::2], b[1::2]
-    # 至少八个高电平区采样，两个边缘不能跨越回扫或截断波峰。
-    ok = (changes[1::2]-changes[::2] >= 8)
+    # 展平后，相邻高度的首尾也可能发生翻转。只接受从左端到右端都在同一行的完整轮廓。
+    band = order[changes[::2]] // len(gate)
+    ok = band == order[changes[1::2]+1] // len(gate)
+    ok &= changes[1::2]-changes[::2] >= 8
     if triggers is not None:
         ends = triggers[:, 0]+triggers[:, 1]
         ok &= ends.searchsorted(left.astype('uint64')+start, 'right') == ends.searchsorted(
             right.astype('uint64')+start, 'right')
     span = x[right]-x[left]
-    ok &= span > .20*float(np.ptp(x[valid]))
+    ok &= span > .20*float(np.ptp(x[gate]))
     mid = pos[(changes[::2]+changes[1::2]+1)//2]
     ok &= (x[mid] > x[left]+.15*span) & (x[mid] < x[right]-.15*span)
-    # 有效高电平之间出现长消隐时拒绝该轮廓，避免将左右半幅拼接。
-    distance = np.diff(pos)
-    max_gap = np.maximum.reduceat(distance, changes)[::2]
+    # 拒绝长消隐和明显回扫。间隔始终以原始索引计算，避免把两个半幅拼在一起。
+    max_gap = np.maximum.reduceat(np.diff(pos), changes)[::2]
     ok &= max_gap <= .22*(right-left)
-    # 在两次穿越之间拒绝明显回扫，避免把数个不完整的波峰误连。
-    backstep = np.maximum.reduceat(x[pos[:-1]]-x[pos[1:]], changes)[::2]
+    backstep = np.maximum.reduceat(-np.diff(x[pos]), changes)[::2]
     ok &= backstep <= .15*span
-    cross = x[a] + (x[b]-x[a])*(base+fraction*height-y[a])/(y[b]-y[a])
+    sel = np.repeat(ok, 2)
+    a, b = a[sel], b[sel]
+    band = band[ok]
+    target = np.repeat(targets[band], 2)
+    cross = x[a] + (x[b]-x[a])*(target-y[a])/(y[b]-y[a])
     widths = cross[1::2]-cross[::2]
-    ok &= widths > 0
+    centers = (cross[::2]+cross[1::2])*.5
     if bounds:
-        return list(zip(((cross[::2]+cross[1::2])*.5)[ok], widths[ok], start+left[ok], start+right[ok]))
-    return list(zip(((cross[::2]+cross[1::2])*.5)[ok], widths[ok]))
+        values = zip(centers, widths, start+left[ok], start+right[ok])
+    else:
+        values = zip(centers, widths)
+    for index, row in zip(band, values):
+        if row[1] > 0:
+            rows[index].append(row)
+    return rows
 
 
 def _initial_centers(center, groups, minimum):

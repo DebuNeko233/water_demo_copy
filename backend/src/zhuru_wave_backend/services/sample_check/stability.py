@@ -19,14 +19,18 @@ def rising_slopes(usable, low, high):
             continue
         right = z[sides] > low + 0.5 * span
         changes = np.flatnonzero(~right[:-1] & right[1:])
-        for i in changes:
-            a, b = sides[i], sides[i + 1]
-            if b - a < 7:
-                continue
-            dt = p[b] - p[a]
-            if np.max(np.diff(p[a : b + 1])) > 0.22 * dt or np.min(np.diff(z[a : b + 1])) < -0.12 * span:
-                continue
-            values.append(float(z[b] - z[a]) / dt)
+        a, b = sides[changes], sides[changes + 1]
+        use = b - a >= 7
+        if not use.any():
+            continue
+        a, b = a[use], b[use]
+        dt = p[b] - p[a]
+        edges = np.column_stack((a, b)).ravel()
+        # 末次上扫允许正好结束在最后一个点。补零只是给 reduceat 提供右端点。
+        gaps = np.maximum.reduceat(np.diff(p, append=p[-1]), edges)[::2]
+        jumps = np.minimum.reduceat(np.diff(z, append=z[-1]), edges)[::2]
+        keep = (gaps <= .22 * dt) & (jumps >= -.12 * span)
+        values.extend(((z[b[keep]] - z[a[keep]]).astype(float) / dt[keep]).tolist())
     return {'sweep_count': len(values), 'slope': float(median(values)) if len(values) >= 8 else None}
 
 

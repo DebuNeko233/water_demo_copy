@@ -16,6 +16,10 @@ from .raw_signal_simulation import generate
 from .wave_errors import InvalidFrame
 
 MAX_BLOCK_SIZE = 8192
+STALE_S = .5
+# 允许同时保留一个正在复核的原始秒窗和下一个秒窗。实际按需分配。
+CATCH_UP_S = 2.
+HARDWARE_QUEUE_POINTS = 160 * MAX_BLOCK_SIZE
 HEADER = struct.Struct('<4sIIIQQQd')
 DRIVER = Path(__file__).resolve().with_name('hantek') / 'zv_capture.exe'
 CAPTURE_DLLS = ('HTHardDll.dll', 'HTSoftDll.dll', 'HTDisplayDll.dll', 'MeasDll.dll')
@@ -81,8 +85,8 @@ class Acquisition:
     """采集从不等待检测。满队列保留最新块，以丢弃计数和序号共同判定缺口。"""
     def __init__(self, source, capacity=None):
         if capacity is None:
-            # 按每通道点数限制硬件缓存，覆盖秒窗计算的短时积压。仍按 500 ms 丢弃过期块。
-            capacity = 40 * MAX_BLOCK_SIZE // source.device_block_size if source.kind == 'hantek' else 16
+            # 只在触发仍持续到达时给检测线程留出追赶空间，容量按每通道点数计。
+            capacity = HARDWARE_QUEUE_POINTS // source.device_block_size if source.kind == 'hantek' else 16
         if capacity < 1:
             raise ValueError('检测队列容量必须大于零')
         self.source = source
@@ -168,7 +172,12 @@ class Acquisition:
             self.cv.wait_for(lambda: self.pending or self.stop.is_set(), timeout)
             if self.process is not None and time.monotonic()-self.last_read > 10:
                 self.process.kill()
-            while self.pending and time.monotonic()-self.pending[0].received > .5:
+            # 区分算力短暂积压和采集停顿。新块还在到达时顺序消费，超限仍明确报告缺口。
+            # 超过 500 ms 整队没有新数据时，不能用缓存的旧波形冒充当前画面。
+            now = time.monotonic()
+            fresh = self.hardware and self.pending and now - self.pending[-1].received <= STALE_S
+            expiry = CATCH_UP_S if fresh else STALE_S
+            while self.pending and now - self.pending[0].received > expiry:
                 self.pending.popleft()
                 self.dropped_expired += 1
             chunk = self.pending.popleft() if self.pending else None

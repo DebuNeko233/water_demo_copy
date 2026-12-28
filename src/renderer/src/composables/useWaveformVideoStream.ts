@@ -1,3 +1,4 @@
+import { playbackClock } from '../utils/playback-clock'
 import { nextConfirmed, type ConfirmedVerdict } from '../utils/verdict-label'
 import { useWaveAlarm } from './useWaveAlarm'
 import { shallowRef } from 'vue'
@@ -49,6 +50,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
   let measuredStart = 0
   let measuredFrames = 0
   let lastPerformanceLog = 0
+  let playback: ReturnType<typeof playbackClock> | undefined
 
   function clearResult(): void {
     result.value = null
@@ -132,14 +134,8 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     error.value = ''
   }
 
-  function displayBatchSize(): number {
-    if (isLive.value) return 1
-    return Math.max(1, Math.min(6, Math.ceil(sourceFrameRate.value / 30)))
-  }
-
   function displayFrameInterval(): number {
-    if (isLive.value) return 1000 / Math.max(1, Math.min(30, sourceFrameRate.value))
-    return 1000 * displayBatchSize() / Math.max(1, sourceFrameRate.value)
+    return playback?.interval ?? 1000 / Math.max(1, Math.min(30, sourceFrameRate.value))
   }
 
   function measureThroughput(packet: AnnotatedFrame, elapsedMs: number): void {
@@ -172,6 +168,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
       else void open(0, true, isDetecting.value)
       return
     }
+    playback = isLive.value ? undefined : playbackClock(sourceFrameRate.value, performance.now())
     isPlaying.value = true
     schedule(version, displayFrameInterval())
   }
@@ -201,7 +198,8 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
       return
     }
     const started = performance.now()
-    const reading = readWaveFrame(sid, displayBatchSize(), scopeView()??{level:fitLevel.value})
+    const clock = playback
+    const reading = readWaveFrame(sid, clock?.batch(started) ?? 1, scopeView()??{level:fitLevel.value})
     pendingRead = reading
     try {
       const packet = await reading
@@ -215,8 +213,12 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
       }
       await showFrame(packet, expectedVersion)
       if (expectedVersion !== version || !isPlaying.value) return
-      measureThroughput(packet, performance.now() - started)
-      schedule(expectedVersion, displayFrameInterval() - (performance.now() - started))
+      const now = performance.now()
+      measureThroughput(packet, now - started)
+      const delay = clock && clock === playback
+        ? clock.received(now, packet.performance?.frames ?? 1)
+        : displayFrameInterval() - (now - started)
+      schedule(expectedVersion, delay)
     } catch {
       if (version !== expectedVersion || sid !== sessionId) return
       if (!isLive.value) {

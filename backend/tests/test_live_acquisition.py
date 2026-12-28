@@ -555,14 +555,28 @@ def test_hardware_display_throttle_preserves_all_new_samples(monkeypatch):
 
 
 @pytest.mark.parametrize('size', [4096, 8192])
-def test_trigger_queue_limits_by_points_without_extending_expiry(size):
+def test_trigger_queue_limits_by_points_and_expires_after_device_stall(size):
     from dataclasses import replace
     reader = Acquisition(VideoSourceSettings(kind='hantek', device_block_size=size))
     capacity = reader.stats()['capacity']
-    assert capacity * size == 40 * 8192
+    assert capacity * size == 160 * 8192
     for i in range(capacity + 1):
         reader.publish(replace(signal(i), received=time.monotonic()-1))
     block, state = reader.take(0)
     assert block is None and state['dropped_full'] == 1
     assert state['dropped_expired'] == capacity
+    reader.close()
+
+
+def test_hardware_short_backlog_remains_ordered_and_bounded():
+    from dataclasses import replace
+    reader = Acquisition(VideoSourceSettings(kind='hantek'))
+    now = time.monotonic()
+    for i, age in enumerate([2.2, 1.24, .89, .46, .01]):
+        reader.publish(replace(signal(i), received=now-age))
+    for expected in range(1, 5):
+        chunk, stats = reader.take(0)
+        assert chunk.sequence == expected
+        assert stats['dropped_expired'] == 1 and not stats['dropped_full']
+    assert stats['queued'] == 0
     reader.close()

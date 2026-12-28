@@ -5,12 +5,23 @@ PROFILE_BINS = 16
 
 
 def _bins(values, outer=False):
-    # 跟随高度时按相对高度统计外缘，降低稀疏采样落到内层轨迹的影响。
-    if outer:
-        return [float(np.quantile(part[np.isfinite(part)], .9)) if np.isfinite(part).any() else None
-                for part in np.array_split(values, PROFILE_BINS)]
-    return [float(np.median(part[np.isfinite(part)])) if np.isfinite(part).any() else None
-            for part in np.array_split(values, PROFILE_BINS)]
+    # 与 array_split 相同，余数分给前几格。一次排序代替逐格调用分位数。
+    n, extra = divmod(len(values), PROFILE_BINS)
+    cut = extra * (n + 1)
+    rows = np.full((PROFILE_BINS, n + 1), np.nan)
+    rows[:extra] = values[:cut].reshape(extra, n + 1)
+    rows[extra:, :n] = values[cut:].reshape(PROFILE_BINS - extra, n)
+    rows[~np.isfinite(rows)] = np.nan
+    rows.sort(axis=1)
+    count = np.isfinite(rows).sum(axis=1)
+    # 侧边跟踪用 P90，其他轮廓取中位数。保持原有线性插值和空格语义。
+    pos = np.maximum(0, count - 1) * (.9 if outer else .5)
+    lo = pos.astype(np.intp)
+    idx = np.arange(PROFILE_BINS)
+    a, b = rows[idx, lo], rows[idx, np.ceil(pos).astype(np.intp)]
+    f = pos - lo
+    result = np.where(f < .5, a + (b-a)*f, b - (b-a)*(1-f))
+    return [v if n else None for n, v in zip(count, result.tolist())]
 
 
 def role_features(masks, max_fill=.90, exclude_bottom=True, aligned=False, side_rows=None):

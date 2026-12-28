@@ -65,6 +65,8 @@ class LiveWaveCapture:
         self.health = {}
         self.quality = ''
         self.trace_cache = None
+        self._overlay_interval = 0.
+        self._overlay = None
         if start:
             self.reader.start()
 
@@ -99,6 +101,27 @@ class LiveWaveCapture:
                 self.trace_failed = True
             return {'trace_state': 'error'}
 
+    def reset_overlay(self, raw_detection):
+        # 旧七区主判定依赖逐块栅格，只有硬件原始主判定可复用观察量。
+        self._overlay = None
+        self._overlay_interval = (min(1000 / 30, self.source.raw_window_s * 500)
+                                  if raw_detection and self.reader.hardware else 0.)
+
+    def _reuse_overlay(self, chunk, now, queued):
+        if self._overlay is None:
+            return False
+        stamp, rendered, _ = self._overlay
+        interval = self._overlay_interval
+        if chunk.host_ms <= stamp:
+            return False
+        if chunk.host_ms - stamp < interval:
+            return True
+        # 只在当前块落后一个显示周期且还有更新块时合并过期观察帧。
+        # 严重积压时先把原始触发追上来，只降频已过时的辅助观察量。
+        lag = now - chunk.received
+        refresh = .25 if lag >= .25 else .1
+        return queued > 0 and lag > 1/30 and now - rendered < refresh
+
     def accept(self, chunk, stats):
         prev = self.previous
         gap = (stats['restarts'] != self.last_stats['restarts'] or
@@ -115,6 +138,7 @@ class LiveWaveCapture:
         self.quality = ''
         if gap or chunk is None:
             self.window.samples = self.trace_cache = None
+            self._overlay = None
             self.calibration_chunks.clear()
         if chunk is None:
             self.quality = 'ACQUISITION_OFFLINE' if stats['offline'] else 'ACQUISITION_WAITING'
@@ -143,11 +167,24 @@ class LiveWaveCapture:
         # 本地索引每次从 0 开始，不能把相同索引当成同一批数据。
         pipeline.previous = None
         pipeline.base = self.window.start_index
-        # 空包已消费重连计数，恢复首块仍需隔离断线前的定位缓存。
-        pipeline.project(window, received=chunk.received if self.reader.hardware else None,
-                         gap=gap or prev is None)
-        self.summary = pipeline.summarize(window)
-        self.summary.update(self._diagnose(pipeline, chunk.received-self.started), geometry_updated=True)
+        if self._reuse_overlay(chunk, now, stats['queued']):
+            # 只复用七区栅格和辅助诊断。每块仍累计跟踪点和峰值，独立统计、
+            # 显示、归档并送入原始检测，不能把前一帧的样点或门控重复送检。
+            _, _, overlay = self._overlay
+            pipeline.points.trigger(chunk.start, chunk.received, self.source.raw_window_s, chunk.rate)
+            pipeline.points.add(chunk.start, *pipeline.gated(chunk), chunk.received)
+            self.summary = pipeline.summarize(window, peak_hits=overlay['peak_hits'])
+            self.summary.update(overlay, geometry_updated=False)
+        else:
+            # 空包已消费重连计数，恢复首块仍需隔离断线前的定位缓存。
+            pipeline.project(window, received=chunk.received if self.reader.hardware else None,
+                             gap=gap or prev is None)
+            self.summary = pipeline.summarize(window)
+            overlay = self._diagnose(pipeline, chunk.received-self.started)
+            self.summary.update(overlay, geometry_updated=True)
+            if self._overlay_interval and not gap:
+                geometry = {k: self.summary[k] for k in ('peak_hits', 'geometry_start', 'geometry_samples')}
+                self._overlay = chunk.host_ms, now, {**overlay, **geometry}
         if gap:
             self.quality = 'ACQUISITION_GAP'
         elif self.reader.hardware:

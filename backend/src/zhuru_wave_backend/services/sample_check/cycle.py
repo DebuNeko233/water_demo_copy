@@ -93,6 +93,11 @@ class Decisions:
         self.since = None
         self.last_clipped = None
 
+    def confirm_early(self, stop):
+        # 两段互不重叠的原始点已独立命中。清空旧票，恢复仍需三个未命中整窗。
+        self.confirm = Confirmation(alarm=True)
+        self.since = stop
+
     def push(self, row):
         # 削顶期间不更新正常模板、换片计时或全波形确认历史。
         if row['quality'] == 'top_clipped':

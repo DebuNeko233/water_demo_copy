@@ -133,7 +133,9 @@ def evaluate(blocks, steps, cfg, prepared=None):
     points = extract(usable, cfg) if prepared is None else prepared
     pairs = pairs_only(points)
     levels = [pairs[h] for h in cfg.core]
-    section = points.get(50) if cfg.enabled('inner_cross') else None
+    section = points.get(50)
+    if not cfg.enabled('inner_cross') and (not section or len(section[0]) != 4):
+        section = None
     shoulder = shoulder_peaks(usable, cfg, out, section)
     flags = [shape.get('shape_hit', False), shoulder]
     if cfg.enabled('base_noise') and height > 0:

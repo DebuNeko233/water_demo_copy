@@ -1,7 +1,7 @@
 """同一批同步样点只提取一次截面。用采样区间匹配同一扫描，禁止按轮廓序号拼接。"""
 import numpy as np
 
-from ..dual_trace import contours
+from ..dual_trace import contour_levels, contours
 from ..point_tracking import center_offset
 
 
@@ -20,9 +20,15 @@ def _append(points, axes, start, bounds, triggers=None):
     # 保持旧版索引语义：被跳过的短块不计入后续交点偏移。
     if valid.sum() < 32:
         return start
-    scale = np.percentile(y[valid], [5, 95])
-    for h, rows in points.items():
-        rows.extend(contours(x, y, valid, start, triggers, fraction=h / 100, bounds=bounds, scale=scale))
+    if len(x) <= MAX_PREPARE_SAMPLES:
+        levels = contour_levels(x, y, valid, start, triggers, [h / 100 for h in points], bounds=bounds)
+        for rows, level in zip(points.values(), levels):
+            rows.extend(level)
+    else:
+        # 大连续段逐层处理，避免分配截面数倍的采样数组。
+        scale = np.percentile(y[valid], [5, 95])
+        for h, rows in points.items():
+            rows.extend(contours(x, y, valid, start, triggers, fraction=h / 100, bounds=bounds, scale=scale))
     return start + len(x)
 
 
@@ -87,12 +93,17 @@ def inner_cross(points, cfg, scan_step, out):
     # 控制稠密窗内的比较规模。保留宽度相近的相邻内轨做局部比较。
     if len(inner) > 256:
         inner = inner[np.linspace(0, len(inner)-1, 256, dtype=int)]
-    inner = inner[np.argsort(inner[:, 1], kind='stable')]
-    edges = np.full((len(inner), len(points), 2), np.nan)
-    for col, (h, rows) in enumerate(points.items()):
+    # 每次只比较一层，复用两侧的差值矩阵。最多 256 条轨迹和 13 层，计数可用 uint8。
+    n = len(inner)
+    margin = max(cfg.inner_cross / 100 * wide, 3 * scan_step)
+    overlap = np.zeros((n, n), dtype=np.uint8)
+    above = np.zeros((2, n, n), dtype=np.uint8)
+    edges = np.empty((2, n))
+    delta = np.empty((2, n, n))
+    for h, rows in points.items():
         if not rows:
             continue
-        r = np.asarray(rows)
+        r = ref if h == mid else np.asarray(rows)
         # 只允许一对一、互相重叠的时间区间。存在分裂或合并时丢弃不确定的对应。
         first = np.searchsorted(r[:, 3], inner[:, 2], side='right')
         last = np.searchsorted(r[:, 2], inner[:, 3], side='left')
@@ -101,27 +112,28 @@ def inner_cross(points, cfg, scan_step, out):
         unique = (np.searchsorted(ref[:, 2], r[b, 3], side='left')
                   - np.searchsorted(ref[:, 3], r[b, 2], side='right')) == 1
         a, b = a[unique], b[unique]
-        edges[a, col, 0] = r[b, 0] - r[b, 1] / 2
-        edges[a, col, 1] = r[b, 0] + r[b, 1] / 2
+        edges.fill(np.nan)
+        edges[0, a] = r[b, 0] - r[b, 1] / 2
+        edges[1, a] = r[b, 0] + r[b, 1] / 2
+        np.subtract(edges[:, :, None], edges[:, None, :], out=delta)
+        overlap += np.isfinite(delta[0])
+        above += delta >= margin
     # 三截面预设只有两端可作对照，密集配置要求交叉前后各两层支持。
     support = 2 if len(points) >= 4 else 1
-    margin = max(cfg.inner_cross / 100 * wide, 3 * scan_step)
-    i, j = np.triu_indices(len(inner), k=1)
-    near = inner[j, 1] - inner[i, 1] <= .25 * wide
-    i, j = i[near], j[near]
-    delta = edges[i] - edges[j]
-    valid = np.isfinite(delta[:, :, 0]).sum(axis=1) >= max(3, support * 2)
-    compared = np.unique(np.r_[i[valid], j[valid]])
-    if len(compared) < 4:
+    near = np.abs(inner[:, 1, None] - inner[:, 1]) <= .25 * wide
+    np.fill_diagonal(near, False)
+    valid = near & (overlap >= max(3, support * 2))
+    compared = np.count_nonzero(valid.any(axis=1))
+    if compared < 4:
         return False
-    reverse = ((delta >= margin).sum(axis=1) >= support) & ((delta <= -margin).sum(axis=1) >= support)
     scores = []
-    for side in range(2):
-        matches = valid & reverse[:, side]
+    for side in above:
+        # [i,j] 和 [j,i] 分别表示正序和反序，两种方向都需要足够支持。
+        high = side >= support
+        matches = valid & high & high.T
         # 一条孤立坏轨迹不能把所有与它相交的正常轨迹都计为异常。
-        counts = np.bincount(np.r_[i[matches], j[matches]], minlength=len(inner))
-        votes = np.count_nonzero(counts >= 2)
-        scores.append(100 * votes / len(compared) if votes >= 3 else 0.)
+        votes = np.count_nonzero(np.count_nonzero(matches, axis=1) >= 2)
+        scores.append(100 * votes / compared if votes >= 3 else 0.)
     out['cross_levels'] = [s / cfg.cross_share for s in scores]
     return cfg.report(out, 'inner_cross', max(scores), limit=cfg.cross_share)
 

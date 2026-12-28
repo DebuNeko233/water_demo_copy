@@ -283,3 +283,20 @@ test('待确认时保持最近一次结论及其时长，判定数据和报警�
   await show({status:'UNKNOWN',reason:'ACQUISITION_GAP'},'采集中断')
   await show(pending,'等待检测')
 })
+
+test('late playback batches catch up without advancing past a confirmed alarm frame', async () => {
+  const { playbackClock } = await vite.ssrLoadModule('/src/renderer/src/utils/playback-clock.ts')
+  const clock = playbackClock(30, 0)
+  assert.equal(clock.batch(34), 1)
+  assert.equal(clock.batch(70), 2)
+  assert.equal(clock.batch(102), 3)
+  // 只返回首个报警帧时，余下的两帧仍然待取。
+  assert.equal(clock.received(103, 1), 0)
+  assert.equal(clock.batch(103), 2)
+  assert.equal(Math.round(clock.received(110, 2)), 23)
+  assert.equal(clock.batch(134), 1)
+  assert.equal(clock.batch(10000), 3)
+  const resumed = playbackClock(60, 10000)
+  assert.equal(resumed.batch(10034), 2)
+  assert.equal(resumed.batch(10200), 6)
+})

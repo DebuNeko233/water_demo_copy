@@ -181,6 +181,14 @@ class IncidentCapture:
             raw = result.get('raw_check')
             if raw and raw['mode'] != 'decide':
                 raw = None
+            if raw and not self.in_ng and len(raw.get('windows', ())) > 1:
+                # 回放一帧可能同时完成短窗和整秒窗，首次建档保留最早确认的样点范围。
+                for row in raw['windows']:
+                    if row.get('early') and row.get('status') == 'NG':
+                        raw = dict(row, mode='decide', windows=raw['windows'])
+                        status = 'NG'
+                        result = dict(result, raw_check=raw, status=status, reason='RAW_MEASURING')
+                        break
             if live:
                 if cap.quality not in ('', 'ACQUISITION_FILLING', 'ACQUISITION_CONTINUITY_UNVERIFIED'):
                     self.reset()

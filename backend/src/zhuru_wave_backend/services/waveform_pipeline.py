@@ -154,7 +154,7 @@ class WaveformPipeline:
             self.trace_interval = tick
         return self.trace_report
 
-    def summarize(self, window):
+    def summarize(self, window, *, peak_hits=None):
         valid_count = outside = rails = 0
         sums = [0., 0.]
         periods = []
@@ -218,4 +218,4 @@ class WaveformPipeline:
                     periods=len(periods), period_s=float(np.median(periods)/self.rate) if periods else None,
                     geometry_start=self.base+window.geometry_first,
                     geometry_samples=window.geometry_stop-window.geometry_first,
-                    peak_hits=int(self.density.max()))
+                    peak_hits=int(self.density.max()) if peak_hits is None else peak_hits)

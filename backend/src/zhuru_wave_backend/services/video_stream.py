@@ -113,7 +113,6 @@ class PythonVideoStream:
         self._live_event = None
         self._live_packet: dict | None = None
         self._live_overlay_result: dict | None = None
-        self._overlay_ms: int | None = None
         self._live_serial = 0
         self._live_served = 0
         self._live_error = ''
@@ -173,6 +172,7 @@ class PythonVideoStream:
                 self._live_served = self._live_serial
                 self._live_event = None
                 self._detect_after = time.monotonic()
+                self._cap.reset_overlay(enabled and self._detector.settings.raw_check.mode == 'decide')
             self._detecting = enabled
             if not enabled:
                 self._alarms.reset()
@@ -231,6 +231,8 @@ class PythonVideoStream:
                 check = detector.settings.raw_check
                 if check.mode != 'off':
                     self._sample_stream = SampleStream(check)
+                if live:
+                    cap.reset_overlay(req.detecting and check.mode == 'decide')
                 self._detecting = req.detecting
                 self._calibration_pending = waveform_settings.auto_calibrate and (
                     req.detecting or waveform_layout is None)
@@ -453,6 +455,9 @@ class PythonVideoStream:
                 elif self._display.reset:
                     self._live_event = None
                 self._live_cv.notify_all()
+            if 'display' in packet and stats['queued']:
+                # 队列非空时 take 不阻塞。报警后先让等锁的读帧端有机会取走冻结帧。
+                time.sleep(0)
 
     def snapshot_raw(self, source: VideoSourceSettings, profile, previous=None):
         with self._lock:
@@ -501,6 +506,8 @@ class PythonVideoStream:
             if fit is None:
                 raise InvalidFrame('未找到完整波形和基线，已保留原框')
             self._calibrate_once(fit)
+            if isinstance(cap, LiveWaveCapture):
+                cap.reset_overlay(self._detecting and self._detector.settings.raw_check.mode == 'decide')
             self._display.enable_tracking()
             self._points.last = fit.layout
             self._points.updated = self._point_time()
@@ -639,18 +646,6 @@ class PythonVideoStream:
         sample_stream = self._sample_stream
         # 独立触发限制结论的覆盖范围，不否决已经采到的观测窗。
         blocking = quality if quality != 'ACQUISITION_CONTINUITY_UNVERIFIED' else ''
-        # 原始主判定逐触发消费。硬件可能每秒上百次触发，只有画面观察量按 30 Hz 刷新。
-        # PointWindow 仍收集每块的门控点和峰值，过短的显示窗口按半窗刷新。
-        if (realtime and cap.reader.hardware and self._detecting and not blocking and summary
-                and sample_stream and sample_stream.cfg.mode == 'decide'):
-            now = cap.previous.host_ms
-            if (self._live_overlay_result is not None and self._overlay_ms is not None
-                    and 0 < now - self._overlay_ms < min(1000 / 30, cap.source.raw_window_s * 500)):
-                summary['geometry_updated'] = False
-            else:
-                self._overlay_ms = now
-        else:
-            self._overlay_ms = None
         reuse = (summary and not summary['geometry_updated'] and self._live_overlay_result is not None)
         point_geometry = None if reuse and realtime else self._point_geometry(summary, realtime, blocking)
         if blocking:
@@ -686,7 +681,8 @@ class PythonVideoStream:
             if summary:
                 data['signal'] = summary
                 if sample_stream and blocking in ('', 'ACQUISITION_FILLING'):
-                    sample_stream.apply(data, cap.pipeline, summary, realtime)
+                    lag = cap.health['queue_ms'] if realtime and cap.health['queued'] else 0
+                    sample_stream.apply(data, cap.pipeline, summary, realtime, queue_ms=lag)
             if blocking:
                 data.update(status='UNKNOWN', reason=blocking,
                             triggered_algorithms=[], abnormal_run_s=0.0)

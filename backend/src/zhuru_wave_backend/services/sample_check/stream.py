@@ -8,14 +8,9 @@ from loguru import logger
 
 from . import legacy
 from .cycle import Decisions
+from .early import EarlyWindow, MAX_POINTS, MAX_TRIGGERS, MIN_TRIGGERS, MAX_TRIGGER_GAP_MS
 from .metrics import evaluate, no_merge
 from .sections import TriggerSections
-
-# 限制单窗内存及极端索引的计算量，超出预算不截短后判正常。
-MAX_POINTS = 5_000_000
-MAX_TRIGGERS = 4096
-MIN_TRIGGERS = 8
-MAX_TRIGGER_GAP_MS = 250
 
 
 def _merge_group(metrics):
@@ -41,7 +36,7 @@ class Bucket:
     def few_triggers(self):
         return 0 < len(self.times) < MIN_TRIGGERS
 
-    def add(self, axes, stop, host=None):
+    def add(self, axes, stop, host=None, prepared=None):
         if self.error:
             return
         if stop - self.first > MAX_POINTS or len(self.times) >= MAX_TRIGGERS:
@@ -53,7 +48,10 @@ class Bucket:
         if host is not None:
             self.times.append(host)
             if self.sections is not None:
-                self.sections.add(axes)
+                if prepared is None:
+                    self.sections.add(axes)
+                else:
+                    self.sections.merge(prepared)
 
     def check(self, cfg, steps, stop):
         if self.error:
@@ -76,6 +74,8 @@ class SampleStream:
 
     def reset(self):
         self.decision = Decisions(self.cfg)
+        self.queue_ms = 0
+        self.early = EarlyWindow(self.cfg)
         self.current = self.pending = self.latest = None
         self.origin = self.host_origin = self.expected = self.rate = None
         self.partial = []
@@ -88,6 +88,8 @@ class SampleStream:
             metrics = {'quality': 'trigger_gap', 'hit': None}
         if metrics['quality'] == 'trigger_gap':
             self.decision = Decisions(self.cfg)
+        if metrics['quality'] != 'ok':
+            self.early.reset()
         row = dict(metrics, start=bucket.start, stop=stop, first_sample=bucket.first, end_sample=end)
         self.latest = self.decision.push(row)
         self.finished.append(self.latest)
@@ -170,12 +172,24 @@ class SampleStream:
                 self._close(second, first)
             self.current = Bucket(second, first, sections=TriggerSections(self.cfg))
         if not pieces:
+            self.early.reset()
             self.current.error = 'capacity'
             return
         if not self.current.error:
             # 小触发持有整个大块视图会延长跨块缓存寿命，统一只保留有效区间。
             axes = tuple(np.concatenate(p) for p in zip(*pieces))
-            self.current.add(axes, end, elapsed)
+            # 同一次触发只取一次截面。常规整秒和快速滑窗都按原始触发边界使用。
+            sections = TriggerSections(self.cfg)
+            sections.add(axes)
+            self.current.add(axes, end, elapsed, prepared=sections)
+            if self.current.error or self.pending or self.cfg.mode != 'decide':
+                self.early.reset()
+                return
+            early = self.early.advance(elapsed, first, axes, sections, self.steps, self.decision, self.queue_ms)
+            if early:
+                self.decision.confirm_early(early['stop'])
+                self.latest = early
+                self.finished.append(early)
 
     def _indexed(self, pipe, first, end):
         for block in pipe.blocks(first - pipe.base, end - pipe.base):
@@ -195,7 +209,7 @@ class SampleStream:
                     self._trigger(start, start + length, stamp, self.partial)
                     self.partial_id, self.partial = None, []
 
-    def feed(self, pipe, summary, live=False):
+    def feed(self, pipe, summary, live=False, *, queue_ms=0):
         self.finished = []
         first = summary['start_index']
         end = first + summary['samples']
@@ -209,6 +223,7 @@ class SampleStream:
             self.origin = first
             self.steps = tuple(pipe.limits[i] for i in pipe.columns) if pipe.limits else None
         if summary['triggers'] is not None:
+            self.queue_ms = queue_ms if live else 0
             self._indexed(pipe, first, end)
         elif pipe.unverified:
             if live or not legacy.supported(pipe):
@@ -227,11 +242,11 @@ class SampleStream:
             self.pending = None
         return self.latest or {'status': 'WARMUP', 'phase': 'filling', 'quality': 'pending'}
 
-    def apply(self, data, pipe, summary, live):
+    def apply(self, data, pipe, summary, live, *, queue_ms=0):
         if self.cfg.mode == 'off':
             return
         try:
-            raw = self.feed(pipe, summary, live)
+            raw = self.feed(pipe, summary, live, queue_ms=queue_ms)
         except Exception:  # noqa: BLE001 - 隔离可选判据，失败后不发布 OK。
             if not self.reported:
                 logger.warning('Raw waveform analysis failed')
