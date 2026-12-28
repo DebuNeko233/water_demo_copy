@@ -838,7 +838,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
     <main ref="workspace" class="workspace" :class="{'wave-resizing':resizingPanels}" :style="{gridTemplateColumns:panelColumns}">
       <section class="panel video-panel">
         <div class="panel-heading"><span class="panel-title">检测画面</span><div class="heading-actions">
-          <button v-if="canDetect && rawTracking" class="btn btn-muted" :disabled="busy||aligning||!hasSession||!renderedFrame||frozen||offline" @click="alignCurrent">手动对框</button>
+          <button v-if="canDetect && rawTracking" class="btn btn-muted" :disabled="busy||aligning||!hasSession||!renderedFrame||frozen||offline" @click="alignCurrent">对框</button>
           <button v-if="isAdmin" class="btn btn-muted" :disabled="busy" @click="openCalibration">区域标定</button>
           <RecordingTools v-if="isAdmin" :token="token" :session="hasSession?d.currentSession():null" :live="isWaveLive" :detecting="isDetecting"
             :playing="isPlaying" :monitor-error="error" @stage="collectorStage=$event" @toggle-display="togglePlay" @disconnected="d.invalidate()"/>
