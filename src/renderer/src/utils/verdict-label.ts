@@ -1,9 +1,12 @@
 import type { WaveResult } from '../services/waveform-video'
 
+// 窗口尚未填满或判定尚未确认时，主画面不预报异常，也不沿用上一窗的结果。
+export const PENDING_VERDICT = '—'
+
 const reasonLabels: Record<string, string> = {
   ACQUISITION_OFFLINE: '离线',
   ACQUISITION_WAITING: '等待采集',
-  ACQUISITION_FILLING: '检测中',
+  ACQUISITION_FILLING: PENDING_VERDICT,
   ACQUISITION_GAP: '采集中断',
   NO_DECISION_RULE: '未设判定',
   ALGORITHM_ERROR: '检测失败',
@@ -39,7 +42,7 @@ export function verdictLabel(result?: WaveResult | null): string {
   if (result.status === 'WARMUP') {
     const raw = result.raw_check
     if (raw?.mode === 'decide' && ['standby','changeover'].includes(raw.phase)) return '仅基线'
-    return '检测中'
+    return PENDING_VERDICT
   }
   const reason = reasonLabels[result.reason]
   if (reason) return reason

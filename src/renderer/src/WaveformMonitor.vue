@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { monitorScores, scoreLabels, rawHitLabel, isSideCheck, sideLabel } from './utils/region-features'
-import { verdictLabel } from './utils/verdict-label'
+import { PENDING_VERDICT, verdictLabel } from './utils/verdict-label'
 import WaveAlarmDialog from './components/WaveAlarmDialog.vue'
 import WaveScope from './components/WaveScope.vue'
 import WaveViewPad from './components/WaveViewPad.vue'
@@ -187,6 +187,7 @@ const state=computed(()=>{
   if(frozen.value)return '已冻结'
   if(status.value==='retrying')return '重试中'
   if(filePreview.value)return '等待检测'
+  if(isDetecting.value && !result.value)return PENDING_VERDICT
   return verdictLabel(result.value)
 })
 const rawLabel=computed(()=>{
@@ -195,9 +196,8 @@ const rawLabel=computed(()=>{
   if(c.phase==='changeover')return '换片等待 '+c.baseline_s
   if(c.phase==='timeout')return 'NG · 换片等待超时'
   if(c.phase==='standby')return '仅有基线，等待波形'
-  if(c.phase==='filling')return '等待完整采样窗'
+  if(c.status==='WARMUP')return ''
   if(isSideCheck(c))return sideLabel(c)
-  if(c.status==='WARMUP')return '正在确认'
   if(c.status==='UNKNOWN'){
     if(c.phase==='invalid_scan')return '扫描幅度不足'
     const labels:Record<string,string>={missing_index:'缺少触发索引',algorithm_error:'计算失败',clipping:'疑似削波',
@@ -210,21 +210,18 @@ const rawLabel=computed(()=>{
 })
 const reason=computed(()=>{
   const r=result.value
-  if(offline.value||error.value||status.value==='connecting')return ''
+  if(offline.value||error.value||status.value==='connecting'||state.value===PENDING_VERDICT)return ''
   if(frozen.value)return '画面已冻结，后台检测继续'
   if(status.value==='retrying')return '正在恢复实时画面'
   if(filePreview.value)return canOpenWaveform(true)?'':'请先完成区域标定'
   if(!r) return profile.value?.layout||autoOnStart.value?'等待检测':''
   const parts=[]
   if(r.reason==='ACQUISITION_WAITING') return '等待新的采集块'
-  if(r.reason==='ACQUISITION_FILLING') return '正在填充形态窗口'
   if(r.reason==='ACQUISITION_GAP') return '采样中断，已重置连续计时'
   if(r.raw_check?.mode==='decide'){
     const c=r.raw_check
-    if(!isAdmin.value && c.phase==='confirming')return '正在确认'
     if(isSideCheck(c))return rawLabel.value
     const label=rawHitLabel(c)
-    if(c.phase==='confirming' && label)return label+' · 正在确认'
     if(c.phase==='measuring')return label || '原始波形判定'
     return rawLabel.value
   }
@@ -248,7 +245,7 @@ const reason=computed(()=>{
     if(entropyBad.some(n=>n===5||n===6))parts.push('顶端异常：'+entropyBad.filter(n=>n===5||n===6).map(n=>`区域${n}`).join('、'))
   }else if(entropyBad.length) parts.push('熵异常：'+entropyBad.map(n=>`区域${n}`).join('、'))
   if(r.bad_pairs.length) parts.push('对称异常：'+r.bad_pairs.map(pairLabel).join('、'))
-  return parts.join('；') || (r.status==='WARMUP'?'正在确认连续状态':r.status==='NG'?'等待恢复':'')
+  return parts.join('；') || (r.status==='NG'?'等待恢复':'')
 })
 // 现场结论保留异常与停用项，普通观察结果可在诊断明细中查看。
 const auxiliary = computed(()=>{
@@ -648,7 +645,6 @@ async function confirmSessionChange(action:string, restart=false, warning=''){
   }
   if(identity!==token.value||sid!==d.currentSession())return false
   if(isDetecting.value)notes.push(restart?'将重新开始检测。':'当前检测将停止。')
-  if(records.value.length&&isAdmin.value)notes.push('本轮未导出的结果将清空。')
   return !notes.length||window.confirm(notes.join('\n')+'\n确定'+action+'吗？')
 }
 async function applySource(settings:VideoSourceSettings){
@@ -887,7 +883,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
             </div>
           </div>
           <template v-if="isAdmin">
-            <div v-if="result?.raw_check?.mode==='observe'" class="algorithm-note">原始波形 · 仅观察 · {{rawLabel}}</div>
+            <div v-if="result?.raw_check?.mode==='observe' && rawLabel" class="algorithm-note">原始波形 · 仅观察 · {{rawLabel}}</div>
             <div v-for="a in alerts" :key="a.key" class="algorithm-note">{{a.title}} · {{a.status}}</div>
           </template>
           <div v-if="isAdmin && acquisition?.dropped" class="algorithm-note">丢块 {{acquisition.dropped}} / {{acquisition.received_blocks}}</div>
@@ -895,7 +891,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
             :crossing-alarm="state==='波形异常' && result?.raw_check?.mode==='decide' && result.raw_check.hit===true && result.raw_check.multi_hit===true"
             :signal="showTrace?result?.signal:undefined" :source="source.kind" :collector="result?.continuity_unverified" :hits="observationHits">
             <template v-if="result?.raw_check">
-              <div>原始波形 · {{rawLabel}}</div>
+              <div v-if="rawLabel">原始波形 · {{rawLabel}}</div>
               <div v-if="result.raw_check.checks" class="raw-readings">
                 <span v-for="(check,key) in result.raw_check.checks" :key="key" :class="{active:check.hit}">
                   {{check.title}} {{fmt(check.level,2)}}{{check.mode==='observe'?' · 观察':''}}
@@ -973,7 +969,6 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
       <div class="footer-actions">
         <button class="btn btn-primary" :disabled="!canDetect||loginBusy||busy||isDetecting||status==='connecting'" @click="runDetection">开始检测</button>
         <button class="btn btn-danger" :disabled="!canDetect||loginBusy||busy||!isDetecting" @click="stopDetection">停止检测</button>
-        <button v-if="isAdmin" class="btn btn-muted" :disabled="!records.length" @click="d.exportCSV">导出结果</button>
       </div>
     </footer>
     <WaveAlarmDialog v-if="token && alarm" :alarm="alarm" :pending="pendingAlarms"

@@ -4,7 +4,6 @@ import type { ActiveGeometry } from '../utils/waveform-layout.mjs'
 import type { XYDisplay, ScopeView } from '../services/scope-data'
 import { fitLevel } from '../services/scope-fit'
 import { onBeforeUnmount, ref, watch } from 'vue'
-import { waveformCSV } from '../services/waveform-csv'
 import { describeVideoOpenError } from '../utils/video-open-error.mjs'
 import type { WaveResult as DetectionResult } from '../services/waveform-video'
 import {
@@ -100,13 +99,13 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     renderedFrame.value = packet.display
     currentTime.value = packet.time_s
     acquisition.value = packet.result.acquisition
-    // Display continues when algorithm is disabled. No false verdicts or CSV.
+    // 预览只刷新画面，检测期间才更新判定和正常样本缓存。
     if (isDetecting.value && packet.detecting !== false) {
       if (sessionId && signedIn()) alarms.notify(sessionId, packet.alarm_id)
       result.value = packet.result
       if (packet.samples?.length) records.value.push(...packet.samples)
       records.value.push(packet.result)
-      if ((isLive.value || !developerToken()) && records.value.length > 3000) {
+      if (records.value.length > 3000) {
         records.value.splice(0, records.value.length - 2000)
       }
       status.value = packet.result.history_ready ? 'running' : 'warming'
@@ -288,7 +287,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     result.value = null
     alarms.clear()
     if (!error.value) status.value = 'idle'
-    // Waveform playback, live acquisition, and CSV records remain untouched.
+    // 停止检测不停止回放或实时采集。
   }
 
   async function seek(timeS: number, resume = isPlaying.value): Promise<void> {
@@ -321,17 +320,6 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     }
   }
 
-  function exportCSV(): void {
-    if (!records.value.length) return
-    const csv = waveformCSV(records.value)
-    const href = URL.createObjectURL(new Blob(['\ufeff', csv], {type:'text/csv;charset=utf-8'}))
-    const a = document.createElement('a')
-    a.href = href
-    a.download = 'waveform-detection.csv'
-    a.click()
-    URL.revokeObjectURL(href)
-  }
-
   // 画面暂停时只读健康状态，不推进帧序列。旧会话返回值不得覆盖新会话。
   watch([isPlaying, hasSession, sourceKind, signedIn, isDetecting], (_values, _previous, cleanup) => {
     const sid = sessionId
@@ -362,6 +350,6 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
     currentSession: () => sessionId, status, result, acquisition, error, openIssue, records, frameGeometry, renderedFrame, sourceFrameRate,
     currentTime, duration, isLive, sourceKind, videoWidth, videoHeight,
     actualFrameRate, isPlaying, hasSession, isDetecting, retryDetection,
-    open, seek, play, pause, startDetection, stopDetection, suspendDisplay, invalidate, exportCSV,
+    open, seek, play, pause, startDetection, stopDetection, suspendDisplay, invalidate,
   }
 }

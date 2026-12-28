@@ -103,6 +103,8 @@ test('导入成功显示首帧且保持暂停，开始检测才启动同一会�
   assert.equal(env.started,'wave-1')
   assert.equal(page.isDetecting.value,true)
   assert.equal(page.isPlaying.value,true)
+  assert.equal(page.state.value,'—')
+  assert.equal(page.reason.value,'')
   await sleep(100)
   assert.ok(env.reads>0)
   assert.equal(env.opens.length,1)
@@ -130,7 +132,7 @@ test('替换来源失败保留旧画面，重新导入后清空旧结果且不�
   assert.equal(page.renderedFrame.value,undefined)
 })
 
-test('cancel reconnect or source change preserves detection, recording and export history', async t => {
+test('cancel reconnect or source change preserves detection, recording and recent samples', async t => {
   const {page, env} = await monitor(t)
   await page.runDetection()
   env.recording='recording'
@@ -139,7 +141,7 @@ test('cancel reconnect or source change preserves detection, recording and expor
   assert.equal(env.prompts.length,2)
   assert.match(env.prompts[0],/录制.*部分保存.*\n将重新开始检测/)
   assert.match(env.prompts[1],/当前检测将停止/)
-  assert.match(env.prompts[1],/未导出/)
+  assert.doesNotMatch(env.prompts.join('\n'),/未导出|导出结果/)
   assert.equal(env.opens.length,1)
   assert.equal(page.d.currentSession(),'wave-1')
   assert.equal(page.isDetecting.value,true)

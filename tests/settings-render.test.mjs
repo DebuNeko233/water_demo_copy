@@ -84,11 +84,13 @@ test('signed-out startup shows the monitor with disabled controls and no login o
   assert.match(html, /<button [^>]*disabled[^>]*>停止检测<\/button>/)
 })
 
-test('verdict hides OK and NG explanations but keeps pending and invalid hints', async () => {
+test('主结果静默等待确认，保留换片、基线和无效数据提示', async () => {
   const Monitor = (await vite.ssrLoadModule('/src/renderer/src/WaveformMonitor.vue')).default
   for (const [status,phase,quality,title,hint] of [
     ['OK','measuring','ok','波形正常',null], ['NG','measuring','ok','波形异常',null], ['NG','timeout','flat','波形异常',null],
-    ['WARMUP','confirming','ok','检测中','正在确认'],
+    ['WARMUP','confirming','ok','—',null],
+    ['WARMUP','filling','pending','—',null],
+    ['WARMUP','confirming','top_clipped','—',null],
     ['WARMUP','standby','flat','仅基线','仅有基线'],
     ['WARMUP','changeover','flat','仅基线','换片等待'],
     ['UNKNOWN','invalid','few_points','等待波形','有效样点不足'],
@@ -114,11 +116,41 @@ test('verdict hides OK and NG explanations but keeps pending and invalid hints',
   }
 })
 
-test('verdict labels preserve source errors, ignore observation-only checks and leave export codes intact', async () => {
+test('未确认命中不预报，所有角色的检测页只保留启停操作', async () => {
+  const Monitor = (await vite.ssrLoadModule('/src/renderer/src/WaveformMonitor.vue')).default
+  for (const role of ['developer','supervisor','operator']) {
+    for (const packet of [
+      {status:'UNKNOWN', reason:'ACQUISITION_FILLING'},
+      {status:'WARMUP', bad_regions:[1], triggered_algorithms:['expansion']},
+      ...['ok','top_clipped'].map(quality=>({status:'WARMUP',raw_check:{
+        mode:'decide',status:'WARMUP',phase:'confirming',hit:true,multi_hit:true,quality,
+      }})),
+    ]) {
+      const html = await renderToString(h({...Monitor, setup(props,ctx) {
+        const page=Monitor.setup(props,ctx)
+        page.user.value={role,username:'user',admin_token:'test'}
+        page.token.value='test'
+        page.isDetecting.value=true
+        page.isPlaying.value=true
+        page.result.value={bad_pairs:[],invalid_regions:[],symmetry:[],bad_regions:[],...packet}
+        page.records.value=[{status:'OK'},page.result.value]
+        return page
+      }}))
+      const actions=html.match(/<div class="footer-actions"[^>]*>(.+?)<\/div>/s)?.[1] ?? ''
+      assert.equal(actions.replace(/<[^>]*>|\s/g,''),'开始检测停止检测')
+      const verdict=html.match(/<section class="panel wave-verdict".*?<\/section>/s)?.[0] ?? ''
+      assert.match(verdict,/class="status-unavailable[^"]*"[^>]*>—</)
+      assert.doesNotMatch(verdict,/status-description|波形正常|波形异常/)
+      assert.doesNotMatch(html,/导出结果|正在检测|检测中|正在确认|侧边确认中|正在填充形态窗口/)
+    }
+  }
+})
+
+test('verdict labels preserve source errors, ignore observation-only checks and leave status codes intact', async () => {
   const {verdictLabel} = await vite.ssrLoadModule('/src/renderer/src/utils/verdict-label.ts')
   const raw = Object.freeze({mode:'decide',phase:'invalid',quality:'gate'})
   for (const [reason, title] of [
-    ['ACQUISITION_GAP','采集中断'], ['ACQUISITION_WAITING','等待采集'], ['ACQUISITION_FILLING','检测中'],
+    ['ACQUISITION_GAP','采集中断'], ['ACQUISITION_WAITING','等待采集'], ['ACQUISITION_FILLING','—'],
     ['ACQUISITION_OFFLINE','离线'], ['NO_DECISION_RULE','未设判定'], ['ALGORITHM_ERROR','检测失败'],
     ['REFERENCE_REQUIRED','缺少参考'], ['HEIGHT_UNAVAILABLE','等待波形'],
   ]) {
@@ -535,7 +567,7 @@ test('two-box monitor summaries are measured, bounded and separate from verdict 
     central_cross:{level:3,mode:'decide',hit:true},base_drop:{level:0,mode:'decide',hit:false},
   }},symmetry:[.95,null,.85],entropy:[.8,.6],pixel_counts:[6,2,0,0,0,0],role_features:{profiles:[[1,2,3,4,5]]}}
   assert.deepEqual(monitorScores(sample).map(Math.round),[25,100,90,100,70,50])
-  for(const [status,label] of [['NG','波形异常'],['OK','波形正常'],['WARMUP','检测中']])
+  for(const [status,label] of [['NG','波形异常'],['OK','波形正常'],['WARMUP','—']])
     assert.equal(verdictLabel({...sample,status}),label)
   const waiting={status:'WARMUP',raw_check:{mode:'decide',phase:'changeover'}}
   assert.equal(verdictLabel(waiting),'仅基线')
