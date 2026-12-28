@@ -507,7 +507,47 @@ function show(scope,end,full,stable=full,count=300,options={}){
   return scope.viewBounds
 }
 
-test('旧设置开启自动适应时，首帧和回落仍不取景，仅越界的一侧扩展',()=>{
+test('首个有效窗口按原始点居中，不跟随后续小幅漂移或跳转，手动回零使用当前波形',()=>{
+  const scope=new Scope({getContext(){},getBoundingClientRect:()=>({width:800,height:500})})
+  assert.equal(show(scope,1,null,null,0),baseBounds)
+  assert.equal(show(scope,2,[-1,1,.2,.21]),baseBounds)
+  assert.equal(show(scope,3,[-2,2,.1,.8],undefined,6),baseBounds)
+  const initial=show(scope,4,[-.5,2.5,.5,2],[-.25,2.25,.6,1.8])
+  const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-10,`${a} != ${b}`)
+  const check=(b,x,y,w,h)=>{
+    close((b[0]+b[1])/2,x)
+    close((b[2]+b[3])/2,y)
+    close(b[1]-b[0],w)
+    close(b[3]-b[2],h)
+  }
+  check(initial,1,1.25,6,2.4)
+  const shifted=[-1,1,.2,1.6]
+  assert.equal(show(scope,5,shifted),initial)
+  assert.equal(show(scope,8,shifted,undefined,300,{reset:true}),initial)
+  scope.adjustView({zoom:.8})
+  scope.adjustView({dx:48,dy:48})
+  const moved=scope.viewBounds
+  assert.equal(show(scope,9,shifted),moved)
+  scope.adjustView({center:true})
+  check(scope.viewBounds,0,.9,7.5,3)
+  assert.equal(scope.viewState.fitted_ratio,undefined)
+})
+
+test('已有手动位置和归档视野优先于首帧居中',()=>{
+  const scope=new Scope({getContext(){},getBoundingClientRect:()=>({width:800,height:500})})
+  show(scope,1,[-1,1,.2,.21])
+  scope.adjustView({dx:48})
+  const manual=scope.viewBounds
+  assert.notEqual(manual,baseBounds)
+  const full=[-.5,2,.3,1.5]
+  assert.equal(show(scope,2,full),manual)
+  const replay=new Scope({getContext(){}})
+  const capture={view:scope.viewState,restart:true}
+  assert.deepEqual(show(replay,2,full,undefined,300,{reset:true,capture}),manual)
+  assert.deepEqual(show(replay,3,full),manual)
+})
+
+test('旧设置开启自动适应时，首帧和回落仍不按比例取景，仅越界的一侧扩展',()=>{
   const scope=new Scope({getContext(){}})
   const first=show(scope,1,normalRange)
   assert.deepEqual(first,baseBounds)
@@ -560,7 +600,7 @@ test('多批次共用完整包络，手动取景也不能裁掉未过期的点',
   assert.deepEqual(scope.viewBounds,[-2.04,2.04,-.14,2.14])
 })
 
-test('关闭自动取景仍容纳全部点，暂停时可主动缩放且不改原始电压',()=>{
+test('首帧越界后居中保留扩展后的显示跨度，暂停可主动缩放且不改原始电压',()=>{
   globalThis.window={devicePixelRatio:1}
   const ctx={createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),putImageData(){}}
   const scope=new Scope({getBoundingClientRect:()=>({width:150,height:80}),getContext:()=>ctx})
@@ -570,7 +610,10 @@ test('关闭自动取景仍容纳全部点，暂停时可主动缩放且不改�
     ranges:[[2,3,2,3,2,3,2,3,100]]}]}
   scope.update(data)
   assert.ok(scope.sum.some(Boolean))
-  assert.ok(scope.viewBounds[0]===-1 && scope.viewBounds[1]>3)
+  const [left,right,low,high]=scope.viewBounds
+  assert.ok(left<=2 && right>=3 && low<=2 && high>=3)
+  assert.ok(Math.abs((right-left)-4.01)<1e-10 && Math.abs((high-low)-3.07)<1e-10)
+  assert.ok(Math.abs(left+right-5)<1e-10 && Math.abs(low+high-5)<1e-10)
   assert.ok(scope.fitView())
   assert.ok(scope.viewBounds[0]>1 && scope.viewBounds[1]>3)
   assert.ok(scope.sum.some(Boolean))

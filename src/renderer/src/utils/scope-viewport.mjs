@@ -32,6 +32,8 @@ export class ScopeViewport {
   constructor(bounds,view){
     this.original=bounds
     this.bounds=view?.bounds??bounds
+    // 归档帧自带现场视野，原样恢复。新会话等第一组有效波形再定位。
+    this.awaitingCenter=!view?.bounds
     this.minHeight=view?.min_height??.05
     this.fittedRatio=view?.fitted_ratio
     this.checked=view?.checked
@@ -52,18 +54,27 @@ export class ScopeViewport {
     this.activeRange=sample?.active ? sample.full : undefined
     if(!sample)return this.bounds
 
-    // 首帧、跳转和幅度回落都不主动取景。只扩展确实越界的一侧，保留其余边界。
+    // 沿用越界时的扩展量，居中只平移，不改变显示倍率和宽高比。
     const {full}=sample
     const next=this.bounds.map((limit,i)=>{
       if(i%2 ? full[i]<=limit : full[i]>=limit)return limit
       return padded(full,i)
     })
+    if(this.awaitingCenter && sample.active){
+      for(const i of [0,2]){
+        const shift=((full[i]+full[i+1])-(next[i]+next[i+1]))/2
+        next[i]=Math.min(full[i],next[i]+shift)
+        next[i+1]=Math.max(full[i+1],next[i+1]+shift)
+      }
+      this.awaitingCenter=false
+    }
     if(next.some((v,i)=>v!==this.bounds[i]))this.bounds=next
     return this.bounds
   }
   fit(ratio){
     const sample=envelope(this.parts,this.minHeight)
     if(!sample?.active)return false
+    this.awaitingCenter=false
     this.fittedRatio=ratio
     this.home=undefined
     this.bounds=sample.full.map((_,i)=>padded(sample.full,i))
@@ -90,12 +101,14 @@ export class ScopeViewport {
       const shift=i===0?dx:dy
       if(!center && !shift && scale===1)continue
       const span=b[i+1]-b[i], size=span/scale
-      // 回零只恢复本次取景的中心，保留缩放。平移到边界时停止，避免裁掉波形。
-      const mid=center ? (home[i]+home[i+1])/2 : (b[i]+b[i+1])/2+shift*span
+      // 回零按当前波形居中，只有基线时仍恢复原中心，避免追着噪声走。
+      const target=active?full:home
+      const mid=center ? (target[i]+target[i+1])/2 : (b[i]+b[i+1])/2+shift*span
       next[i]=Math.min(full[i],Math.max(full[i+1]-size,mid-size/2))
       next[i+1]=Math.max(full[i+1],next[i]+size)
     }
     if(next.every((v,i)=>v===b[i]))return false
+    this.awaitingCenter=false
     this.home=home
     this.bounds=next
     return true

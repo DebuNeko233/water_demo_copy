@@ -369,6 +369,7 @@ test('offsets keep both the voltage plane content and oversized annotations in v
         const {span,position,translate}=frameAxis(start,end,offset)
         const length=size/span
         const origin=(position+translate*length)/100
+        if(offset===0)assert.ok(Math.abs(origin+length/2-.5)<1e-8)
         assert.ok(origin+start*length>=-1e-8 && origin+end*length<=1+1e-8)
         assert.ok(origin>=previous-1e-8)
         previous=origin

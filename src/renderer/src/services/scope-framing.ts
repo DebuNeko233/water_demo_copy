@@ -36,8 +36,9 @@ watch(scopeFraming, value => {
 
 // 按画布长度归一化。居中时忽略框在边距内的细微变化，靠边时用足安全留白。
 export function frameAxis(start: number, end: number, offset: number) {
-  const low = Math.min(0, start), high = Math.max(1, end)
-  const center = (low + high) / 2
+  // 两侧对称预留框线空间，避免基线框或偏置标定框推偏波形中心。
+  const center = 0.5
+  const span = 2 * Math.max(center, center - start, end - center)
   const anchor = center + ((offset < 0 ? start : end) - center) * Math.abs(offset) / 100
-  return { span: high - low, position: 50 + offset / 2, translate: -100 * anchor }
+  return { span, position: 50 + offset / 2, translate: -100 * anchor }
 }

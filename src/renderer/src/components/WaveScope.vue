@@ -46,7 +46,7 @@ const planeStyle=computed(()=>{
   // 满幅时也能利用投影留白微调，但不允许触及轨迹或标定框。
   // 给跟踪框预留固定上下边距，避免框线靠边时反复改变画布大小。
   const tracking=props.display.format==='xy-f32le-link-v1' && props.display.tracking
-  let left=.025,top=tracking?-.02:.03,right=.975,bottom=tracking?1.04:.97
+  let left=.025,top=tracking?-.03:.03,right=.975,bottom=tracking?1.03:.97
   if(props.layout){
     const {width,height}=props.layout
     for(const r of boxes.value){
