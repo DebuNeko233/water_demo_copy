@@ -1,0 +1,88 @@
+"""同窗显示、独立参考、断流和回放。"""
+from types import SimpleNamespace
+
+import numpy as np
+
+from zhuru_wave_backend.services.scope_data import DisplayWindow, snapshot_data
+from zhuru_wave_backend.services.video_source import VideoSourceSettings
+from zhuru_wave_backend.services.video_stream import PythonVideoStream, VideoSeekInput, WaveVideoOpenInput
+from zhuru_wave_backend.services.waveform_detection import WaveSettings
+from test_monitor_phase_one import LAYOUT
+
+
+def hardware():
+    source = VideoSourceSettings(kind='hantek', ttlb_channel='X2', capture_window_ms=250)
+    pipe = SimpleNamespace(rate=1250000, columns=(0, 1), ttl=2)
+    return SimpleNamespace(pipeline=pipe, source=source, quality='')
+
+
+def emit(window, cap, t, base, height, *, peak=None, preview_only=False):
+    x = np.linspace(-2., 2., 8192)
+    y = base + height * np.clip(3 - 2 * abs(x), 0, 1)
+    ttl = np.zeros(len(x))
+    ttl[0], y[0] = .2, 100
+    if peak is not None:
+        y[4096] = peak
+    cap.previous = SimpleNamespace(received=t, start=round(t*cap.pipeline.rate),
+                                   samples=np.column_stack((x, y, ttl)))
+    window.ingest(cap)
+    return window.live(cap, t, preview_only=preview_only)
+
+
+def test_visible_peak_before_sampling_and_baseline_after_block_expiry():
+    cap = hardware()
+    window = DisplayWindow(track=True)
+    first = emit(window, cap, 1., .5, 4, peak=7.)['tracking']
+    assert 7 < first['top'] < 7.5
+    assert first['baseline_bottom'] < first['baseline'] < .5 < first['bottom']
+    assert emit(window, cap, 1.2, .5, 4)['tracking']['top'] == first['top']
+    # 两个旧块都离开 250 ms 显示窗，但仍然在 500 ms 检测窗内。
+    current = emit(window, cap, 1.46, -.4, 2)
+    edges = current['tracking']
+    assert 1.6 < edges['top'] < 1.8
+    assert edges['baseline'] < -.4 < edges['bottom']
+    assert window.keyframe(current, None)['tracking'] == edges
+    assert emit(window, cap, 1.75, .7, 6)['tracking']['top'] > 6.7
+
+
+def test_idle_holds_geometry_and_gap_forgets_it():
+    window = DisplayWindow(track=True)
+    cap = hardware()
+    assert 'tracking' not in emit(window, cap, 1., .5, 0)
+    edges = emit(window, cap, 1.3, .5, 4)['tracking']
+    assert emit(window, cap, 1.6, .5, 0)['tracking'] == edges
+    assert 'tracking' not in window.live(cap, 2.)
+    cap.quality = 'ACQUISITION_GAP'
+    assert 'tracking' not in emit(window, cap, 2.1, .5, 0)
+
+
+def test_archive_preview_does_not_move_live_boxes_or_consume_batches():
+    window = DisplayWindow(track=True)
+    cap = hardware()
+    original = emit(window, cap, 1., .5, 4)['tracking']
+    preview = emit(window, cap, 1.3, .5, 4.15, preview_only=True)
+    assert original['top'] < preview['tracking']['top'] < .5 + 4.15 * 1.035
+    frame = window.live(cap, 1.3)
+    assert frame['tracking'] == preview['tracking'] and len(frame['batches']) == 1
+
+
+def test_tracking_has_no_feedback_into_detection_or_saved_calibration():
+    source = VideoSourceSettings(kind='demo', demo_case='intermittent')
+    stream = PythonVideoStream()
+    try:
+        opened = stream.open(WaveVideoOpenInput(detecting=True), source, LAYOUT, WaveSettings())
+        first = opened['frame']
+        sid = opened['session_id']
+        assert 'tracking' not in snapshot_data(stream._cap)
+        guard = first['result']['active_layout']['baseline']
+        changed = stream.seek(VideoSeekInput(session_id=sid, time_s=2.5))
+        assert changed['display']['tracking']['top'] < first['display']['tracking']['top']
+        assert changed['result']['active_layout']['baseline'] == guard
+        replay = stream.seek(VideoSeekInput(session_id=sid, time_s=0))
+        assert replay['display']['tracking'] == first['display']['tracking']
+        fixed = stream.open(WaveVideoOpenInput(detecting=True), source, LAYOUT, WaveSettings(track_points=False))
+        assert 'tracking' not in fixed['frame']['display']
+        stream.align(fixed['session_id'])
+        assert 'tracking' in stream.seek(VideoSeekInput(session_id=fixed['session_id'], time_s=0))['display']
+    finally:
+        stream.close()

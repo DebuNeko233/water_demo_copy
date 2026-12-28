@@ -248,7 +248,7 @@ class PythonVideoStream:
                 self._live_serial = 0
                 self._live_served = 0
                 self._live_packet = self._live_overlay_result = None
-                self._display = DisplayWindow()
+                self._display = DisplayWindow(track=waveform_settings.auto_calibrate)
                 self._history.clear()
                 self._next_index = 0
                 if not live:
@@ -291,7 +291,7 @@ class PythonVideoStream:
             index = min(index, self._frame_count - 1)
         self._cap.seek(index)
         self._alarms.reset()
-        self._display = DisplayWindow()
+        self._display = DisplayWindow(track=self._detector.settings.auto_calibrate)
         self._points = PointTracker()
         if self._incidents:
             self._incidents.reset()
@@ -500,6 +500,7 @@ class PythonVideoStream:
             if fit is None:
                 raise InvalidFrame('未找到完整波形和基线，已保留原框')
             self._calibrate_once(fit)
+            self._display.enable_tracking()
             self._points.last = fit.layout
             self._points.updated = self._point_time()
             result = dict(active_geometry(fit.layout), tracked_bounds=[fit.top, fit.base])

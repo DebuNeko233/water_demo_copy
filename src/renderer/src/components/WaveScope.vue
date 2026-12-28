@@ -5,7 +5,7 @@ import { fitLevel } from '../services/scope-fit'
 import { frameAxis, scopeFraming } from '../services/scope-framing'
 import { planeRatioFactor } from '../utils/scope-viewport.mjs'
 import { Scope } from '../utils/scope-renderer.mjs'
-import { displayRectangles, type WaveLayout } from '../utils/waveform-layout.mjs'
+import { projectedRectangles, type WaveLayout } from '../utils/waveform-layout.mjs'
 import { REGION_COLORS } from '../utils/waveform-colors.mjs'
 
 const props=defineProps<{display:ScopeDisplay;recorded?:boolean;layout?:WaveLayout|null;bad?:number[];baselineBad?:boolean|null}>()
@@ -24,18 +24,8 @@ function update(display:ScopeDisplay){
 }
 const boxes=computed(()=>{
   if (!props.layout) return []
-  const items=displayRectangles(props.layout)
-  // 沿用 XY 投影的 3.75% 横向边距和 5% 纵向边距。只变换矩形，标签保持原字号。
-  let sx=1,sy=1,tx=0,ty=0
-  if(view.value && props.display.format==='xy-f32le-link-v1'){
-    const [l,r,b,t]=props.layout.projection??props.display.bounds
-    const [x0,x1,y0,y1]=view.value
-    sx=(r-l)/(x1-x0)
-    sy=(t-b)/(y1-y0)
-    tx=props.layout.width*(.0375*(1-sx)+.925*(l-x0)/(x1-x0))
-    ty=props.layout.height*(.95*(1-sy)-.9*(b-y0)/(y1-y0))
-  }
-  return items.map(box=>({...box,x:box.x*sx+tx,y:box.y*sy+ty,width:box.width*sx,height:box.height*sy,color:(box.id===2?props.baselineBad||props.bad?.includes(7):props.bad?.some(id=>id>=1&&id<=6))
+  const items=projectedRectangles(props.layout,props.display,view.value)
+  return items.map(box=>({...box,color:(box.id===2?props.baselineBad||props.bad?.includes(7):props.bad?.some(id=>id>=1&&id<=6))
     ?'#ff5568':box.id===1?REGION_COLORS[0]:'#ebd291'}))
 })
 // 检测图和两框共用一个坐标平面。标定编辑器与采集器时域图保留原始坐标。

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { REGION_COLORS, REGION_FILL_OPACITY } from '../src/renderer/src/utils/waveform-colors.mjs'
-import { displayRectangles, dragBox, activeLayout, reprojectCalibration, defaultLayout, rectangles, validateLayout, dragLayout, withBaseline } from '../src/renderer/src/utils/waveform-layout.mjs'
+import { displayRectangles, projectedRectangles, dragBox, activeLayout, reprojectCalibration, defaultLayout, rectangles, validateLayout, dragLayout, withBaseline } from '../src/renderer/src/utils/waveform-layout.mjs'
 
 test('six linked rectangles share edges and mirror',()=>{
   const l=defaultLayout(1920,1080)
@@ -153,4 +153,30 @@ test('two visible boxes hide legacy partitions without constraining resize',()=>
   assert.ok(validateLayout(short))
   assert.equal(dragBox(l,'bottom',0,500).bottom_y,base.y)
   assert.equal(dragBox(l,'baseline-move',0,-500).baseline.y,l.bottom_y)
+})
+
+test('tracking projects voltages through the display view without moving detector anchors',()=>{
+  const layout={...defaultLayout(640,480),projection:[-4,4,-1,9]}
+  const saved=structuredClone(layout)
+  const display={format:'xy-f32le-link-v1',bounds:[-3,3,-.2,2.2]}
+  const tracking={top:5,bottom:1,baseline:.5,baseline_bottom:0}
+  for (const view of [[-3,3,-1,6],[-5,5,-2,10]]) {
+    const original=projectedRectangles(layout,display,view)
+    const [body,guard]=projectedRectangles(layout,{...display,tracking},view)
+    const y=v=>480*(.95-.9*(v-view[2])/(view[3]-view[2]))
+    assert.deepEqual([body.y,guard.y],[y(5),y(.5)])
+    assert.deepEqual([body.height,guard.height],[y(1)-y(5),Math.max(y(0)-y(.5),480*.04)])
+    const narrow={...tracking,baseline_bottom:.49}
+    const lower=projectedRectangles(layout,{...display,tracking:narrow},view)[1]
+    assert.equal(lower.y,guard.y)
+    assert.equal(lower.height,480*.04)
+    for (const [idx,r] of [body,guard].entries()) {
+      assert.equal(r.x,original[idx].x)
+      assert.equal(r.width,original[idx].width)
+    }
+    const invalid={...tracking,baseline:1.1}
+    assert.deepEqual(projectedRectangles(layout,{...display,tracking:invalid},view),original)
+  }
+  assert.deepEqual(layout,saved)
+  assert.deepEqual(projectedRectangles(layout,display),displayRectangles(layout))
 })

@@ -55,6 +55,29 @@ export function displayRectangles(l) {
   return boxes
 }
 
+// 显示框只读检测几何。横向沿用标定，纵向直接将当前显示窗的电压映射到画布。
+export function projectedRectangles(layout, display, view) {
+  const boxes=displayRectangles(layout)
+  if (!view || display.format!=='xy-f32le-link-v1') return boxes
+  const [l,r,b,t]=layout.projection??display.bounds
+  const [x0,x1,y0,y1]=view
+  const sx=(r-l)/(x1-x0), sy=(t-b)/(y1-y0)
+  const tx=layout.width*(.0375*(1-sx)+.925*(l-x0)/(x1-x0))
+  const ty=layout.height*(.95*(1-sy)-.9*(b-y0)/(y1-y0))
+  const py=v=>layout.height*(.95-.9*(v-y0)/(y1-y0))
+  const a=display.tracking
+  const follow=a && [a.top,a.bottom,a.baseline,a.baseline_bottom].every(Number.isFinite)
+    && a.top>a.bottom && a.bottom>a.baseline && a.baseline>a.baseline_bottom
+  return boxes.map(box=>{
+    // 固定标定和旧录像仍使用原投影。
+    const y=follow?py(box.id===1?a.top:a.baseline):box.y*sy+ty
+    let height=follow?py(box.id===1?a.bottom:a.baseline_bottom)-y:box.height*sy
+    // 波形骤降、视野尚未收紧时，向下留出框号的高度，基线侧边界不动。
+    if (follow && box.id===2) height=Math.max(height,.04*layout.height)
+    return {id:box.id,x:box.x*sx+tx,y,width:box.width*sx,height}
+  })
+}
+
 // 旧分界和内框随外边界收缩，不能用不可见的旧分界限制拖动范围。
 export function dragBox(l, handle, dx, dy) {
   const n={...l}

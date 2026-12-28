@@ -312,7 +312,16 @@ export class Scope {
      const jump=moved(current,this.lastExtent,data.bounds)
      if(jump && first) this.noGlowThrough=this.history[first-1].stop
      if(this.trail){
-       this.trail.fade(jump?Infinity:this.trail.time(data.begin),this.sum,this.frame.data,colorRamp)
+       // 峰值回落时，移除当前实测电压范围之外的过期余辉。活动样点和判定均不裁剪。
+       const range=data.tracking && this.viewport?.activeRange
+       let start=0, end=this.sum.length
+       if(range){
+         const [,,low,high]=data.bounds
+         const row=v=>this.h*(.95-.9*(v-low)/(high-low))
+         start=this.w*Math.floor(row(range[3])-this.radius)
+         end=this.w*Math.ceil(row(range[2])+this.radius+1)
+       }
+       this.trail.fade(jump?Infinity:this.trail.time(data.begin),this.sum,this.frame.data,colorRamp,start,end)
      }
      if(current) this.lastExtent=current
    }

@@ -564,3 +564,21 @@ test('关闭自动取景仍容纳全部点，暂停时可主动缩放且不改�
   assert.equal(scope.fitView(),false)
   assert.ok(!scope.sum.some(Boolean))
 })
+
+test('tracking retires old glow beyond the new sample range, never active points',()=>{
+  const batch=(stop,low,high)=>{
+    const points=Array.from({length:60},(_,i)=>[.2+i*.01,i<20?low:i<40?.5:high])
+    return {stop,paths:[path(points.flat(),points.map(()=>0))],
+      ranges:[[.2,.79,low,high,.2,.79,low,high,60]]}
+  }
+  const data={...voltage,viewport:{auto:false,span:.25},trail_span:.15,
+    tracking:{top:.6,bottom:.45,baseline:.42,baseline_bottom:.39}}
+  const scope=smallScope(), expected=smallScope()
+  scope.update({...data,end:.25,batches:[batch(.03,.2,.8)]})
+  const current={...data,begin:.04,end:.29,batches:[batch(.29,.34,.66)]}
+  scope.update({...current,reset:false})
+  expected.update(current)
+  assert.deepEqual(scope.sum,expected.sum)
+  assert.deepEqual(scope.frame.data,expected.frame.data)
+  assert.ok(scope.sum.some(v=>v>0))
+})

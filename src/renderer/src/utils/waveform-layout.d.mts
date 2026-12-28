@@ -17,6 +17,7 @@ export type WaveHandle = 'move'|'center'|'outer-left'|'outer-right'|'inner-left'
 export function validateLayout(l: WaveLayout): boolean
 export function defaultLayout(width:number,height:number): WaveLayout
 export function displayRectangles(l:WaveLayout): WaveRectangle[]
+export function projectedRectangles(l:WaveLayout,display:import('../services/scope-data').ScopeDisplay,view?:number[]):WaveRectangle[]
 export function dragBox(l:WaveLayout,handle:WaveHandle,dx:number,dy:number): WaveLayout
 export function rectangles(l:WaveLayout): WaveRectangle[]
 export function dragLayout(l:WaveLayout,handle:WaveHandle,dx:number,dy:number): WaveLayout

@@ -5,6 +5,7 @@ from collections import deque
 import numpy as np
 
 from .display_sampling import edge_samples, legacy_stride
+from .display_tracking import DisplayTracker
 
 MAX_POINTS = 48_000
 
@@ -122,7 +123,8 @@ def snapshot_data(cap):
 class DisplayWindow:
     """离线按样点更新，实时按收到时间保留。慢客户端仅丢显示增量。"""
 
-    def __init__(self):
+    def __init__(self, *, track=False):
+        self.tracker = DisplayTracker() if track else None
         # 只引用已经编码的显示块。保留滚动窗内的旧增量，避免事件时再次抽稀。
         self.visible = deque()
         self.visible_points = 0
@@ -134,6 +136,10 @@ class DisplayWindow:
         self.join = False
         self.gaps = np.empty(0, dtype=np.int64)
         self.stride = 0
+
+    def enable_tracking(self):
+        if self.tracker is None:
+            self.tracker = DisplayTracker()
 
     def _retain(self, batches, begin, reset):
         if reset:
@@ -148,6 +154,8 @@ class DisplayWindow:
         while self.visible and (self.visible[0][0]['stop'] <= begin or self.visible_points > 1_000_000):
             _, count = self.visible.popleft()
             self.visible_points -= count
+        if self.tracker:
+            self.tracker.expire(begin)
 
     def keyframe(self, display, view):
         # 完整帧同时供主画布和归档使用。保留原投影供七区坐标变换。
@@ -179,6 +187,8 @@ class DisplayWindow:
             visible = pipe._visible(x, y, valid) if analysis else valid
             if not analysis and (extent := _extent(x, y, valid)):
                 ranges.append(extent)
+                if self.tracker:
+                    self.tracker.add(hi, x, y, valid, extent)
             # 文件分段保持连续。采集断点和独立触发边界分别由链接和步长标记。
             cuts = ()
             if self.gaps.size:
@@ -207,6 +217,8 @@ class DisplayWindow:
             lo, hi = pipe.previous.geometry
         reset = self.last is None or not lo <= self.last <= hi
         if reset:
+            if self.tracker:
+                self.tracker = DisplayTracker()
             self.last_point = None
             self.join = False
             self.stride = legacy_stride(pipe.recording) if pipe.recording is not None else 0
@@ -230,6 +242,8 @@ class DisplayWindow:
             seconds = cap.source.import_window_ms / 1000 if cap.source.kind == 'csv' else cap.source.raw_window_s
             result['viewport'] = dict(auto=cap.source.auto_expand, span=seconds * pipe.rate)
             self._retain(batches, lo, reset)
+            if self.tracker:
+                self.tracker.attach(result)
         return self._publish(result)
 
     def ingest(self, cap):
@@ -238,6 +252,8 @@ class DisplayWindow:
             self._retain((), 0, True)
         if (chunk is None or cap.quality == 'ACQUISITION_GAP'
                 or len(self.pending) == self.pending.maxlen):
+            if self.tracker:
+                self.tracker = DisplayTracker()
             self.pending.clear()
             self.protect_pending = False
             self.last_point = None
@@ -260,6 +276,8 @@ class DisplayWindow:
             return
         self.join = True
         extent = _extent(x, y, valid)
+        if self.tracker and extent:
+            self.tracker.add(chunk.received, x, y, valid, extent)
         batch = dict(start=chunk.received, stop=chunk.received, paths=[path], steps=[steps],
                      thinned=thinned, seams=seams, ranges=[extent] if extent else [])
         self.pending.append(batch)
@@ -276,6 +294,8 @@ class DisplayWindow:
         result = packet(cap.source, items, reset=self.reset, begin=lo, end=now,
                         rate=getattr(cap.pipeline, 'rate', 0), live=True)
         result['viewport'] = dict(auto=source.auto_expand, span=span)
+        if self.tracker:
+            self.tracker.attach(result, preview_only=preview_only)
         if preview_only:
             # 后台回放缓存不消费下一次界面拉帧的增量或交叉保护标志。
             if self.protect_pending:

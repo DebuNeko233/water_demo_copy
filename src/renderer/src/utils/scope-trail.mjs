@@ -19,12 +19,12 @@ export class Trail {
     this.until[i]=this.deadline
   }
   /** @param {number} now @param {Int32Array} sum @param {Uint8ClampedArray} rgba @param {Uint8Array} ramp */
-  fade(now,sum,rgba,ramp) {
+  fade(now,sum,rgba,ramp,first=0,end=sum.length) {
     let count=0
     for(let j=0;j<this.count;j++){
       const i=this.ids[j]
       if(sum[i]) { this.ink[i]=0; continue }
-      const f=Math.max(0,Math.min(1,this.until[i]-now))
+      const f=i<first || i>=end ? 0 : Math.max(0,Math.min(1,this.until[i]-now))
       const k=4*Math.round(.45*this.ink[i]*f*f)
       if(k) this.ids[count++]=i
       else this.ink[i]=0

@@ -48,6 +48,7 @@ export class ScopeViewport {
     this.parts=this.parts.filter(b=>b.stop>begin)
     for(const {stop,ranges} of batches)if(ranges?.length && stop>=begin)this.parts.push({stop,ranges})
     const sample=envelope(this.parts,this.minHeight)
+    this.activeRange=sample?.active ? sample.full : undefined
     if(!sample){
       this.checked=end
       return this.bounds
