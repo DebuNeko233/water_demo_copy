@@ -108,6 +108,8 @@ node scripts/smoke/parent-exit.mjs
 
 依次测试包内 Python、真实 Electron 调用及异常退出。它们不会自动覆盖 CUDA、摄像头驱动、厂商 SDK。
 
+若构建在 `scripts/smoke/electron.mjs` 报退出码 1，查看断言之前的 `Packaged Electron smoke report`。其中 `stage` 标明失败阶段，`failure` 给出原因。若提示 `Packaged monitor title mismatch`，检查检测页是否使用了 `src/shared/monitor-title.ts` 中的标题。修改源码后须重新执行 `pnpm build`，单独运行自检只会检查上一次打出的程序。
+
 ## pnpm build 为什么会联网？
 
 `scripts/build.mjs` 优先复用 uv 管理的 Python。相同版本应显示

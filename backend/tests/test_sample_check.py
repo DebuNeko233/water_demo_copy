@@ -40,7 +40,6 @@ def analyze(data, width=0.5, **settings):
     [
         ('drop', 'drop_v'),
         ('span', 'span_change'),
-        ('speed', 'speed_change'),
         ('double', 'multi_hit'),
         ('notch', 'shape_hit'),
         ('gain', None),
@@ -53,8 +52,6 @@ def test_changes(case, key):
         part[:, 2] -= 0.18
     elif case == 'span':
         part[:, 1] *= 0.83
-    elif case == 'speed':
-        part[:, 1:] = generate('normal', 2026, 4, 12500)[:40000, 1:]
     elif case == 'double':
         part[:, 1:] = generate('dual_trace', 2026, 4, 10000)[:, 1:]
     elif case == 'notch':
@@ -67,10 +64,22 @@ def test_changes(case, key):
         assert rows[9]['status'] == 'OK'
     else:
         assert all(r['status'] == 'OK' for r in rows[1:])
-    if case == 'speed':
-        assert rows[4]['span_change'] < 0.01
     if case == 'drop':
         assert not any(r['hit'] for r in analyze(data, base_drop=25))
+
+
+def test_scan_speed_is_observed_until_explicitly_enabled():
+    data = generate('normal', 2026, 10, 10000)
+    data[30000:70000, 1:] = generate('normal', 2026, 4, 12500)[:40000, 1:]
+    rows = analyze(data)
+    assert rows[4]['span_change'] < 0.01 and rows[4]['speed_change'] > 0.15
+    for row in rows[3:7]:
+        speed = row['checks']['scan_speed']
+        assert speed['mode'] == 'observe' and speed['hit']
+    assert all(not row['hit'] and row['status'] == 'OK' for row in rows[1:])
+
+    enabled = analyze(data, check_modes={'scan_speed': 'decide'})
+    assert enabled[4]['status'] == 'NG' and enabled[9]['status'] == 'OK'
 
 
 def test_nesting_requires_two_levels():

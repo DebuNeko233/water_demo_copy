@@ -17,17 +17,21 @@ def test_registry_and_saved_switches(tmp_path, monkeypatch):
     assert cfg.inner_shift == 15 and cfg.mode == 'observe'
     assert cfg.sections == HEIGHTS and set(cfg.check_modes) == set(CATALOG)
     assert cfg.decides('central_cross') and (cfg.central_cross, cfg.central_share) == (15, 20)
-    assert {k for k, v in cfg.check_modes.items() if v == 'observe'} == {'inner_cross', 'dispersion', 'base_noise'}
+    assert {k for k, v in cfg.check_modes.items() if v == 'observe'} == {
+        'scan_speed', 'inner_cross', 'dispersion', 'base_noise'
+    }
     assert not cfg.enabled('top_shift')
     with TestClient(create_app()) as client:
         token = client.post('/api/users/setup', json={'password':'RawChecks-test-2026'}).json()['admin_token']
         defaults = client.get('/api/waveform/profile/defaults').json()
         assert [r['key'] for r in defaults['sample_rules']] == list(CATALOG)
+        assert next(r for r in defaults['sample_rules'] if r['key'] == 'scan_speed')['default'] == 'observe'
         profile = client.get('/api/waveform/profile').json()
         raw = profile['settings']['raw_check']
+        assert raw['check_modes']['scan_speed'] == 'observe' and raw['scan_speed'] == 15
         raw.update(sections=[70, 20, 40, 60], inner_cross=1.75, cross_share=25,
                    central_cross=18, central_share=23)
-        raw['check_modes'].update(inner_cross='decide', central_cross='observe', notch='off')
+        raw['check_modes'].update(inner_cross='decide', central_cross='observe', notch='off', scan_speed='decide')
         saved = client.post('/api/waveform/profile/save', json={'admin_token': token, 'profile':profile})
         assert saved.status_code == 200
     with TestClient(create_app()) as client:
@@ -36,6 +40,7 @@ def test_registry_and_saved_switches(tmp_path, monkeypatch):
     check = loaded.settings.raw_check
     assert check.sections == (20, 40, 60, 70) and set(check.core) <= set(check.sections)
     assert check.decides('inner_cross') and not check.enabled('notch')
+    assert check.decides('scan_speed')
     assert check.cross_share == 25 and check.inner_cross == 1.75
     assert check.check_modes['central_cross'] == 'observe' and (check.central_cross, check.central_share) == (18, 23)
     path = tmp_path / 'profile.zip'

@@ -19,7 +19,7 @@ class Rule:
 RULES = (
     Rule('center', '扫描中心偏移', '整体轮廓'),
     Rule('scan_span', '扫描宽度异常', '整体轮廓'),
-    Rule('scan_speed', '扫描速度异常', '整体轮廓'),
+    Rule('scan_speed', '扫描速度异常', '整体轮廓', 'observe'),
     Rule('symmetry', '左右不对称', '整体轮廓'),
     Rule('left_expansion', '左侧异常外扩', '外部轮廓'),
     Rule('right_expansion', '右侧异常外扩', '外部轮廓'),

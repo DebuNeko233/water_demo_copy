@@ -75,6 +75,7 @@ test('observation hints remain on the controls and missing decision rules are ac
 test('signed-out startup shows the monitor with disabled controls and no login overlay', async () => {
   const Monitor = (await vite.ssrLoadModule('/src/renderer/src/WaveformMonitor.vue')).default
   const html = await renderToString(h(Monitor))
+  assert.match(html, /class="app-title"[^>]*>ZeboVision注入机礼帽图波形检测系统<\/div>/)
   assert.match(html, /class="panel-title"[^>]*>检测画面/)
   assert.match(html, /分区检测特征向量/)
   assert.doesNotMatch(html.replace(/<[^>]*>/g,''), /分区检测指标|分区熵值| px| FPS|-- s|-5 s/)

@@ -70,6 +70,7 @@ test('window close waits for cleanup once, even if quit repeats during backend r
     }
   }
   const mocks = {
+    '../shared/monitor-title':loadMain('../shared/monitor-title', {}),
     electron:{app, BrowserWindow, ipcMain:{handle:(key, fn) => ipc.set(key,fn)}},
     './collector':{registerCollector(){}, stopCollector(){ stops++; return collector.promise }},
     './monitor-api':{},

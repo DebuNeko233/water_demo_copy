@@ -11,6 +11,7 @@ import { BackendManager } from './backend-manager'
 import { EventStream } from './event-stream'
 import { installLogging } from './logging'
 import type { BackendStatus, DataFolder } from '../shared/bridge'
+import { MONITOR_TITLE } from '../shared/monitor-title'
 
 const mainDirectory = path.dirname(fileURLToPath(import.meta.url))
 // One exact user-provided ICO is used for Windows exe, BrowserWindow and favicon.
@@ -310,6 +311,8 @@ app.on('before-quit', (event) => {
 async function runPackagedSmokeTest(): Promise<void> {
   let exitCode = 1
   let pythonPid: number | null = null
+  let stage = 'application'
+  let failure: string | undefined
   try {
     if (!app.isPackaged) throw new Error('Packaged smoke test requires a release build')
     // 冒烟测试用临时 userData，单独核对决定默认数据目录的应用名。
@@ -317,6 +320,7 @@ async function runPackagedSmokeTest(): Promise<void> {
     // Reproduce normal startup: the user can interact with the monitor
     // while the packaged Python process is still initializing. An early API
     // request must wait for readiness instead of failing immediately.
+    stage = 'backend'
     const starting = backend.start()
     const earlyHealth = backend.request('GET', '/api/health')
     const [, health] = await Promise.all([starting, earlyHealth]) as [void, { status: string }]
@@ -328,6 +332,7 @@ async function runPackagedSmokeTest(): Promise<void> {
     }
     if (echo.message !== 'Electron smoke test') throw new Error('Python HTTP echo mismatch')
     // Also exercise the real ZeboVision entry screen, not just the Python transport.
+    stage = 'signed-out monitor'
     registerIpc()
     const browser = createWindow(false)
     const result: unknown = await browser.webContents.executeJavaScript(
@@ -343,7 +348,8 @@ async function runPackagedSmokeTest(): Promise<void> {
         const role = document.querySelector('button.role-switch')?.textContent?.trim()
         const fileInput = document.querySelector('input[type="file"]')
         const detection = [...document.querySelectorAll('.footer-actions button')]
-        if (title !== '注入机波形检测系统' || monitor !== '检测画面' || role !== '登录' ||
+        if (title !== ${JSON.stringify(MONITOR_TITLE)}) throw new Error('Packaged monitor title mismatch')
+        if (monitor !== '检测画面' || role !== '登录' ||
             detection.length !== 2 || detection.some(button => !button.disabled) ||
             openVideo || gear || fileInput || document.querySelector('dialog[open], .video-footer')) {
           throw new Error('Packaged monitor must start signed out with detection disabled')
@@ -353,6 +359,7 @@ async function runPackagedSmokeTest(): Promise<void> {
       true,
     )
     // Exercise Renderer → Preload → Main → electron.log, not just console output.
+    stage = 'renderer logging'
     await browser.webContents.executeJavaScript(
       "window.desktop.logging.write('info', 'SmokeTest', 'Renderer log IPC roundtrip')",
       true,
@@ -364,13 +371,15 @@ async function runPackagedSmokeTest(): Promise<void> {
     console.info('Packaged Electron and Python communication succeeded:', result)
     exitCode = 0
   } catch (error) {
+    // 打包测试不转发子进程控制台，随报告返回失败阶段和简短原因。
+    failure = error instanceof Error ? error.message : String(error)
     console.error('Packaged Electron smoke test failed:', error)
   } finally {
     await backend.stop()
     const report = process.env.APP_SMOKE_REPORT
     if (report) {
       try {
-        fs.writeFileSync(report, JSON.stringify({ exitCode, pythonPid }), 'utf8')
+        fs.writeFileSync(report, JSON.stringify({ exitCode, pythonPid, stage, failure }), 'utf8')
       } catch (error) {
         console.error('Could not write smoke test report:', error)
         exitCode = 1

@@ -32,7 +32,8 @@ def test_startup_transient_then_real_drop(change):
         data[:10000, 1:] = generate('normal', 42, 1, 15000)[:10000, 1:]
     data[50000:70000, 2] -= 0.20
     rows = windows(data)
-    assert rows[1]['status'] == 'WARMUP'
+    # 仅观察的扫速变化不应阻止其他检测项建立基准。
+    assert rows[1]['status'] == ('OK' if change == 'speed' else 'WARMUP')
     assert not any(r['status'] == 'NG' for r in rows[:5])
     assert rows[4]['status'] == 'OK'
     assert rows[6]['status'] == 'NG' and rows[6]['stability_hit']

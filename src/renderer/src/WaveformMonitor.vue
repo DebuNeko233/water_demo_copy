@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { MONITOR_TITLE } from '../../shared/monitor-title'
 import { monitorScores, scoreLabels, rawHitLabel, isSideCheck, sideLabel } from './utils/region-features'
 import { pendingVerdict, verdictLabel, WAITING_VERDICT } from './utils/verdict-label'
 import WaveAlarmDialog from './components/WaveAlarmDialog.vue'
@@ -821,7 +822,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
   <div class="zebo-app wave-app">
     <header class="app-header">
       <div class="brand"><div class="brand-icon"><img :src="brandIconUrl" alt=""/></div></div>
-      <div class="app-title">ZeboVision注入机礼帽图波形检测系统</div>
+      <div class="app-title">{{ MONITOR_TITLE }}</div>
       <div class="header-actions">
         <button v-if="canReview" class="btn btn-muted incident-button" :class="{unread}"
                 :aria-label="unread?'异常记录，有新记录':'异常记录'" @click="incidentsOpen=true">异常记录</button>
