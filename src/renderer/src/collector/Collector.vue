@@ -6,6 +6,7 @@ import { ElMessage, ElButton, ElCheckbox, ElCheckboxGroup, ElIcon, ElInput, ElIn
 import 'element-plus/dist/index.css'
 import './collector.css'
 import PlaybackPanel from './PlaybackPanel.vue'
+import WaveViewPad from '../components/WaveViewPad.vue'
 import SplineControls from '../components/SplineControls.vue'
 import {
   Monitor, Back, FolderOpened, VideoPlay, VideoPause,
@@ -1238,15 +1239,7 @@ defineExpose({busy})
                 :title="isPointMode ? '拖动平移 · 滚轮缩放 · Shift/ Ctrl 单轴缩放' : '滚轮缩放时基 · Shift+滚轮平移'"
                 @wheel="onPointWheel" @pointerdown="pointDragStart" @pointermove="pointDragMove"
                 @pointerup="pointDragEnd" @pointercancel="pointDragCancel"></canvas>
-              <div v-if="isPointMode" class="crt-control-pad">
-                <button title="向左平移" @click="panCrt(-48,0)">←</button>
-                <button title="向上平移" @click="panCrt(0,-48)">↑</button>
-                <button title="向下平移" @click="panCrt(0,48)">↓</button>
-                <button title="向右平移" @click="panCrt(48,0)">→</button>
-                <button title="放大" @click="zoomCrt(1.25)">＋</button>
-                <button title="缩小" @click="zoomCrt(0.8)">－</button>
-                <button title="中心回零" @click="resetCrtPosition">⌖</button>
-              </div>
+              <WaveViewPad v-if="isPointMode" @pan="panCrt" @zoom="zoomCrt" @center="resetCrtPosition"/>
               <span v-if="isPointMode && (crtReconfiguring || pointHeld || needsReplay)" class="crt-updating">
                 {{ pointHeld ? '画面暂停' : needsReplay ? '待按新设置重绘' : '正在更新显示' }}
               </span>

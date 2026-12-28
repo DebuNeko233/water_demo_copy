@@ -185,6 +185,14 @@ export class Scope {
    this.reframe(this.viewport.bounds)
    return true
  }
+ adjustView({dx=0,dy=0,zoom=1,center=false}){
+   const {width,height}=this.canvas.getBoundingClientRect()
+   if(!width || !height || !this.viewport)return
+   // 按屏幕像素换算为电压视野的位移。画面与视野方向相反，电压 Y 轴向上。
+   if(!this.viewport.adjust(-dx/(width*.925),dy/(height*.9),zoom,center))return
+   this.manualView=true
+   this.reframe(this.viewport.bounds)
+ }
  reframe(bounds){
    this.data={...this.data,bounds}
    // Redraw the retained raw samples, including on a paused or frozen frame.

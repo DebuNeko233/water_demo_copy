@@ -4,7 +4,7 @@ import type { ScopeDisplay } from '../services/scope-data'
 import { fitLevel } from '../services/scope-fit'
 import { frameAxis, scopeFraming } from '../services/scope-framing'
 import { planeRatioFactor } from '../utils/scope-viewport.mjs'
-import { Scope } from '../utils/scope-renderer.mjs'
+import { Scope, type ViewAdjustment } from '../utils/scope-renderer.mjs'
 import { projectedRectangles, type WaveLayout } from '../utils/waveform-layout.mjs'
 import { REGION_COLORS } from '../utils/waveform-colors.mjs'
 
@@ -18,7 +18,11 @@ function fitView(){
   view.value=scope.viewBounds
   return true
 }
-defineExpose({fitView,viewState:()=>scope?.viewState})
+function adjustView(change:ViewAdjustment){
+  scope?.adjustView(change)
+  view.value=scope?.viewBounds
+}
+defineExpose({fitView,adjustView,viewState:()=>scope?.viewState})
 function update(display:ScopeDisplay){
   if(display.format==='xy-f32le-link-v1'&&!display.capture&&!props.recorded)scope?.setFit(fitLevel.value)
   scope?.update(display)

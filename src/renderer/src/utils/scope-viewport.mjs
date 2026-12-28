@@ -65,10 +65,39 @@ export class ScopeViewport {
     const sample=envelope(this.parts,this.minHeight)
     if(!sample?.active)return false
     this.fittedRatio=ratio
+    this.home=undefined
     this.bounds=sample.full.map((_,i)=>padded(sample.full,i))
     this.minHeight=Math.max(.05,.08*(sample.stable[3]-sample.stable[2]))
     this.checked=this.end
     this.previous=sample.stable
+    return true
+  }
+  adjust(dx,dy,zoom,center){
+    const sample=envelope(this.parts,this.minHeight)
+    if(!sample)return false
+    const {full,active}=sample
+    const b=this.bounds, home=this.home??b
+    // 两轴等比缩放，给当前窗全部门控点留出空间。换片时避免放大基线噪声。
+    let scale=zoom
+    for(const i of [0,2]){
+      const span=b[i+1]-b[i], start=home[i+1]-home[i]
+      const minSpan=active ? full[i+1]-full[i] : Math.max(start,full[i+1]-full[i])
+      if(zoom>1)scale=Math.min(scale,Math.max(1,span/minSpan))
+      if(zoom<1)scale=Math.max(scale,Math.min(1,span/(8*start)))
+    }
+    const next=b.slice()
+    for(const i of [0,2]){
+      const shift=i===0?dx:dy
+      if(!center && !shift && scale===1)continue
+      const span=b[i+1]-b[i], size=span/scale
+      // 回零只恢复本次取景的中心，保留缩放。平移到边界时停止，避免裁掉波形。
+      const mid=center ? (home[i]+home[i+1])/2 : (b[i]+b[i+1])/2+shift*span
+      next[i]=Math.min(full[i],Math.max(full[i+1]-size,mid-size/2))
+      next[i+1]=Math.max(full[i+1],next[i]+size)
+    }
+    if(next.every((v,i)=>v===b[i]))return false
+    this.home=home
+    this.bounds=next
     return true
   }
 }

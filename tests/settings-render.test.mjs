@@ -542,3 +542,13 @@ test('two-box monitor summaries are measured, bounded and separate from verdict 
   assert.ok(monitorScores(waiting).every(x=>x===null))
   assert.equal(verdictLabel({...waiting,status:'UNKNOWN',reason:'ACQUISITION_GAP'}),'采集中断')
 })
+
+test('波形视图控件的排列、提示与键盘访问名称一致',async()=>{
+  const pad=(await vite.ssrLoadModule('/src/renderer/src/components/WaveViewPad.vue')).default
+  const html=await renderToString(h(pad))
+  const buttons=Array.from(html.matchAll(/<button[^>]*title="([^"]+)" aria-label="\1"[^>]*>([^<]+)<\/button>/g))
+  assert.deepEqual(buttons.map(m=>m.slice(1)),[
+    ['向左平移','←'],['向上平移','↑'],['向下平移','↓'],['向右平移','→'],
+    ['放大','＋'],['缩小','－'],['中心回零','⌖'],
+  ])
+})

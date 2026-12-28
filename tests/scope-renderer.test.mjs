@@ -597,3 +597,60 @@ test('tracking retires old glow beyond the new sample range, never active points
   assert.deepEqual(scope.frame.data,expected.frame.data)
   assert.ok(scope.sum.some(v=>v>0))
 })
+
+test('检测页平移和缩放即时重绘，回零保留倍率，比例仅由手动取景改变',()=>{
+  globalThis.window={devicePixelRatio:1.25}
+  const ctx={createImageData:(w,h)=>({data:new Uint8ClampedArray(w*h*4)}),putImageData(){}}
+  const scope=new Scope({getBoundingClientRect:()=>({width:480,height:360}),getContext:()=>ctx})
+  scope.resize()
+  const raw=path([-2,0,0,1,2,2],[0,1,1])
+  show(scope,1,normalRange,normalRange,300,{batches:[{stop:1,paths:[raw],ranges:[[...normalRange,...normalRange,300]]}]})
+  const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-9,`${a} != ${b}`)
+  const checkBounds=b=>scope.viewBounds.forEach((v,i)=>near(v,b[i]))
+  const initial=scope.frame.data.slice()
+  scope.adjustView({zoom:.8})
+  checkBounds([-3.75,3.75,-.5,2.5])
+  assert.ok(scope.frame.data.some((v,i)=>v!==initial[i]))
+  for(const [dx,dy] of [[48,0],[-48,0],[0,48],[0,-48]]){
+    scope.adjustView({dx,dy})
+    const [left,,low]=scope.viewBounds
+    near((left+3.75)*480*.925/7.5,-dx)
+    near((low+.5)*360*.9/3,dy)
+    scope.adjustView({center:true})
+    checkBounds([-3.75,3.75,-.5,2.5])
+  }
+  scope.adjustView({zoom:1.25})
+  checkBounds(baseBounds)
+  assert.equal(scope.viewState.fitted_ratio,undefined)
+  assert.ok(scope.fitView(2.12))
+  const fitted=scope.viewBounds
+  scope.adjustView({zoom:.8})
+  scope.adjustView({dx:48})
+  scope.adjustView({center:true})
+  scope.adjustView({zoom:1.25})
+  checkBounds(fitted)
+  assert.equal(scope.viewState.fitted_ratio,2.12)
+  assert.deepEqual([...scope.history[0].raw.xy],[-2,0,0,1,2,2])
+})
+
+test('反复平移和缩放保留在窗峰值，越界后仍单侧扩展，空窗不漂移',()=>{
+  const scope=new Scope({getContext(){},getBoundingClientRect:()=>({width:800,height:500})})
+  const peaks=[-2.4,2.1,-.1,2.15]
+  show(scope,1,peaks,normalRange)
+  for(const change of [{zoom:.8},{dx:48},{dy:-48},{zoom:1.25},{dx:-48},{dy:48},{center:true}]){
+    for(let i=0;i<80;i++)scope.adjustView(change)
+    const [l,r,b,t]=scope.viewBounds
+    assert.ok(l<=peaks[0] && r>=peaks[1] && b<=peaks[2] && t>=peaks[3])
+    assert.ok(r-l<=48.00001 && t-b<=19.20001)
+  }
+  const saved=scope.viewState
+  const captured=show(scope,1.1,normalRange,normalRange,300,{reset:true,capture:{view:{bounds:baseBounds,level:1}}})
+  assert.deepEqual(captured,saved.bounds)
+  const expanded=show(scope,2,[-2,2,0,5])
+  assert.deepEqual(expanded.slice(0,3),captured.slice(0,3))
+  assert.ok(expanded[3]>5)
+  show(scope,4,normalRange,normalRange,0)
+  scope.adjustView({zoom:1.25})
+  scope.adjustView({dx:48})
+  assert.equal(scope.viewBounds,expanded)
+})

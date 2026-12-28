@@ -3,6 +3,7 @@ import { monitorScores, scoreLabels, rawHitLabel, isSideCheck, sideLabel } from 
 import { verdictLabel } from './utils/verdict-label'
 import WaveAlarmDialog from './components/WaveAlarmDialog.vue'
 import WaveScope from './components/WaveScope.vue'
+import WaveViewPad from './components/WaveViewPad.vue'
 import SignalDiagnostics from './components/SignalDiagnostics.vue'
 import { shallowRef, watch } from 'vue'
 import type { XYDisplay } from './services/scope-data'
@@ -119,6 +120,9 @@ const collectorStage=shallowRef<HTMLElement|null>(null)
 const settingsStage=shallowRef<HTMLElement|null>(null)
 function fitMonitor(){
   message.value=monitorScope.value?.fitView()?'':'当前没有可适应的完整波形'
+}
+function panMonitor(dx:number,dy:number){
+  monitorScope.value?.adjustView({dx,dy})
 }
 const scopeStage=computed(()=>settingsStage.value ?? collectorStage.value)
 const workspace=ref<HTMLElement|null>(null)
@@ -845,6 +849,8 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
               <WaveScope :display="renderedFrame" ref="monitorScope" :key="d.currentSession()??''" :layout="displayLayout" :bad="activeBoxes[0]?[1]:[]" :baseline-bad="activeBoxes[1]"/>
             </div>
           </Teleport>
+          <WaveViewPad v-if="token && renderedFrame?.format==='xy-f32le-link-v1' && renderedFrame.viewport && !scopeStage && !error"
+            @pan="panMonitor" @zoom="monitorScope?.adjustView({zoom:$event})" @center="monitorScope?.adjustView({center:true})"/>
           <div v-if="token && error" class="video-error" role="alert">
             <span>{{error}}</span>
             <button v-if="canReopen" class="btn btn-muted" :disabled="busy||loginBusy" @click="openVideo()">{{isWaveLive?'手动重连':'重新打开数据'}}</button>
