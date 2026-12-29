@@ -39,7 +39,7 @@ RULES = (
     Rule('base_drop', '基线下移', '基线'),
     Rule('base_noise', '基线异常波动', '基线', 'observe'),
     Rule('loss', '波形消失', '信号状态'),
-    Rule('timeout_s', '换片等待超时', '信号状态'),
+    Rule('timeout_s', '换片等待超时', '信号状态', 'observe'),
 )
 CATALOG = {r.key: r for r in RULES}
 

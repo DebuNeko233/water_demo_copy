@@ -96,9 +96,23 @@ def test_changeover_resets_anchor_and_timeout():
     rows = analyze(data, width=0.02)
     assert [r['phase'] for r in rows[3:6]] == ['changeover'] * 3
     assert [r['status'] for r in rows[6:]] == ['WARMUP', 'OK', 'OK', 'OK']
-    assert analyze(data, timeout_s=3)[5]['status'] == 'NG'
-    data[20000:70000, 2] = 0.2
-    assert analyze(data)[6]['phase'] == 'timeout'
+    assert analyze(data, timeout_s=3, check_modes={'timeout_s': 'decide'})[5]['status'] == 'NG'
+
+
+def test_changeover_timeout_observed_by_default_until_wave_returns():
+    data = generate('normal', 42, 12, 10000)
+    data[20000:100000, 2] = 0.2
+    rows = analyze(data)
+    for seconds, row in enumerate(rows[2:10], 1):
+        assert row['baseline_s'] == seconds
+        assert row['phase'] == 'changeover' and row['status'] == 'WARMUP' and row['hit'] is None
+        check = row['checks']['timeout_s']
+        assert check['mode'] == 'observe' and check['hit'] == (seconds >= 5)
+    assert rows[10]['baseline_s'] == 0 and rows[11]['status'] == 'OK'
+
+    enabled = analyze(data, check_modes={'timeout_s': 'decide'})
+    assert enabled[5]['phase'] == 'changeover'
+    assert enabled[6]['phase'] == 'timeout' and enabled[6]['status'] == 'NG'
 
 
 def test_live_simulation_counts_new_samples_only():
