@@ -25,10 +25,31 @@ function feature(level: number | null, tone: Tone, source: string): Feature {
 
 const regionChecks = [
   ['left_expansion'], ['right_expansion'],
-  ...Array(2).fill(['dispersion','inner_cross','protrusion','inner_shift','flank']),
-  ...Array(2).fill(['depression','notch','imbalance','top_shift']),
+  ...Array(2).fill(['central_cross','dispersion','inner_cross','protrusion','inner_shift','flank']),
+  ...Array(2).fill(['shoulder','depression','notch','imbalance','top_shift']),
   ['base_drop','base_noise']
 ] as string[][]
+
+// 与 wave_alarm.describe 的区域号一致。全局异常关联主体六区，不能归到基线。
+export function alarmRegions(r?:WaveResult|null):number[] {
+  if (r?.status!=='NG') return []
+  const raw=r.raw_check
+  if (raw?.mode!=='decide') {
+    const ids=new Set(r.bad_regions)
+    if (r.baseline_bad) ids.add(7)
+    for (const pair of r.bad_pairs??[]) for (const id of pair.split('-')) ids.add(Number(id))
+    return [...ids]
+  }
+  const hits=Object.entries(raw.checks??{}).filter(([,c])=>c.mode==='decide' && c.hit)
+  const body=[1,2,3,4,5,6]
+  if (!hits.length && (raw.phase==='timeout' || raw.multi_hit || raw.center_hit)) return body
+  const ids=new Set<number>()
+  for (const [key] of hits) {
+    const regions=regionChecks.flatMap((keys,i)=>keys.includes(key)?[i+1]:[])
+    for (const id of regions.length?regions:key.startsWith('base_')?[7]:body) ids.add(id)
+  }
+  return [...ids]
+}
 
 function sampleFeature(raw:NonNullable<WaveResult['raw_check']>, index:number) {
   const candidates=regionChecks[index].flatMap(key=>{

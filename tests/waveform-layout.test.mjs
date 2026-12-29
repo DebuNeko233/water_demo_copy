@@ -180,3 +180,25 @@ test('tracking projects voltages through the display view without moving detecto
   assert.deepEqual(layout,saved)
   assert.deepEqual(projectedRectangles(layout,display),displayRectangles(layout))
 })
+
+test('两种模式共用投影，顶部跟踪不拆开七区分界，不改变标定',()=>{
+  const layout=defaultLayout(640,480)
+  const display={format:'xy-f32le-link-v1',bounds:[-3,3,-.2,2.2],
+    tracking:{top:1.92,bottom:.31,baseline:.18,baseline_bottom:.04}}
+  const view=[-4,3,-1,3]
+  const [body,base]=projectedRectangles(layout,display,view)
+  const zones=projectedRectangles(layout,display,view,true)
+  assert.deepEqual(zones.map(r=>r.id),[1,2,3,4,5,6,7])
+  assert.deepEqual(zones[6],{...base,id:7})
+  assert.equal(zones[4].y,body.y)
+  assert.equal(zones[0].x,body.x)
+  for(const r of zones.slice(0,4)){
+    assert.equal(r.y,zones[4].y+zones[4].height)
+    assert.ok(Math.abs(r.y+r.height-body.y-body.height)<1e-6)
+  }
+  assert.deepEqual(layout,defaultLayout(640,480))
+  const smaller=dragBox(layout,'outer-right',-60,0)
+  assert.equal(smaller.inner_half_width,Math.round(layout.inner_half_width*smaller.outer_half_width/layout.outer_half_width))
+  const taller=dragBox(layout,'top',0,-48)
+  assert.equal(taller.split_y-taller.top_y,Math.round((layout.split_y-layout.top_y)*(taller.bottom_y-taller.top_y)/(layout.bottom_y-layout.top_y)))
+})

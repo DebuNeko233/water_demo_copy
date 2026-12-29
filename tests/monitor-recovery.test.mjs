@@ -300,3 +300,27 @@ test('late playback batches catch up without advancing past a confirmed alarm fr
   assert.equal(resumed.batch(10034), 2)
   assert.equal(resumed.batch(10200), 6)
 })
+
+test('检测中切换显示不重开会话，不暂停读帧，不清空未读报警',async t=>{
+  const {page,env}=await monitor(t)
+  await page.runDetection()
+  const session=page.d.currentSession()
+  env.alarm=1
+  await sleep(160)
+  const current=page.alarm.value
+  assert.ok(current)
+  const reads=env.reads
+  page.beginModal('settings')
+  page.setMode(true)
+  assert.equal(page.chartSeries.value.length,7)
+  assert.equal(page.isPlaying.value,true)
+  await sleep(150)
+  page.closeModal()
+  page.setMode(false)
+  assert.equal(page.chartSeries.value.length,3)
+  assert.ok(env.reads>reads)
+  assert.equal(page.d.currentSession(),session)
+  assert.equal(page.isDetecting.value,true)
+  assert.equal(page.alarm.value,current)
+  assert.equal(env.opens.length,1)
+})

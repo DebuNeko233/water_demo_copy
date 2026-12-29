@@ -46,7 +46,7 @@ export function rectangles(l) {
     .map(([x,y,x1,y1],j)=>({id:j+1,x,y,width:x1-x,height:y1-y}))
 }
 
-// 兼容七区参数和历史记录。画面只显示主体外包框和基线下框。
+// 简易模式合并主体，底层区域号和存档仍沿用七区。
 export function displayRectangles(l) {
   if (!validateLayout(l)) throw new Error('Invalid waveform calibration')
   const boxes=[{id:1,x:l.center_x-l.outer_half_width,y:l.top_y,
@@ -55,10 +55,17 @@ export function displayRectangles(l) {
   return boxes
 }
 
+export function regionRectangles(l) {
+  const items=rectangles(l)
+  if (l.baseline) items.push({...l.baseline,id:7})
+  return items
+}
+
 // 显示框只读检测几何。横向沿用标定，纵向直接将当前显示窗的电压映射到画布。
-export function projectedRectangles(layout, display, view) {
+export function projectedRectangles(layout, display, view, detailed=false) {
   const boxes=displayRectangles(layout)
-  if (!view || display.format!=='xy-f32le-link-v1') return boxes
+  const regions=detailed ? regionRectangles(layout) : boxes
+  if (!view || display.format!=='xy-f32le-link-v1') return regions
   const [l,r,b,t]=layout.projection??display.bounds
   const [x0,x1,y0,y1]=view
   const sx=(r-l)/(x1-x0), sy=(t-b)/(y1-y0)
@@ -68,13 +75,23 @@ export function projectedRectangles(layout, display, view) {
   const a=display.tracking
   const follow=a && [a.top,a.bottom,a.baseline,a.baseline_bottom].every(Number.isFinite)
     && a.top>a.bottom && a.bottom>a.baseline && a.baseline>a.baseline_bottom
-  return boxes.map(box=>{
+  const projected=boxes.map(box=>{
     // 固定标定和旧录像仍使用原投影。
     const y=follow?py(box.id===1?a.top:a.baseline):box.y*sy+ty
     let height=follow?py(box.id===1?a.bottom:a.baseline_bottom)-y:box.height*sy
     // 波形骤降、视野尚未收紧时，向下留出框号的高度，基线侧边界不动。
     if (follow && box.id===2) height=Math.max(height,.04*layout.height)
     return {id:box.id,x:box.x*sx+tx,y,width:box.width*sx,height}
+  })
+  if (!detailed) return projected
+  // 上下两排共用同一个投影分界，跟随显示窗时仍保留标定比例。
+  const [body,baseline]=projected
+  const band=body.height*(layout.split_y-layout.top_y)/(layout.bottom_y-layout.top_y)
+  return regions.map(box=>{
+    if (box.id===7) return {...baseline,id:7}
+    const top=box.id>=5
+    return {id:box.id,x:box.x*sx+tx,width:box.width*sx,
+      y:top?body.y:body.y+band,height:top?band:body.height-band}
   })
 }
 
@@ -85,12 +102,14 @@ export function dragBox(l, handle, dx, dy) {
   if (handle==='top' || handle==='bottom') {
     if (handle==='top') n.top_y=clamp(l.top_y+dy,0,l.bottom_y-16)
     else n.bottom_y=clamp(l.bottom_y+dy,l.top_y+16,Math.max(l.top_y+16,edge))
-    n.split_y=clamp(l.split_y,n.top_y+8,n.bottom_y-8)
+    const fraction=(l.split_y-l.top_y)/(l.bottom_y-l.top_y)
+    n.split_y=clamp(n.top_y+fraction*(n.bottom_y-n.top_y),n.top_y+8,n.bottom_y-8)
   } else if (handle==='outer-left' || handle==='outer-right') {
     n.outer_half_width=clamp(l.outer_half_width+(handle==='outer-left'?-dx:dx),
       16,Math.min(l.center_x,l.width-l.center_x))
-    n.inner_half_width=Math.min(l.inner_half_width,n.outer_half_width-8)
-    n.top_half_width=Math.min(l.top_half_width,n.outer_half_width)
+    const factor=n.outer_half_width/l.outer_half_width
+    n.inner_half_width=clamp(l.inner_half_width*factor,8,n.outer_half_width-8)
+    n.top_half_width=clamp(l.top_half_width*factor,8,n.outer_half_width)
   } else {
     if (handle==='move') dy=Math.min(dy,edge-l.bottom_y)
     if (l.baseline && (handle==='baseline-top' || handle==='baseline-move'))

@@ -73,7 +73,7 @@ onBeforeUnmount(()=>{closed=true;clearTimeout(timer);pause()})
 
 <template>
   <div class="screen">
-    <WaveScope :display="display" :layout="annotated?annotation.layout:null"
+    <WaveScope detailed :display="display" :layout="annotated?annotation.layout:null"
                :bad="annotation.regions" :baseline-bad="annotation.baseline_bad"
                :recorded="true"/>
     <small v-if="!clip">{{message}}</small>

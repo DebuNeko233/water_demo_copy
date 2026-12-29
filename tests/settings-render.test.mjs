@@ -167,29 +167,42 @@ test('verdict labels preserve source errors, ignore observation-only checks and 
   assert.equal(verdictLabel(null), '等待采集')
 })
 
-test('only developers see diagnostics when the monitor has signal and observation data', async () => {
+test('开发者切换全机显示模式，各岗位共用显示，诊断明细仅开发者详细模式可见', async t => {
+  const {changeDisplayMode,detailedMode}=await vite.ssrLoadModule('/src/renderer/src/services/display-mode.ts')
+  const admin={role:'developer'}
+  t.after(()=>changeDisplayMode(admin,false))
+  assert.equal(detailedMode.value,false)
   const Monitor = (await vite.ssrLoadModule('/src/renderer/src/WaveformMonitor.vue')).default
-  for (const role of ['developer','supervisor','operator',null]) {
-    const html = await renderToString(h({...Monitor, setup(props, ctx) {
-      const state = Monitor.setup(props, ctx)
-      if (role) {
-        state.user.value = {role, username:'user', admin_token:'test'}
-        state.token.value = 'test'
+  for (const detailed of [false,true]) {
+    changeDisplayMode(admin,detailed)
+    for (const role of ['developer','supervisor','operator',null]) {
+      const html = await renderToString(h({...Monitor, setup(props, ctx) {
+        const state = Monitor.setup(props, ctx)
+        if (role) {
+          state.user.value = {role, username:'user', admin_token:'test'}
+          state.token.value = 'test'
+        }
+        state.algorithms.value = [{key:'expansion',title:'外扩',requires:[]}]
+        state.result.value = {
+          status:'OK',bad_pairs:[],symmetry:[],raw_check:{mode:'decide',quality:'top_clipped',status:'OK'},
+          algorithms:{expansion:{mode:'observe',triggered:true}},
+          signal:{valid:100,samples:110,start_index:0,outside:0,peak_hits:0,trace_state:'candidate',trace_groups:2,trace_gap:.25},
+        }
+        return state
+      }}))
+      if (role === 'developer' && detailed) assert.match(html, /诊断明细.*有效采样/s)
+      else assert.doesNotMatch(html, /诊断明细|signal-summary|有效采样|触轨占比|半高分组|观察命中/)
+      if (role) assert.doesNotMatch(html, /status-description/)
+      if (role === 'developer' && detailed) assert.match(html, /仅判断侧边/)
+      else if (role) assert.doesNotMatch(html, /仅判断侧边/)
+      assert.equal(html.includes('详细模式'),role==='developer')
+      assert.equal(html.includes('区域7'),detailed)
+      if(role!=='developer'){
+        changeDisplayMode(role?{role}:undefined,!detailed)
+        assert.equal(detailedMode.value,detailed)
       }
-      state.algorithms.value = [{key:'expansion',title:'外扩',requires:[]}]
-      state.result.value = {
-        status:'OK',bad_pairs:[],symmetry:[],raw_check:{mode:'decide',quality:'top_clipped',status:'OK'},
-        algorithms:{expansion:{mode:'observe',triggered:true}},
-        signal:{valid:100,samples:110,start_index:0,outside:0,peak_hits:0,trace_state:'candidate',trace_groups:2,trace_gap:.25},
-      }
-      return state
-    }}))
-    if (role === 'developer') assert.match(html, /诊断明细.*有效采样/s)
-    else assert.doesNotMatch(html, /诊断明细|signal-summary|有效采样|触轨占比|半高分组|观察命中/)
-    if (role) assert.doesNotMatch(html, /status-description/)
-    if (role === 'developer') assert.match(html, /仅判断侧边/)
-    else if (role) assert.doesNotMatch(html, /仅判断侧边/)
-    assert.equal(html.includes('异常记录'), role === 'supervisor' || role === 'developer')
+      assert.equal(html.includes('异常记录'), role === 'supervisor' || role === 'developer')
+    }
   }
 })
 
@@ -601,4 +614,56 @@ test('同一帧完成多个采样窗时只沿用已确认的主判定，换片�
     packet.raw_check.windows=[ng,reset,pending]
     assert.equal(nextConfirmed(ok,packet),undefined)
   }
+})
+
+test('本机模式重启保留，其他岗位不能覆盖开发者的设置',async t=>{
+  const saved=Object.getOwnPropertyDescriptor(globalThis,'localStorage')
+  const values=new Map()
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
+    getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v),
+  }})
+  t.after(()=>{
+    if(saved)Object.defineProperty(globalThis,'localStorage',saved)
+    else delete globalThis.localStorage
+  })
+  const reload=id=>vite.ssrLoadModule('/src/renderer/src/services/display-mode.ts?restart='+id)
+  const first=await reload(1)
+  assert.equal(first.detailedMode.value,false)
+  first.changeDisplayMode({role:'developer'},true)
+  const next=await reload(2)
+  assert.equal(next.detailedMode.value,true)
+  for(const role of ['supervisor','operator'])next.changeDisplayMode({role},false)
+  assert.equal((await reload(3)).detailedMode.value,true)
+  next.changeDisplayMode({role:'developer'},false)
+  assert.equal((await reload(4)).detailedMode.value,false)
+})
+
+test('简易记录只保留列表，详细模式可复核同一事件的原因和七区波形',async()=>{
+  const {default:History}=await vite.ssrLoadModule('/src/renderer/src/components/IncidentHistory.vue')
+  const {defaultLayout}=await import('../src/renderer/src/utils/waveform-layout.mjs')
+  const row={id:4,at:'2026-12-29T10:00:00Z',source:'csv',outcome:'recovered',duration:2.4,evidence:'complete'}
+  const detail={...row,frame:10,layout:defaultLayout(640,480),
+    display:{format:'xy-f32le-link-v1',bounds:[-3,3,-.2,2.2],batches:[]},
+    regions:[5,6],hits:['顶部左右倾斜'],can_view_rules:false}
+  for(const detailed of [false,true]){
+    const html=await renderToString(h({...History,setup(props,ctx){
+      const state=History.setup(props,ctx)
+      state.rows.value=[row]
+      state.selected.value=detail
+      return state
+    }},{token:'test',liveState:'波形正常',detailed}))
+    assert.match(html,/已恢复/)
+    assert.equal(html.includes('顶部左右倾斜'),detailed)
+    assert.equal((html.match(/<rect /g)??[]).length,detailed?7:0)
+    assert.doesNotMatch(html,/判定依据/)
+  }
+})
+
+test('七区高亮只跟随已确认的报警，排除观察命中',async()=>{
+  const {alarmRegions}=await vite.ssrLoadModule('/src/renderer/src/utils/region-features.ts')
+  const hit={mode:'decide',hit:true}
+  const raw={mode:'decide',checks:{central_cross:hit,shoulder:{mode:'observe',hit:true},base_drop:hit}}
+  assert.deepEqual(alarmRegions({status:'OK',raw_check:raw}),[])
+  assert.deepEqual(alarmRegions({status:'NG',raw_check:raw}),[3,4,7])
+  assert.deepEqual(alarmRegions({status:'NG',raw_check:{mode:'decide',multi_hit:true}}),[1,2,3,4,5,6])
 })

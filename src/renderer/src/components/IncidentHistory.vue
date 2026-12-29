@@ -4,9 +4,9 @@ import WaveScope from './WaveScope.vue'
 import IncidentPlayback from './IncidentPlayback.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { getIncident, getPlot, listIncidents, type Incident, type IncidentDetail, type IncidentPlot } from '../services/incidents'
-import { incidentBoxLabel } from '../utils/incident-replay'
+import { regionLabel } from '../utils/incident-replay'
 
-const props=defineProps<{token:string;liveState:string}>()
+const props=defineProps<{token:string;liveState:string;detailed:boolean}>()
 const emit=defineEmits<{close:[];viewed:[latest:Incident|undefined]}>()
 const dialog=ref<HTMLDialogElement>()
 const rows=ref<Incident[]>([]), selected=ref<IncidentDetail>(), plot=ref<IncidentPlot>()
@@ -14,7 +14,7 @@ const busy=ref(false), more=ref(false), error=ref(''), warning=ref('')
 const tabs={snapshot:'异常波形',wave:'同步波形',rules:'判定依据',audit:'邻近操作'}
 const visibleTabs=computed(()=>(Object.keys(tabs) as (keyof typeof tabs)[])
   .filter(key=>key!=='rules'||selected.value?.can_view_rules))
-const boxes=computed(()=>selected.value?incidentBoxLabel(selected.value.regions,selected.value.baseline_bad):'')
+const boxes=computed(()=>selected.value?regionLabel(selected.value.regions,selected.value.baseline_bad):'')
 const tab=ref<keyof typeof tabs>('snapshot')
 const annotated=ref(true)
 const currentId=ref<number>()
@@ -55,7 +55,7 @@ async function load(older=false){
     more.value=data.more
     warning.value=data.failed?'归档写入异常':data.enabled?'':'新归档已关闭'
     const item=rows.value.find(r=>r.id===selected.value?.id)??rows.value[0]
-    if(!older && item)await choose(item)
+    if(!older && item && props.detailed)await choose(item)
     else if(!item)selected.value=undefined
   } catch {
     if(current===request){error.value='读取失败，请检查连接和岗位权限'}
@@ -119,7 +119,7 @@ onBeforeUnmount(()=>{request++;clearTimeout(pending);dialog.value?.close()})
 </script>
 
 <template>
-  <dialog ref="dialog" aria-label="异常记录" @cancel.prevent="emit('close')">
+  <dialog ref="dialog" aria-label="异常记录" :class="{compact:!detailed}" @cancel.prevent="emit('close')">
     <header>
       <svg class="pulse" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>
       <h2>异常记录</h2>
@@ -132,7 +132,20 @@ onBeforeUnmount(()=>{request++;clearTimeout(pending);dialog.value?.close()})
         <svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg>
       </button>
     </header>
-    <div class="body">
+    <div v-if="!detailed" class="brief-history">
+      <p v-if="error" role="alert" class="warn">{{error}}</p>
+      <p v-else-if="!rows.length">{{busy?'读取中…':'暂无异常记录'}}</p>
+      <table v-if="rows.length">
+        <thead><tr><th>发生时间</th><th>检测结果</th><th>持续时间</th><th>状态</th></tr></thead>
+        <tbody><tr v-for="row in rows" :key="row.id">
+          <td>{{day(row.at)}}　{{clock(row.at)}}</td><td>波形异常</td>
+          <td>{{row.duration==null?'—':row.duration.toFixed(2)+' s'}}</td>
+          <td :class="row.outcome">{{outcomes[row.outcome]}}</td>
+        </tr></tbody>
+      </table>
+      <button v-if="more" class="older" :disabled="busy" @click="load(true)">加载更早记录</button>
+    </div>
+    <div v-else class="body">
       <aside aria-label="异常列表">
         <template v-for="(row,i) in rows" :key="row.id">
           <h4 v-if="i===0||day(rows[i-1].at)!==day(row.at)">{{day(row.at)}}</h4>
@@ -176,7 +189,7 @@ onBeforeUnmount(()=>{request++;clearTimeout(pending);dialog.value?.close()})
           <template v-if="tab==='snapshot'">
             <IncidentPlayback v-if="selected.display&&selected.replay" :key="selected.id" :incident="selected" :token="token" :annotated="annotated"/>
             <div v-else-if="selected.display" class="picture">
-              <WaveScope recorded :display="selected.display" :layout="annotated?selected.layout:null"
+              <WaveScope detailed recorded :display="selected.display" :layout="annotated?selected.layout:null"
                          :bad="selected.regions" :baseline-bad="selected.baseline_bad"/>
               <small v-if="selected.reconstructed">判定窗重绘</small>
             </div>
@@ -240,6 +253,10 @@ onBeforeUnmount(()=>{request++;clearTimeout(pending);dialog.value?.close()})
 </template>
 <style scoped>
 dialog{--line:#253e53;--hint:#9cb4c8;--accent:#5fd5ff;margin:auto;padding:0;width:min(1280px,96vw);height:min(875px,93vh);max-width:96vw;max-height:93vh;border:1px solid #35556f;border-radius:14px;color:#e9f4ff;background:#0e1e2f;box-shadow:0 24px 88px #0009;font:14px/1.45 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;overflow:hidden;-webkit-app-region:no-drag}
+dialog.compact{width:min(740px,94vw);height:min(580px,80vh)}
+.brief-history{overflow:auto;padding:12px 18px 20px}
+.brief-history td,.brief-history th{white-space:nowrap;text-align:left;padding:12px 10px}
+.brief-history p{text-align:center;padding:28px}
 dialog[open]{display:flex;flex-direction:column}
 dialog::backdrop{background:#010913b8;backdrop-filter:blur(3px)}
 header,.summary,nav,.tools,.readout,.pager,.meta,.segment,label,.live,.outcome{display:flex;align-items:center}

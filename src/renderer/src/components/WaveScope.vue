@@ -8,7 +8,7 @@ import { Scope, type ViewAdjustment } from '../utils/scope-renderer.mjs'
 import { projectedRectangles, type WaveLayout } from '../utils/waveform-layout.mjs'
 import { REGION_COLORS } from '../utils/waveform-colors.mjs'
 
-const props=defineProps<{display:ScopeDisplay;recorded?:boolean;layout?:WaveLayout|null;bad?:number[];baselineBad?:boolean|null}>()
+const props=defineProps<{display:ScopeDisplay;detailed?:boolean;recorded?:boolean;layout?:WaveLayout|null;bad?:number[];baselineBad?:boolean|null}>()
 const canvas=ref<HTMLCanvasElement>()
 const view=ref<number[]>()
 const fittedRatio=ref<number|null>()
@@ -31,11 +31,14 @@ function update(display:ScopeDisplay){
 }
 const boxes=computed(()=>{
   if (!props.layout) return []
-  const items=projectedRectangles(props.layout,props.display,view.value)
-  return items.map(box=>({...box,color:(box.id===2?props.baselineBad||props.bad?.includes(7):props.bad?.some(id=>id>=1&&id<=6))
-    ?'#ff5568':box.id===1?REGION_COLORS[0]:'#ebd291'}))
+  const items=projectedRectangles(props.layout,props.display,view.value,props.detailed)
+  return items.map(box=>{
+    const baseline=box.id===(props.detailed?7:2)
+    const hit=props.detailed && (props.bad?.includes(box.id) || (baseline && props.baselineBad))
+    return {...box,color:hit?'#ff5568':baseline?'#ebd291':REGION_COLORS[box.id-1]}
+  })
 })
-// 检测图和两框共用一个坐标平面。标定编辑器与采集器时域图保留原始坐标。
+// 拆分框只更新 SVG，不重建波形画布。
 const framed=computed(()=>props.display.format==='xy-f32le-link-v1' && !!props.display.viewport)
 // 使用原始标定画幅，只有手动取景才应用点击时的目标比例。
 const aspect=computed(()=>fittedRatio.value ? fittedRatio.value * planeRatioFactor : 4/3)
@@ -91,7 +94,7 @@ onBeforeUnmount(()=>{
       <svg v-if="layout" :viewBox="'0 0 '+layout.width+' '+layout.height" preserveAspectRatio="none">
         <g v-for="r in boxes" :key="r.id" :fill="r.color">
           <rect :x="r.x" :y="r.y" :width="r.width" :height="r.height" fill-opacity=".10" :stroke="r.color"/>
-          <text :transform="`translate(${r.x+3} ${r.y+13}) scale(${labelScale} 1)`" font-size="12">{{r.id}}</text>
+          <text :transform="`translate(${r.x+3} ${r.y+Math.min(13,r.height/2+4)}) scale(${labelScale} 1)`" font-size="12">{{r.id}}</text>
         </g>
       </svg>
     </div>

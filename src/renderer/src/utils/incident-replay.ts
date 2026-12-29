@@ -7,6 +7,12 @@ export function incidentBoxLabel(regions:number[], baseline?:boolean|null) {
           (baseline || regions.includes(7)) && '框 2 · 基线'].filter(Boolean).join('、')
 }
 
+export function regionLabel(regions:number[], baseline?:boolean|null) {
+  const ids = new Set(regions)
+  if (baseline) ids.add(7)
+  return ids.size ? '区域 ' + [...ids].sort((a,b)=>a-b).join('、') : ''
+}
+
 export function replayAnnotation(incident:IncidentDetail, frame?:ReplayFrame) {
   // 旧片段的首帧可能没有归档标注。只在该事件的定位点使用详情里恢复的标注。
   if(!frame || (frame.time===0 && frame.frame===incident.frame))return incident

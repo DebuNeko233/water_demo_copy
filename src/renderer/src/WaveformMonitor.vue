@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { MONITOR_TITLE } from '../../shared/monitor-title'
-import { monitorScores, scoreLabels, rawHitLabel, isSideCheck, sideLabel } from './utils/region-features'
+import { detailedMode, changeDisplayMode } from './services/display-mode'
+import DisplayModeSwitch from './components/DisplayModeSwitch.vue'
+import { alarmRegions, regionFeatures, monitorScores, scoreLabels, rawHitLabel, isSideCheck, sideLabel } from './utils/region-features'
 import { pendingVerdict, verdictLabel, WAITING_VERDICT } from './utils/verdict-label'
 import WaveAlarmDialog from './components/WaveAlarmDialog.vue'
 import WaveScope from './components/WaveScope.vue'
@@ -37,6 +39,9 @@ const user=ref<Session>()
 const operationsOpen=ref(false)
 const algorithms=ref<Algorithm[]>([])
 const isAdmin=computed(()=>user.value?.role==='developer')
+function setMode(value:boolean){
+  if (token.value && isAdmin.value) changeDisplayMode(user.value,value)
+}
 const canDetect=computed(()=>!!token.value && !!user.value)
 const canReview=computed(()=>user.value?.role==='supervisor'||isAdmin.value)
 const {unread,markViewed}=useIncidentNotice(()=>canReview.value?user.value:undefined,incidentsOpen)
@@ -84,20 +89,17 @@ function canOpenWaveform(detect:boolean){
 }
 const displayLayout=computed(()=>activeLayout(profile.value?.layout,frameGeometry.value))
 const scores=computed(()=>monitorScores(result.value,profile.value?.settings))
-const history=shallowRef<{time:number;values:(number|null)[]}[]>([])
+const regionColors=[...colors,'#ebd291']
+const regions=computed(()=>regionFeatures(result.value,profile.value?.settings))
+const highlighted=computed(()=>detailedMode.value ? alarmRegions(result.value) : [])
+// 两套序列同时缓存，切换显示时不需要重新取帧或清空趋势。
+const history=shallowRef<{time:number;values:(number|null)[];levels:(number|null)[]}[]>([])
 watch(result,(r,prev)=>{
   if(!r){history.value=[];return}
   const t=r.time_s
   const same=prev && prev.session_id===r.session_id && t>=prev.time_s && t-prev.time_s<1
   const points=same?history.value.filter(p=>p.time>=t-5 && p.time<t):[]
-  history.value=[...points,{time:t,values:scores.value}].slice(-300)
-})
-const activeBoxes=computed(()=>{
-  const r=result.value
-  if(r?.status!=='NG')return [false,false]
-  if(r.raw_check?.mode!=='decide')return [r.bad_regions.some(n=>n<=6),r.baseline_bad]
-  const hits=Object.entries(r.raw_check.checks??{}).filter(([,c])=>c.mode==='decide' && c.hit)
-  return [false,true].map(base=>hits.some(([k])=>k.startsWith('base_')===base))
+  history.value=[...points,{time:t,values:scores.value,levels:regions.value.map(f=>f.level)}].slice(-300)
 })
 const followTop=ref(false)
 const heightAnchor=ref<[number,number]|null>(null)
@@ -228,6 +230,7 @@ const reason=computed(()=>{
   const parts=[]
   if(r.reason==='ACQUISITION_WAITING') return '等待新的采集块'
   if(r.reason==='ACQUISITION_GAP') return '采样中断，已重置连续计时'
+  if(!detailedMode.value && r.status==='NG')return ''
   if(r.raw_check?.mode==='decide'){
     const c=r.raw_check
     if(isSideCheck(c))return rawLabel.value
@@ -239,6 +242,7 @@ const reason=computed(()=>{
   if(r.reason==='ALGORITHM_ERROR') parts.push('检测算法执行失败，结果不可用')
   if(r.reason==='INPUT_UNAVAILABLE') parts.push('判定所需输入缺失')
   if(r.reason==='INVALID_TRACE') parts.push('未识别到完整波形')
+  if(!detailedMode.value)return parts.join(' · ')
   if(r.baseline_bad) parts.push('基线越过基线框警戒线')
   if(r.reason==='HEIGHT_UNAVAILABLE') parts.push('无法稳定定位顶部或基线，请检查波形和显示量程')
   if(r.reason==='REFERENCE_REQUIRED') parts.push(r.continuity_unverified
@@ -303,7 +307,15 @@ const percent=(v:number|null|undefined)=>v==null?'--':(100*v).toFixed(1)
 const copy=<T,>(v:T):T=>JSON.parse(JSON.stringify(v)) as T
 const progress=computed(()=>100*(seekDraft.value??currentTime.value)/Math.max(.01,duration.value))
 // 图例与曲线共用同一组标签/颜色，切换指标时同步更新。
-const chartSeries=computed(()=>(chartMode.value==='body'?[0,2,3]:[1]).map(index=>({
+const chartMax=computed(()=>{
+  if (!detailedMode.value) return 100
+  let max=1
+  for (const p of history.value) for (const v of p.levels) if (v!=null) max=Math.max(max,v)
+  return Math.ceil(max*2)/2
+})
+const chartSeries=computed(()=>detailedMode.value
+  ? regionColors.map((color,index)=>({index,label:'区域'+(index+1),color}))
+  : (chartMode.value==='body'?[0,2,3]:[1]).map(index=>({
   index, label:scoreLabels[index].split(' · ').pop(), color:colors[index]
 })))
 const chartPaths=computed(()=>{
@@ -311,10 +323,10 @@ const chartPaths=computed(()=>{
   return chartSeries.value.map(({index})=>{
     let path='',last=false
     for(const p of history.value){
-      const value=p.values[index]
+      const value=(detailedMode.value?p.levels:p.values)[index]
       if(value==null){last=false;continue}
       const x=470*Math.max(0,Math.min(1,(p.time-end+5)/5))
-      const y=78*(1-value/100)
+      const y=78*(1-Math.max(0,value)/chartMax.value)
       path+=(last?'L':'M')+x.toFixed(1)+' '+y.toFixed(1)+' '
       last=true
     }
@@ -436,7 +448,10 @@ function commitSeek(){
 }
 function jump(delta:number){void d.seek(Math.max(0,Math.min(duration.value,currentTime.value+delta)))}
 function beginModal(name:'settings'|'calibration'){
-  resumeModal=isPlaying.value;d.pause();modal.value=name;message.value=''
+  // 设置里的显示调整不暂停采集或回放。只有标定快照需要冻结当前位置。
+  resumeModal=name==='calibration' && isPlaying.value
+  if(name==='calibration')d.pause()
+  modal.value=name;message.value=''
 }
 function closeModal(resume=true){
   if(modal.value==='settings'){
@@ -655,7 +670,9 @@ async function confirmSessionChange(action:string, restart=false, warning=''){
   }
   if(identity!==token.value||sid!==d.currentSession())return false
   if(isDetecting.value)notes.push(restart?'将重新开始检测。':'当前检测将停止。')
-  return !notes.length||window.confirm(notes.join('\n')+'\n确定'+action+'吗？')
+  if(notes.length&&!window.confirm(notes.join('\n')+'\n确定'+action+'吗？'))return false
+  if(modal.value==='settings' && isPlaying.value){resumeModal=true;d.pause()}
+  return true
 }
 async function applySource(settings:VideoSourceSettings){
   if(!token.value||busy.value)return
@@ -760,10 +777,11 @@ function samePreprocessing(a:WaveSettings,b:WaveSettings){
 }
 async function applyDetector(){
   if(!token.value||!draft.value||busy.value)return
-  const t=currentTime.value,detect=isDetecting.value,resume=resumeModal,opened=hasSession.value
+  const detect=isDetecting.value
   busy.value=true
   try{
     if(!await confirmSessionChange('保存检测参数',detect))return
+    const t=currentTime.value,resume=resumeModal,opened=hasSession.value
     const next=copy(draft.value)
     if(usingDefaults.value&&defaults.value){
       // 使用当前已批准的 CSV，仅更新预设要求的显示参数；不顺带保存来源页的其它草稿。
@@ -838,7 +856,10 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
     </header>
     <main ref="workspace" class="workspace" :class="{'wave-resizing':resizingPanels}" :style="{gridTemplateColumns:panelColumns}">
       <section class="panel video-panel">
-        <div class="panel-heading"><span class="panel-title">检测画面</span><div class="heading-actions">
+        <div class="panel-heading"><div class="monitor-heading">
+          <span class="panel-title">检测画面</span>
+          <DisplayModeSwitch v-if="isAdmin" @change="setMode"/>
+        </div><div class="heading-actions">
           <button v-if="canDetect && rawTracking" class="btn btn-muted" :disabled="busy||aligning||!hasSession||!renderedFrame||frozen||offline" @click="alignCurrent">对框</button>
           <button v-if="isAdmin" class="btn btn-muted" :disabled="busy" @click="openCalibration">区域标定</button>
           <RecordingTools v-if="isAdmin" :token="token" :session="hasSession?d.currentSession():null" :live="isWaveLive" :detecting="isDetecting"
@@ -852,7 +873,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
           <span v-if="!token" class="data-label">登录后可使用检测</span>
           <Teleport v-else-if="renderedFrame" :to="scopeStage ?? 'body'" :disabled="!scopeStage">
             <div class="scope-fit">
-              <WaveScope :display="renderedFrame" ref="monitorScope" :key="d.currentSession()??''" :layout="displayLayout" :bad="activeBoxes[0]?[1]:[]" :baseline-bad="activeBoxes[1]"/>
+              <WaveScope :display="renderedFrame" ref="monitorScope" :key="d.currentSession()??''" :layout="displayLayout" :detailed="detailedMode" :bad="highlighted"/>
             </div>
           </Teleport>
           <WaveViewPad v-if="token && renderedFrame?.format==='xy-f32le-link-v1' && renderedFrame.viewport && !scopeStage && !error"
@@ -886,18 +907,31 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
         </section>
         <section class="panel wave-metrics">
           <div class="panel-heading"><span class="panel-title">分区检测特征向量</span></div>
-          <div class="wave-metric-grid">
-            <div v-for="(label,i) in scoreLabels" :key="label" class="wave-metric feature" :class="{bad:activeBoxes[i]}"
+          <template v-if="detailedMode">
+            <div class="wave-metric-grid region-grid">
+              <div v-for="(feature,i) in regions" :key="i" class="wave-metric feature"
+                :class="{bad:highlighted.includes(i+1)}" :title="isAdmin?feature.title:undefined"
+                :style="{'--feature-color':regionColors[i],'--level':Math.min(100,100*(feature.level??0))+'%'}">
+                <span :style="{color:regionColors[i]}">区域{{i+1}}</span><b>{{feature.text}}</b>
+              </div>
+            </div>
+            <div class="symmetry-row">
+              <strong>镜像对称性</strong>
+              <span v-for="(pair,i) in ['1–2','3–4','5–6']" :key="pair">{{pair}} <b>{{percent(result?.symmetry?.[i])}}</b></span>
+            </div>
+          </template>
+          <div v-else class="wave-metric-grid">
+            <div v-for="(label,i) in scoreLabels" :key="label" class="wave-metric feature"
               :style="{'--feature-color':colors[i],'--level':(scores[i]??0)+'%'}">
               <span :style="{color:colors[i]}">{{label}}</span><b>{{scores[i]?.toFixed(1)??'—'}}</b>
             </div>
           </div>
-          <template v-if="isAdmin">
+          <template v-if="isAdmin && detailedMode">
             <div v-if="result?.raw_check?.mode==='observe' && rawLabel" class="algorithm-note">原始波形 · 仅观察 · {{rawLabel}}</div>
             <div v-for="a in alerts" :key="a.key" class="algorithm-note">{{a.title}} · {{a.status}}</div>
           </template>
           <div v-if="isAdmin && acquisition?.dropped" class="algorithm-note">丢块 {{acquisition.dropped}} / {{acquisition.received_blocks}}</div>
-          <SignalDiagnostics v-if="isAdmin && (result?.signal || result?.raw_check || acquisition || observing.length || observationHits.length)"
+          <SignalDiagnostics v-if="isAdmin && detailedMode && (result?.signal || result?.raw_check || acquisition || observing.length || observationHits.length)"
             :crossing-alarm="state==='波形异常' && result?.status==='NG' && result.raw_check?.mode==='decide' && result.raw_check.hit===true && result.raw_check.multi_hit===true"
             :signal="showTrace?result?.signal:undefined" :source="source.kind" :collector="result?.continuity_unverified" :hits="observationHits">
             <template v-if="result?.raw_check">
@@ -941,21 +975,21 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
             </template>
           </SignalDiagnostics>
         </section>
-        <section class="panel chart-panel wave-chart">
-          <div class="panel-heading"><span class="panel-title">指标趋势</span><div class="heading-actions">
+        <section class="panel chart-panel wave-chart" :class="{detailed:detailedMode}">
+          <div class="panel-heading"><span class="panel-title">指标趋势</span><div v-if="!detailedMode" class="heading-actions">
             <button class="btn" :class="{'btn-primary':chartMode==='body'}" @click="chartMode='body'">主体</button>
             <button class="btn" :class="{'btn-primary':chartMode==='baseline'}" @click="chartMode='baseline'">基线</button>
           </div></div>
           <div class="chart-body">
             <div class="trend-plot">
-              <div class="trend-scale"><span>100</span><span>50</span><span>0</span></div>
+              <div class="trend-scale"><span>{{chartMax}}</span><span>{{chartMax/2}}</span><span>0</span></div>
               <svg viewBox="0 0 470 78" preserveAspectRatio="none" role="img" aria-label="最近五秒的指标趋势">
                 <path d="M0 0H470 M0 39H470 M0 78H470" class="chart-grid" vector-effect="non-scaling-stroke"/>
                 <path v-for="(p,i) in chartPaths" :key="i" :d="p" fill="none" :stroke="chartSeries[i].color" stroke-width="1.6" vector-effect="non-scaling-stroke"/>
               </svg>
               <div class="trend-time"><span>-5</span><span>当前</span></div>
             </div>
-            <ul class="wave-chart-legend" :aria-label="chartMode==='body'?'主体曲线图例':'基线曲线图例'">
+            <ul class="wave-chart-legend" :aria-label="detailedMode?'七区曲线图例':chartMode==='body'?'主体曲线图例':'基线曲线图例'">
               <li v-for="series in chartSeries" :key="series.label">
                 <span class="wave-chart-swatch" :style="{backgroundColor:series.color}" aria-hidden="true"></span>
                 <span>{{series.label}}</span>
@@ -981,9 +1015,9 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
         <button class="btn btn-danger" :disabled="!canDetect||loginBusy||busy||!isDetecting" @click="stopDetection">停止检测</button>
       </div>
     </footer>
-    <WaveAlarmDialog v-if="token && alarm" :alarm="alarm" :pending="pendingAlarms"
+    <WaveAlarmDialog v-if="token && alarm" :alarm="alarm" :pending="pendingAlarms" :detailed="detailedMode"
                      @select="d.selectAlarm" @read="d.acknowledgeAlarm"/>
-    <IncidentHistory v-if="incidentsOpen && canReview" :key="token" :token="token" :live-state="state"
+    <IncidentHistory v-if="incidentsOpen && canReview" :key="token" :token="token" :live-state="state" :detailed="detailedMode"
                      @viewed="markViewed" @close="incidentsOpen=false"/>
     <OperationHistory v-if="operationsOpen&&canReview" :token="token" @close="operationsOpen=false"/>
     <LoginDialog v-if="loginOpen && !token" :configured="configured" :error="loginError" :busy="loginBusy"
@@ -995,12 +1029,13 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
         <div class="wave-calibration-body">
           <div v-if="snapshot&&layout" class="wave-calibration-frame" :style="{aspectRatio:layout.width+'/'+layout.height,width:'min(100%, calc((100vh - 280px) * '+(layout.width/layout.height)+'))'}">
             <WaveScope :display="snapshot"/>
-            <WaveformCalibrationOverlay :model-value="layout" :readonly="busy" @update:model-value="layout=$event"/>
+            <WaveformCalibrationOverlay :detailed="detailedMode" :model-value="layout" :readonly="busy" @update:model-value="layout=$event"/>
           </div>
           <div v-else class="wave-empty">尚未获取标定画面</div>
         </div>
         <div class="wave-calibration-tools">
-          <span class="data-label">框 1 · 主体　框 2 · 基线下方</span>
+          <span v-if="detailedMode" class="data-label">1–2 外侧　3–4 侧边　5–6 顶部　7 基线</span>
+          <span v-else class="data-label">框 1 · 主体　框 2 · 基线下方</span>
           <input v-if="!sourceIsLive" v-model.number="snapshotTime" type="range" min="0" :max="snapshotDuration||1" step=".01" :disabled="busy||!snapshotDuration" @change="getSnapshot"/>
           <button class="btn btn-muted" :disabled="busy" @click="getSnapshot">刷新画面</button>
         </div>
@@ -1022,6 +1057,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
       @close="closeModal()" @clear="message=''" @source-save="applySource" @detector-save="applyDetector"
       @archive="archive">
       <template #display>
+        <DisplayModeSwitch @change="setMode"/>
         <div v-if="renderedFrame" ref="settingsStage" class="fit-preview"/>
       </template>
       <template #source="{chooseSource, initialSource}">
@@ -1053,6 +1089,19 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
 .wave-panel-splitter:focus-visible{outline:1px solid #56caff;outline-offset:-2px;border-radius:4px}
 .wave-resizing,.wave-resizing *{cursor:col-resize!important;user-select:none!important}
 .video-panel{container-type:inline-size}
+.monitor-heading{display:flex;align-items:center;gap:14px;white-space:nowrap}
+@container (max-width:760px){
+  .video-panel .panel-heading{height:auto;flex-wrap:wrap;gap:6px;padding-block:6px}
+  .monitor-heading{gap:8px}
+}
+.region-grid .wave-metric{padding:6px 8px;gap:3px}
+.region-grid .wave-metric b{font-size:clamp(16px,4.6cqw,25px)}
+.region-grid .wave-metric:last-child{grid-column:1/-1;flex-direction:row;justify-content:space-between;align-items:center}
+.symmetry-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin:0 12px 8px;color:#a7bed0;font-size:clamp(12px,2.8cqw,14px);font-variant-numeric:tabular-nums}
+.symmetry-row b,.symmetry-row strong{color:#e2eef7}
+.symmetry-row span{white-space:nowrap}
+.wave-chart.detailed .wave-chart-legend{display:grid;grid-template-columns:repeat(2,auto);column-gap:7px;row-gap:2px;padding:4px 5px}
+.wave-chart.detailed .wave-chart-swatch{width:10px}
 .video-panel .heading-actions{gap:8px}
 .video-panel .heading-actions .btn{white-space:nowrap}
 @container (max-width:610px){

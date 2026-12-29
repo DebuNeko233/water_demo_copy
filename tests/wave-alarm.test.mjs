@@ -22,9 +22,14 @@ test('报警弹窗保留波形、原因和时间，不显示标定框和框号',
   const {default:Dialog}=await vite.ssrLoadModule('/src/renderer/src/components/WaveAlarmDialog.vue')
   const display={format:'xy-f32le-link-v1', bounds:[-3,3,-.2,2.2], batches:[{paths:[]}]}
   const alarm={id:1,titles:['中央内弧交叉'],time_s:1.5,display,layout:defaultLayout(640,480),regions:[3,7]}
-  const html=await renderToString(h(Dialog,{alarm,pending:[alarm]}))
+  const html=await renderToString(h(Dialog,{alarm,pending:[alarm],detailed:true}))
   assert.match(html,/中央内弧交叉.*00:01.5.*<canvas.*已读/s)
+  assert.match(html,/区域 3、7/)
   assert.doesNotMatch(html,/<rect|框 [12]/)
+  const pending=[alarm,{...alarm,id:2,time_s:5.3,titles:['基线下移']}]
+  const compact=await renderToString(h(Dialog,{alarm,pending,detailed:false}))
+  assert.match(compact,/00:01.5.*00:05.3.*波形异常.*已读/s)
+  assert.doesNotMatch(compact,/中央内弧交叉|基线下移|区域|<canvas|无可显示/)
 })
 
 test('重复帧只取图一次，未读时不覆盖，已读后只补取新报警', async () => {
