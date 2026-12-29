@@ -147,7 +147,8 @@ def test_hardware_accumulates_partial_trigger_points_without_crossing_gaps():
         for i in range(1, 36):
             push(i)
         fit = cap.pipeline.points.fit(src)
-        assert fit and 85 <= fit.top <= 95 and 380 <= fit.base <= 393
+        assert fit and 85 <= fit.peak_y <= 95 and 380 <= fit.base <= 393
+        assert abs(fit.top - 96) <= 1
         assert len(snapshot_data(cap)['batches']) == 36
         push(37)
         assert cap.pipeline.points.fit(src) is None

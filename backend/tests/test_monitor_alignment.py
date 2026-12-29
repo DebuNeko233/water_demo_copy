@@ -78,8 +78,10 @@ def test_rare_peak_on_shoulder_survives_decimation_but_one_bad_code_does_not():
     assert pipe.points.stride > 1
     fit = pipe.points.fit(src)
     assert fit.projection is None
-    assert fit.top == round(456 - 432 * (2.12 + .2) / 2.4) - 1
-    assert fit.layout.top_y < fit.top
+    assert fit.peak_y == round(456 - 432 * (2.12 + .2) / 2.4) - 1
+    assert fit.layout.top_y < fit.peak_y < fit.top
+    assert fit.top == pytest.approx(456 - 432 * (1.8 + .2) / 2.4, abs=1)
+    assert fit.layout.top_y + fit.layout.split_y == 2 * fit.top
     # 主体低于当前高度时，只剩基线不得生成新的轮廓。
     y[:] = .2
     y[100] = 2.12

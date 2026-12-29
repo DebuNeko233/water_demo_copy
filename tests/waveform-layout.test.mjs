@@ -202,3 +202,29 @@ test('两种模式共用投影，顶部跟踪不拆开七区分界，不改变�
   const taller=dragBox(layout,'top',0,-48)
   assert.equal(taller.split_y-taller.top_y,Math.round((layout.split_y-layout.top_y)*(taller.bottom_y-taller.top_y)/(layout.bottom_y-layout.top_y)))
 })
+
+test('详细顶框以平台中线向上下等距扩展，顶部与侧边共用分界，简易框不受影响',()=>{
+  const layout=defaultLayout(640,480)
+  const tracking={top:6,bottom:1,baseline:.5,baseline_bottom:0,crown_center:4.5,crown_half:.6}
+  const display={format:'xy-f32le-link-v1',bounds:[-3,3,-1,7],tracking}
+  for(const view of [[-3,3,-1,7],[-5,5,-2,10]]){
+    const py=v=>480*(.95-.9*(v-view[2])/(view[3]-view[2]))
+    const [body,base]=projectedRectangles(layout,display,view)
+    const items=projectedRectangles(layout,display,view,true)
+    assert.equal(body.y,py(6))
+    assert.deepEqual(items[6],{...base,id:7})
+    for(const top of items.slice(4,6)){
+      assert.ok(Math.abs(top.y+top.height/2-py(4.5))<1e-8)
+      assert.equal(top.y,py(5.1))
+      for(const side of items.slice(0,4)){
+        assert.equal(side.y,top.y+top.height)
+        assert.ok(Math.abs(side.y+side.height-py(1))<1e-8)
+      }
+    }
+    for(const half of [-1,NaN,5]){
+      const fallback=projectedRectangles(layout,{...display,tracking:{...tracking,crown_half:half}},view,true)
+      assert.equal(fallback[4].y,body.y)
+      assert.ok(fallback.every(box=>box.height>0))
+    }
+  }
+})

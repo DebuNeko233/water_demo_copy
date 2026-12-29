@@ -1,7 +1,9 @@
-"""主画面两框的纵向边界，单位为 BEAM 电压。只依赖显示窗，不参与判定。"""
+"""主画面标定框的纵向边界，单位为 BEAM 电压。只依赖显示窗，不参与判定。"""
 from collections import deque
 
 import numpy as np
+
+from .crown_band import MAX_CROWN_HALF, crown_band
 
 
 def _follow(previous, target, height):
@@ -23,7 +25,10 @@ class DisplayTracker:
         idx = np.flatnonzero(valid)
         if len(idx) > 1024:
             idx = idx[np.linspace(0, len(idx) - 1, 1024, dtype=np.intp)]
-        self.blocks.append((stop, extent[3], x[idx], y[idx], extent[2]))
+        # 单个高码仍留在简易框视野内，详细顶框扩展需要连续有效点支持。
+        z = np.where(valid, y, -np.inf)
+        supported = np.minimum(np.minimum(z[:-2], z[1:-1]), z[2:]).max(initial=-np.inf)
+        self.blocks.append((stop, extent[3], x[idx], y[idx], extent[2], float(supported)))
 
     def expire(self, begin):
         while self.blocks and self.blocks[0][0] <= begin:
@@ -52,7 +57,8 @@ class DisplayTracker:
         ends = y[(x <= left) | (x >= right)]
         low, center, high = map(float, np.percentile(ends, (5, 50, 95)))
         # 换片只剩基线、或当前只有局部噪声时，保持上次有效框。
-        if np.percentile(y, 95) - center <= 1.5 * (high - low):
+        plateau = float(np.percentile(y, 95))
+        if plateau - center <= 1.5 * (high - low):
             return self.last
         peak = max(b[1] for b in blocks)
         height = peak - center
@@ -67,4 +73,21 @@ class DisplayTracker:
         # 下框贴在基线噪声带下方。限制单个负尖峰能拉动下框的距离。
         floor = min(b[4] for b in blocks)
         baseline = min(baseline, max(center - .22 * height, floor - .015 * height))
-        return dict(top=top, bottom=bottom, baseline=baseline, baseline_bottom=baseline - .065 * height)
+        edges = dict(top=top, bottom=bottom, baseline=baseline, baseline_bottom=baseline - .065 * height)
+        supported = max(b[5] for b in blocks)
+        band = crown_band(x, y, left, right, center, plateau, supported)
+        if band:
+            mid, half = band
+            if self.last and 'crown_center' in self.last:
+                # 中线小幅防抖，扩张立即生效，收缩逐帧释放。简易框仍独立追峰。
+                stable = _follow(self.last['crown_center'], mid, mid - center)
+                half = max(half + abs(stable - mid), .5 * (self.last['crown_half'] + half))
+                half = min(half, MAX_CROWN_HALF * (stable - center))
+                mid = stable
+            if mid - half > bottom:
+                edges.update(crown_center=mid, crown_half=half)
+        elif self.last and 'crown_center' in self.last:
+            mid, half = self.last['crown_center'], self.last['crown_half']
+            if mid - half > bottom:
+                edges.update(crown_center=mid, crown_half=half)
+        return edges

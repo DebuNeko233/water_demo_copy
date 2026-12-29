@@ -130,7 +130,10 @@ def test_zwraw_gate_precedes_auto_calibration(tmp_path, monkeypatch):
         saved = c.post('/api/video/source/save', json={**auth, 'source': source,
                                                        'csv_path': str(path)}).json()['source']
         snap = c.post('/api/video/snapshot', json=auth).json()
-        assert snap['auto_calibration']['height_anchor'] == [102, 386]
+        # frame() 的平台中心在 104 行，门控排除上方干扰点后以中线对框。
+        assert snap['auto_calibration']['height_anchor'] == [104, 386]
+        band = snap['auto_calibration']['layout']
+        assert band['top_y'] + band['split_y'] == 2 * 104
         saved['ttlb_channel'] = ''
         changed = c.post('/api/video/source/save', json={**auth, 'source': saved}).json()
         assert changed['reference_invalidated']

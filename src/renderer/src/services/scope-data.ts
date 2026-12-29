@@ -21,7 +21,7 @@ export interface XYDisplay {
   sample_rate?: number
   protect_crossings?: boolean
   trail_span?: number
-  tracking?: {top:number; bottom:number; baseline:number; baseline_bottom:number}
+  tracking?: {top:number; bottom:number; baseline:number; baseline_bottom:number; crown_center?:number; crown_half?:number}
   viewport?: {auto:boolean; span:number}
   batches: {start:number; ranges?:number[][]; stop:number; paths:string[]; steps?:string[]; thinned?:boolean[]; seams?:number[][]}[]
 }

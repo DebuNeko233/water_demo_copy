@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from .crown_band import MAX_CROWN_HALF, crown_band
+
 if TYPE_CHECKING:
     from .waveform_detection import WaveLayout
 
@@ -127,6 +129,7 @@ class PointFit:
     layout: WaveLayout
     top: int
     base: int
+    peak_y: int
     projection: tuple[float, float, float, float] | None = None
 
     def suggestion(self, profile):
@@ -139,7 +142,7 @@ class PointFit:
 
 
 def fit_points(x, y, source, supported=-np.inf, projection=None):
-    """基线两端决定中心，整条波形的有效最高点决定上沿。"""
+    """基线两端决定中心，顶部平台的水平中线决定 5、6 区位置。"""
     from .waveform_detection import BaselineROI, WaveLayout
 
     if len(x) < 128 or not np.isfinite(x).all() or not np.isfinite(y).all():
@@ -197,17 +200,26 @@ def fit_points(x, y, source, supported=-np.inf, projection=None):
         if n < max(4, min(.20 * len(side), 32), .12 * len(side)):
             return None
     center = round(float(24 + (center_v - x0) * dx))
-    top = round(float(456 - (peak - y0) * dy)) - 1
+    peak_y = round(float(456 - (peak - y0) * dy)) - 1
+    band = crown_band(x, y, left, right, floor, plateau, peak)
+    # 稀疏窗无法可靠分列时先用全窗高分位估计平台，不能让孤立尖峰决定中线。
+    if band is None:
+        middle = plateau
+        half = min(MAX_CROWN_HALF * height, max(.045 * height, peak - plateau + .012 * height))
+    else:
+        middle, half = band
+    top = round(float(456 - (middle - y0) * dy))
     # 选择基线带的下沿，保持旧接口的 base + 4 安全间隔。
     low = y[np.abs(y-floor) <= .055*height]
     lower, upper = np.percentile(low, [.1, 98])
     base = round(float(456 - (lower - y0) * dy)) + 1
-    pad = max(5, round(.045 * (base - top)))
+    pad = max(5, int(np.ceil(half * dy)))
     bottom = min(base - 5, round(float(456 - (upper - y0) * dy)) - 3)
     inner = round(float(max(center_v-a, b-center_v) * dx)) + 8
     outer = min(center, 640-center, max(round(float(span * dx / 2)) + 12,
                                         inner + max(8, round(float(span * dx * .1)))))
-    if outer < 24 or top + pad + 9 > bottom:
+    pad = min(pad, top, bottom - top - 8)
+    if outer < 24 or pad < 4:
         return None
     inner = min(inner, outer - 8)
     cap = min(inner, max(8, round(float(np.percentile(abs(crown-center_v), 99) * dx)) + 6))
@@ -215,10 +227,10 @@ def fit_points(x, y, source, supported=-np.inf, projection=None):
     if start > 472:
         return None
     roi = BaselineROI(center - outer, start, 2 * outer, min(21, 480 - start))
-    layout = WaveLayout(640, 480, center, max(0, top - pad), top + pad + 1,
+    layout = WaveLayout(640, 480, center, top - pad, top + pad,
                         bottom, outer, inner, cap, roi)
     bounds = (x0, x1, y0, y1)
-    return PointFit(layout, top, base, None if bounds == nominal else bounds)
+    return PointFit(layout, top, base, peak_y, None if bounds == nominal else bounds)
 
 
 def preserve_guard(fit, saved, anchor, previous):
@@ -256,7 +268,15 @@ def preserve_guard(fit, saved, anchor, previous):
 def adjusted_layout(fit, saved, cfg):
     """有锚点时保留顶框的手调偏移，否则让顶框中线贴合实测顶端。"""
     ref_top = cfg.height_anchor[0] if cfg.height_anchor else (saved.top_y + saved.split_y) // 2
-    return saved.follow_top(fit.top - ref_top)
+    current = saved.follow_top(fit.top - ref_top)
+    if not cfg.height_anchor:
+        return current
+    # 保留手动偏移和原有高度。倾斜或尖角超出原范围时，上下同步扩展。
+    extra = (fit.layout.split_y - fit.layout.top_y - (current.split_y - current.top_y)) // 2
+    extra = min(extra, current.top_y, current.bottom_y - current.split_y - 8)
+    if extra <= 0:
+        return current
+    return replace(current, top_y=current.top_y - extra, split_y=current.split_y + extra)
 
 
 class PointTracker:
@@ -272,11 +292,11 @@ class PointTracker:
             return None, self.last
         current = adjusted_layout(fit, saved, cfg)
         if self.last is not None:
-            delta = current.top_y - self.last.top_y
+            # 只平滑中线位移。半高变化不应被当成整个顶部移动。
+            delta = round((current.top_y + current.split_y - self.last.top_y - self.last.split_y) / 2)
             if abs(delta) <= 2:
-                current = self.last
+                current = current.follow_top(-delta)
             elif delta > 0 and dt is not None and 0 < dt <= .5:
-                # 峰升高时立即包住最高点，降低时约 0.18 秒消除 63% 位移。
-                current = self.last.follow_top(max(1, round(-delta * expm1(-dt / .18))))
+                current = current.follow_top(max(1, round(-delta * expm1(-dt / .18))) - delta)
         self.last = current
         return (fit.top, fit.base), current

@@ -86,3 +86,68 @@ def test_tracking_has_no_feedback_into_detection_or_saved_calibration():
         assert 'tracking' in stream.seek(VideoSeekInput(session_id=fixed['session_id'], time_s=0))['display']
     finally:
         stream.close()
+
+
+def test_crown_centers_on_plateau_not_isolated_code_or_denser_half():
+    from zhuru_wave_backend.services.display_tracking import DisplayTracker
+
+    def measure(x, y):
+        tracker = DisplayTracker()
+        tracker.add(1, x, y, np.ones(len(x), dtype=bool), [x.min(), x.max(), y.min(), y.max()])
+        frame = {'begin': 0}
+        tracker.attach(frame)
+        return frame['tracking']
+
+    x = np.linspace(-2., 2., 960)
+    y = .5 + 4 * np.clip(3 - 2 * abs(x), 0, 1)
+    flat = measure(x, y)
+    assert flat['crown_center'] == 4.5
+    y[500] = 7.
+    single = measure(x, y)
+    assert single['top'] > 7
+    assert single['crown_half'] == flat['crown_half']
+    assert single['crown_center'] == flat['crown_center']
+    y[500] = 4.5
+    y[(x > 0) & (y == 4.5)] = 3.9
+    # 多出一段左侧平台，左右仍应等权。稀疏触发一样能在两半取样。
+    extra = (x < 0) & (x > -.5)
+    for step in (1, 4):
+        a = measure(np.r_[x, x[extra]][::step], np.r_[y, y[extra]][::step])
+        m, h = a['crown_center'], a['crown_half']
+        assert abs(m - 4.2) < .01
+        assert a['bottom'] < m - h < 3.9 < 4.5 < m + h
+
+
+def test_crown_expands_symmetrically_for_supported_shoulder_and_releases():
+    cap = hardware()
+    window = DisplayWindow(track=True)
+    first = emit(window, cap, 1., .5, 4)['tracking']
+    block = cap.previous.samples.copy()
+    block[2100:2105, 1] = 5.
+    cap.previous = SimpleNamespace(received=1.3, start=1625000, samples=block)
+    window.ingest(cap)
+    second = window.live(cap, 1.3)['tracking']
+    assert second['crown_center'] == first['crown_center'] == 4.5
+    assert second['crown_center'] + second['crown_half'] > 5.
+    third = emit(window, cap, 1.6, .5, 4)['tracking']
+    assert first['crown_half'] < third['crown_half'] < second['crown_half']
+
+
+def test_partial_crown_holds_previous_center_until_both_halves_return():
+    from zhuru_wave_backend.services.display_tracking import DisplayTracker
+
+    tracker = DisplayTracker()
+    x = np.linspace(-2., 2., 960)
+    for i, level in enumerate([4., 6., 5.]):
+        y = .5 + level * np.clip(3 - 2 * abs(x), 0, 1)
+        valid = np.ones(len(x), dtype=bool)
+        if i == 1:
+            valid[(x > 0) & (y > 1.)] = False
+        tracker.add(i + 1, x, y, valid, [x.min(), x.max(), y.min(), y.max()])
+        tracker.expire(i)
+        frame = {'begin': i}
+        tracker.attach(frame)
+        edges = frame['tracking']
+        assert edges['crown_center'] == (4.5 if i < 2 else 5.5)
+        if i == 1:
+            assert edges['top'] > 6.5

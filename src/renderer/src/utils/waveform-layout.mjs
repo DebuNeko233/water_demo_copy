@@ -84,14 +84,18 @@ export function projectedRectangles(layout, display, view, detailed=false) {
     return {id:box.id,x:box.x*sx+tx,y,width:box.width*sx,height}
   })
   if (!detailed) return projected
-  // 上下两排共用同一个投影分界，跟随显示窗时仍保留标定比例。
+  // 详细模式围绕顶部平台中线对称展开，旧录像缺少中线时沿用标定比例。
   const [body,baseline]=projected
-  const band=body.height*(layout.split_y-layout.top_y)/(layout.bottom_y-layout.top_y)
+  const centered=follow && Number.isFinite(a.crown_center) && Number.isFinite(a.crown_half)
+    && a.crown_half>0 && a.crown_center-a.crown_half>a.bottom
+  const upper=centered?py(a.crown_center+a.crown_half):body.y
+  const split=centered?py(a.crown_center-a.crown_half)
+    :body.y+body.height*(layout.split_y-layout.top_y)/(layout.bottom_y-layout.top_y)
   return regions.map(box=>{
     if (box.id===7) return {...baseline,id:7}
     const top=box.id>=5
     return {id:box.id,x:box.x*sx+tx,width:box.width*sx,
-      y:top?body.y:body.y+band,height:top?band:body.height-band}
+      y:top?upper:split,height:top?split-upper:body.y+body.height-split}
   })
 }
 
