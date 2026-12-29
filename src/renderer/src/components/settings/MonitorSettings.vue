@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import type { VideoSourceSettings, RecordingInfo, SourceGroup, SourceProfiles } from '../../services/video-source'
 import type { WaveProfile } from '../../services/waveform-video'
 import { sourceProblem, sourceForSave, detectorProblem, sourceGroup, switchSourceDraft } from './validation'
+import DisplayModeSwitch from '../DisplayModeSwitch.vue'
 import SplineControls from '../SplineControls.vue'
 import DisplayControls from './DisplayControls.vue'
 import StorageSettings from './StorageSettings.vue'
@@ -28,6 +29,7 @@ const emit = defineEmits<{
   clear: []
   sourceSave: [source:VideoSourceSettings]
   detectorSave: []
+  modeChange: [detailed:boolean]
   archive: [action:'import'|'export']
 }>()
 const pages = {
@@ -131,6 +133,7 @@ onBeforeUnmount(()=>dialog.value?.close())
           <div v-show="page==='source'" class="stack"><slot name="source" :choose-source="chooseSource" :initial-source="initialSource"/></div>
           <div v-show="page==='detector'" class="stack"><slot name="detector" :advanced="advanced"/></div>
           <section v-if="page==='display'">
+            <DisplayModeSwitch @change="emit('modeChange',$event)"/>
             <h3>SCAN / BEAM</h3>
             <SplineControls/>
             <slot name="display"/>

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { MONITOR_TITLE } from '../../shared/monitor-title'
 import { detailedMode, changeDisplayMode } from './services/display-mode'
-import DisplayModeSwitch from './components/DisplayModeSwitch.vue'
 import { alarmRegions, regionFeatures, monitorScores, scoreLabels, rawHitLabel, isSideCheck, sideLabel } from './utils/region-features'
 import { pendingVerdict, verdictLabel, WAITING_VERDICT } from './utils/verdict-label'
 import WaveAlarmDialog from './components/WaveAlarmDialog.vue'
@@ -40,7 +39,7 @@ const operationsOpen=ref(false)
 const algorithms=ref<Algorithm[]>([])
 const isAdmin=computed(()=>user.value?.role==='developer')
 function setMode(value:boolean){
-  if (token.value && isAdmin.value) changeDisplayMode(user.value,value)
+  if (modal.value==='settings' && token.value && isAdmin.value) changeDisplayMode(user.value,value)
 }
 const canDetect=computed(()=>!!token.value && !!user.value)
 const canReview=computed(()=>user.value?.role==='supervisor'||isAdmin.value)
@@ -856,10 +855,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
     </header>
     <main ref="workspace" class="workspace" :class="{'wave-resizing':resizingPanels}" :style="{gridTemplateColumns:panelColumns}">
       <section class="panel video-panel">
-        <div class="panel-heading"><div class="monitor-heading">
-          <span class="panel-title">检测画面</span>
-          <DisplayModeSwitch v-if="isAdmin" @change="setMode"/>
-        </div><div class="heading-actions">
+        <div class="panel-heading"><span class="panel-title">检测画面</span><div class="heading-actions">
           <button v-if="canDetect && rawTracking" class="btn btn-muted" :disabled="busy||aligning||!hasSession||!renderedFrame||frozen||offline" @click="alignCurrent">对框</button>
           <button v-if="isAdmin" class="btn btn-muted" :disabled="busy" @click="openCalibration">区域标定</button>
           <RecordingTools v-if="isAdmin" :token="token" :session="hasSession?d.currentSession():null" :live="isWaveLive" :detecting="isDetecting"
@@ -1055,9 +1051,8 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
       :preview-error="previewError" :preset="usingDefaults" :token="token"
       :live-session="isWaveLive&&hasSession" :message="message" :busy="busy"
       @close="closeModal()" @clear="message=''" @source-save="applySource" @detector-save="applyDetector"
-      @archive="archive">
+      @archive="archive" @mode-change="setMode">
       <template #display>
-        <DisplayModeSwitch @change="setMode"/>
         <div v-if="renderedFrame" ref="settingsStage" class="fit-preview"/>
       </template>
       <template #source="{chooseSource, initialSource}">
@@ -1089,10 +1084,8 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
 .wave-panel-splitter:focus-visible{outline:1px solid #56caff;outline-offset:-2px;border-radius:4px}
 .wave-resizing,.wave-resizing *{cursor:col-resize!important;user-select:none!important}
 .video-panel{container-type:inline-size}
-.monitor-heading{display:flex;align-items:center;gap:14px;white-space:nowrap}
 @container (max-width:760px){
   .video-panel .panel-heading{height:auto;flex-wrap:wrap;gap:6px;padding-block:6px}
-  .monitor-heading{gap:8px}
 }
 .region-grid .wave-metric{padding:6px 8px;gap:3px}
 .region-grid .wave-metric b{font-size:clamp(16px,4.6cqw,25px)}

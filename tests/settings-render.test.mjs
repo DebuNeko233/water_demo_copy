@@ -195,7 +195,7 @@ test('开发者切换全机显示模式，各岗位共用显示，诊断明细�
       if (role) assert.doesNotMatch(html, /status-description/)
       if (role === 'developer' && detailed) assert.match(html, /仅判断侧边/)
       else if (role) assert.doesNotMatch(html, /仅判断侧边/)
-      assert.equal(html.includes('详细模式'),role==='developer')
+      assert.doesNotMatch(html,/简易模式|详细模式|检测显示模式/)
       assert.equal(html.includes('区域7'),detailed)
       if(role!=='developer'){
         changeDisplayMode(role?{role}:undefined,!detailed)
@@ -361,7 +361,8 @@ test('display settings keep the live preview and offer four bounded framing slid
     return state
   }},{source:defaults,sourceLabel:'SCAN/BEAM',profile:{settings:{}},file:null,info:null,previewError:'',
     preset:false,token:'test',liveSession:true,message:'',busy:false},{display:()=>h('canvas')}))
-  assert.match(html,/分段平滑拟合.*<canvas.*显示调整.*恢复默认/s)
+  assert.equal((html.match(/aria-label="检测显示模式"/g)??[]).length,1)
+  assert.match(html,/简易模式.*详细模式.*分段平滑拟合.*<canvas.*显示调整.*恢复默认/s)
   assert.doesNotMatch(html,/尚未保存|保存将关闭当前采集会话/)
   const sliders=html.match(/<input[^>]*type="range"[^>]*>/g)
   assert.equal(sliders.length,4)
