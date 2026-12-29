@@ -182,9 +182,9 @@ Vue 组件
 
 主监控的打开、跳转和下一帧响应在 XY 显示包中增加可选布尔字段 `display.protect_crossings`。例如 `"protect_crossings": true` 表示该包覆盖的结果中有 NG 或内部交叉命中，画布应保留完整实测轨迹。观察模式也生效。批量回放和实时队列在发送前合并保护标记，发送后清除。缺省时按显示点检查交叉，旧客户端可以忽略此字段。接口路径、权限和检测结果结构不变。
 
-原始主判定开启跟踪时，XY 包的可选字段 `display.tracking` 保存当前显示窗的纵向边界。`top`、`bottom` 是主体框上下沿，`baseline`、`baseline_bottom` 是下框上下沿，单位均为 BEAM 电压，数值依次递减。前端按当前画布视野直接投影，横向位置和宽度仍取标定布局。为容纳框号，下框显示高度最小为画布高度的 4%，只向下延伸。固定标定、无有效定位或旧包没有这些值时，沿用布局投影。此字段随显示关键帧一起保留，独立于检测端的 `active_layout`、`tracked_bounds` 和原始判定。
+原始主判定开启跟踪时，XY 包的可选字段 `display.tracking` 保存当前显示窗的纵向边界。`top`、`bottom` 是主体框上下沿，`baseline`、`baseline_bottom` 是下框上下沿，单位均为 BEAM 电压，数值依次递减。前端按当前画布视野直接投影，主体和基线的横向位置及宽度仍取标定布局。为容纳框号，下框显示高度最小为画布高度的 4%，只向下延伸。固定标定、无有效定位或旧包没有这些值时，沿用布局投影。此字段随显示关键帧一起保留，独立于检测端的 `active_layout`、`tracked_bounds` 和原始判定。
 
-详细模式使用可选的 `display.tracking.crown_center` 和 `crown_half`，两者均为 BEAM 电压。区域 5、6 上下沿分别是中线加、减半高。下沿投影后直接作为区域 1–4 的上沿。旧数据缺字段或半高无效时按标定比例分割主体框。新自动标定的 `height_anchor[0]` 是平台中线在标定图中的行号。固定标定不依赖这些跟踪字段。
+详细模式使用可选的 `display.tracking.crown_center` 和 `crown_half`，两者均为 BEAM 电压。区域 5、6 上下沿分别是中线加、减半高。下沿投影后直接作为区域 1–4 的上沿。可选的 `crown_left` 和 `crown_right` 为两肩外侧的 SCAN 电压。两者有效且有序时，以标定中心为轴，按较远一肩等宽扩展顶框，范围不超过主体外边界。缺少这两个值时沿用布局半宽。旧数据缺字段或半高无效时按标定比例分割主体框。新自动标定的 `height_anchor[0]` 是平台中线在标定图中的行号。固定标定不依赖这些跟踪字段。
 
 主监控 XY 包提供 `display.viewport`，其中 `auto` 固定为 false，旧来源设置 `auto_expand` 仍可读取，`span` 与 begin、end 同单位。各批次 `ranges` 的每行依次为 SCAN 和 BEAM 的最小值、最大值，用于区分基线的四个同序稳定边界，以及有效样点数。1 至 7 个有效点的稀疏批次直接复用完整边界。客户端在绘图前用完整极值容纳当前窗口，包括门控后超出初始范围的点。客户端忽略旧包的自动取景开关，只有主监控的手动按钮能按目标比例收紧视野。
 
@@ -214,7 +214,7 @@ V5 默认由 `settings.raw_check.mode = "decide"` 决定总状态和异常事件
 
 - POST `/api/video/snapshot` 首次只需传 `admin_token` 和 `time_s`。刷新可带上次快照的 `previous_bounds`，例如 `[-3,3,-0.2,2.2]`，顺序为 SCAN 最小值、最大值和 BEAM 最小值、最大值。响应中的 `original_bounds` 对应保存的布局，`display.bounds` 对应该次快照及自动标定建议。两者不一致时编辑器按电压位置换算已有布局。保存时将扩展后的范围随布局写入 `profile.calibration_bounds`，缺省或 null 时沿用来源的初始范围。每轴必须为递增的有限数值对，端点在 ±1000000 内。
 - POST `/api/video/snapshot` 返回 `auto_calibration`。原始波形主判定直接从同步电压点生成 `layout`、`height_anchor`，定位失败时建议为 null。`tracked_layout` 是顶框与侧框高度联动的当帧布局，仅用于显示。标定编辑使用已保存布局或显式请求的完整建议。读取不会修改配置。
-- POST `/api/waveform/profile/save` 保留高度和中心锚点，并以 `settings.width_anchor` 记录外框、主体、顶部的原始半宽。为兼容历史配置保留这些字段，运行时保持标定的中心和宽度。原始主判定下 `settings.track_points` 缺省为 true，无锚点时让顶框中线对准顶端。重置为固定框并保存会关闭跟踪。旧七区主判定由 `height_anchor` 启用顶框跟随。
+- POST `/api/waveform/profile/save` 保留高度和中心锚点，并以 `settings.width_anchor` 记录外框、主体、顶部的原始半宽。为兼容历史配置保留这些字段，运行时保持标定的中心和区域 1–4 的宽度，自动跟踪可向外扩展顶框以覆盖两肩。原始主判定下 `settings.track_points` 缺省为 true，无锚点时让顶框中线对准顶端。重置为固定框并保存会关闭跟踪。旧七区主判定由 `height_anchor` 启用顶框跟随。
 - 预览和检测返回 `active_layout`，区域 5、6 的纵向范围是 `[top_y, split_y)`，区域 1–4 的纵向范围是 `[split_y, bottom_y)`。两者共用分界线，分界行只计入区域 1–4。旧结果中的 `side_top_y` 不再使用。旧字段 `active_rows` 和 `active_center_x` 继续保留。`tracked_bounds` 表示测得的顶端与基线行。仅基线或定位失败时可沿用上次布局，此时测量值为 null。两种模式均固定区域 7，原始算法的基线判据独立于跟踪结果。
 - 数据来源设置的 `ttlb_channel` 为空字符串时关闭门控。原生 ZWRAW 可选 X1、Y1、X2、Y2，映射物理 CH1–CH4，必须存在且与 SCAN、BEAM 不同，低于 0.2 V 有效。更换门控通道会使旧参考失效。
 

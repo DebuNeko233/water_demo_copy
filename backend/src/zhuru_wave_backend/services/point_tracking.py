@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from .crown_band import MAX_CROWN_HALF, crown_band
+from .crown_band import MAX_CROWN_HALF, crown_band, shoulder_bounds
 
 if TYPE_CHECKING:
     from .waveform_detection import WaveLayout
@@ -208,6 +208,9 @@ def fit_points(x, y, source, supported=-np.inf, projection=None):
         half = min(MAX_CROWN_HALF * height, max(.045 * height, peak - plateau + .012 * height))
     else:
         middle, half = band
+    shoulders = shoulder_bounds(x, y, left, right, floor, middle)
+    if shoulders:
+        half = min(MAX_CROWN_HALF * (middle - floor), max(half, middle - shoulders[2]))
     top = round(float(456 - (middle - y0) * dy))
     # 选择基线带的下沿，保持旧接口的 base + 4 安全间隔。
     low = y[np.abs(y-floor) <= .055*height]
@@ -223,6 +226,9 @@ def fit_points(x, y, source, supported=-np.inf, projection=None):
         return None
     inner = min(inner, outer - 8)
     cap = min(inner, max(8, round(float(np.percentile(abs(crown-center_v), 99) * dx)) + 6))
+    if shoulders:
+        radius = max(center_v - shoulders[0], shoulders[1] - center_v)
+        cap = min(outer, max(cap, int(np.ceil(radius * dx))))
     start = base + 4
     if start > 472:
         return None
@@ -271,6 +277,9 @@ def adjusted_layout(fit, saved, cfg):
     current = saved.follow_top(fit.top - ref_top)
     if not cfg.height_anchor:
         return current
+    # 只扩展顶框，不重新学习基线中心和侧边的参考宽度。
+    width = min(saved.outer_half_width, max(saved.top_half_width, fit.layout.top_half_width))
+    current = replace(current, top_half_width=width)
     # 保留手动偏移和原有高度。倾斜或尖角超出原范围时，上下同步扩展。
     extra = (fit.layout.split_y - fit.layout.top_y - (current.split_y - current.top_y)) // 2
     extra = min(extra, current.top_y, current.bottom_y - current.split_y - 8)

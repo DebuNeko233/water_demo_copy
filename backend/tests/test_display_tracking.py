@@ -151,3 +151,31 @@ def test_partial_crown_holds_previous_center_until_both_halves_return():
         assert edges['crown_center'] == (4.5 if i < 2 else 5.5)
         if i == 1:
             assert edges['top'] > 6.5
+
+
+def test_both_shoulders_expand_below_lower_turn_without_moving_platform_or_baseline():
+    from zhuru_wave_backend.services.display_tracking import DisplayTracker
+    from zhuru_wave_backend.services.point_tracking import fit_points
+
+    x = np.linspace(-2.5, 2.5, 8192)
+    src = VideoSourceSettings(kind='demo')
+    for sign in (-1, 1):
+        # 一侧肩部向外伸、向下倾斜，另一侧保持平直。两个方向的低肩都要入框。
+        distance = x * sign
+        y = np.interp(distance, [-2.5, -1.45, -1., .65, 1.36, 1.82, 2.5],
+                      [.2, .2, 1.8, 1.8, 1.52, .2, .2])
+        tracker = DisplayTracker()
+        tracker.add(1, x, y, np.ones(len(x), dtype=bool), [x.min(), x.max(), y.min(), y.max()])
+        display = {'begin': 0}
+        tracker.attach(display)
+        a = display['tracking']
+        assert abs(a['crown_center'] - 1.8) < .01
+        assert a['crown_center'] - a['crown_half'] < 1.52
+        fit = fit_points(x, y, src)
+        layout = fit.layout
+        for vx, vy in ((sign * 1.36, 1.52), (-sign, 1.8)):
+            assert a['crown_left'] < vx < a['crown_right']
+            assert abs(vx * 592 / 6) < layout.top_half_width
+            assert layout.top_y < 456 - (vy + .2) * 432 / 2.4 < layout.split_y
+        assert layout.center_x == layout.baseline.x + layout.baseline.width / 2 == 320
+        assert layout.top_y + layout.split_y == 2 * fit.top

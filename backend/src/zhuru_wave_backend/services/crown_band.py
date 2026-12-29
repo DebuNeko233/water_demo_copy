@@ -28,3 +28,41 @@ def crown_band(x, y, left, right, base, plateau, peak):
     spread = float(np.percentile(np.abs(np.array(halves[0] + halves[1]) - center), 90))
     half = max(.045 * span, spread + .025 * span, float(peak) - center + .012 * span)
     return center, min(half, MAX_CROWN_HALF * span)
+
+
+def shoulder_bounds(x, y, left, right, base, center):
+    """在半高外轮廓到平台之间找两肩。返回 SCAN 两端和较低肩部的 BEAM 下界。"""
+    axis = (left + right) / 2
+    span = right - left
+    height = center - base
+    if span <= 0 or height <= 0:
+        return None
+    level = (y - base) / height
+    sides = (level >= .45) & (level <= .60)
+    ends = []
+    bottom = center
+    for sign in (-1, 1):
+        distance = sign * (x - axis)
+        # 半高处外轮廓给出本侧宽度，内弧和单个远点不应改变肩部位置。
+        flank = distance[sides & (distance > 0) & (distance <= span / 2)]
+        if flank.size < 8:
+            return None
+        radius = float(np.percentile(flank, 96))
+        if radius < .12 * span:
+            return None
+        # 平台向陡边过渡时，较低一肩也必须在顶框内。用上包络排除内部低矮曲线。
+        turn = y[(distance >= .76 * radius) & (distance <= .84 * radius)]
+        if turn.size < 6:
+            return None
+        shoulder = float(np.percentile(turn, 94))
+        if shoulder < base + .60 * height:
+            return None
+        bottom = min(bottom, shoulder - .05 * height)
+        # 额外覆盖近乎垂直的方肩。高点必须有多个样点支持。
+        high = distance[(level >= .75) & (distance > 0) & (distance <= span / 2)]
+        if high.size < 6:
+            return None
+        supported = min(float(np.percentile(high, 99)), float(np.partition(high, -3)[-3]))
+        edge = max(.92 * radius, supported)
+        ends.append(float(axis + sign * min(span / 2, edge + .025 * span)))
+    return ends[0], ends[1], float(bottom)

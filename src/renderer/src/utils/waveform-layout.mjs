@@ -61,7 +61,7 @@ export function regionRectangles(l) {
   return items
 }
 
-// 显示框只读检测几何。横向沿用标定，纵向直接将当前显示窗的电压映射到画布。
+// 显示框只读检测几何。基线中心沿用标定，显示窗的电压直接映射到画布。
 export function projectedRectangles(layout, display, view, detailed=false) {
   const boxes=displayRectangles(layout)
   const regions=detailed ? regionRectangles(layout) : boxes
@@ -91,11 +91,18 @@ export function projectedRectangles(layout, display, view, detailed=false) {
   const upper=centered?py(a.crown_center+a.crown_half):body.y
   const split=centered?py(a.crown_center-a.crown_half)
     :body.y+body.height*(layout.split_y-layout.top_y)/(layout.bottom_y-layout.top_y)
+  // 取离基线中心较远的肩部，左右等宽向外展开，不改变 1–4 的横向边界。
+  const axis=body.x+body.width/2
+  const px=v=>layout.width*(.0375+.925*(v-x0)/(x1-x0))
+  let radius=layout.top_half_width*sx
+  if(centered && Number.isFinite(a.crown_left) && Number.isFinite(a.crown_right)
+      && a.crown_left<a.crown_right){
+    radius=Math.min(body.width/2,Math.max(radius,axis-px(a.crown_left),px(a.crown_right)-axis))
+  }
   return regions.map(box=>{
     if (box.id===7) return {...baseline,id:7}
-    const top=box.id>=5
-    return {id:box.id,x:box.x*sx+tx,width:box.width*sx,
-      y:top?upper:split,height:top?split-upper:body.y+body.height-split}
+    if (box.id>=5) return {id:box.id,x:box.id===5?axis-radius:axis,width:radius,y:upper,height:split-upper}
+    return {id:box.id,x:box.x*sx+tx,width:box.width*sx,y:split,height:body.y+body.height-split}
   })
 }
 

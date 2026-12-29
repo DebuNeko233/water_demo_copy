@@ -3,7 +3,7 @@ from collections import deque
 
 import numpy as np
 
-from .crown_band import MAX_CROWN_HALF, crown_band
+from .crown_band import MAX_CROWN_HALF, crown_band, shoulder_bounds
 
 
 def _follow(previous, target, height):
@@ -78,6 +78,15 @@ class DisplayTracker:
         band = crown_band(x, y, left, right, center, plateau, supported)
         if band:
             mid, half = band
+            shoulders = shoulder_bounds(x, y, left, right, center, mid)
+            if shoulders:
+                lo, hi, lower = shoulders
+                half = min(MAX_CROWN_HALF * (mid - center), max(half, mid - lower))
+                # 两肩向外移动时立即包住，回缩减速，避免框宽逐帧跳动。
+                if self.last and 'crown_left' in self.last:
+                    lo = min(lo, .5 * (self.last['crown_left'] + lo))
+                    hi = max(hi, .5 * (self.last['crown_right'] + hi))
+                edges.update(crown_left=lo, crown_right=hi)
             if self.last and 'crown_center' in self.last:
                 # 中线小幅防抖，扩张立即生效，收缩逐帧释放。简易框仍独立追峰。
                 stable = _follow(self.last['crown_center'], mid, mid - center)
@@ -90,4 +99,7 @@ class DisplayTracker:
             mid, half = self.last['crown_center'], self.last['crown_half']
             if mid - half > bottom:
                 edges.update(crown_center=mid, crown_half=half)
+        if ('crown_center' in edges and 'crown_left' not in edges
+                and self.last and 'crown_left' in self.last):
+            edges.update(crown_left=self.last['crown_left'], crown_right=self.last['crown_right'])
         return edges

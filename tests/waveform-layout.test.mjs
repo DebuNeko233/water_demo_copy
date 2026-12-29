@@ -228,3 +228,24 @@ test('详细顶框以平台中线向上下等距扩展，顶部与侧边共用�
     }
   }
 })
+
+test('肩部伸出时两顶框等宽扩展，视野平移缩放后仍对齐基线中心',()=>{
+  const layout={...defaultLayout(640,480),top_half_width:80,projection:[-3,3,-1,7]}
+  const tracking={top:6,bottom:1,baseline:.5,baseline_bottom:0,crown_center:4.5,crown_half:.7}
+  const original={format:'xy-f32le-link-v1',bounds:[-2,2,0,6],tracking}
+  for(const view of [[-3,3,-1,7],[-5,3,-2,10]]){
+    const prev=projectedRectangles(layout,original,view,true)
+    for(const [left,right] of [[-1.9,1.2],[-1,1.85]]){
+      const frame={...original,tracking:{...tracking,crown_left:left,crown_right:right}}
+      const boxes=projectedRectangles(layout,frame,view,true)
+      const [, , , ,a,b]=boxes
+      const x=v=>640*(.0375+.925*(v-view[0])/(view[1]-view[0]))
+      assert.ok(a.x<=x(left)+1e-6 && b.x+b.width>=x(right)-1e-6)
+      assert.ok(Math.abs(a.x+a.width-x(0))<1e-6 && Math.abs(b.x-x(0))<1e-6)
+      assert.equal(a.width,b.width)
+      assert.deepEqual(boxes.slice(0,4),prev.slice(0,4))
+      assert.deepEqual(boxes[6],prev[6])
+      assert.deepEqual(projectedRectangles(layout,frame,view),projectedRectangles(layout,original,view))
+    }
+  }
+})
