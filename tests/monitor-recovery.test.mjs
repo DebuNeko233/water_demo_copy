@@ -215,7 +215,7 @@ test('a pending recovery cannot resume a replaced session', async t => {
   assert.equal(page.isDetecting.value,false)
 })
 
-test('生产账号报警期间持续读帧，已读不停止检测或录制', async t => {
+test('生产账号报警期间持续读帧，已读和暂停提醒不停止检测或录制', async t => {
   const {page,env} = await monitor(t,'operator')
   await page.runDetection()
   env.recording='recording'
@@ -231,6 +231,15 @@ test('生产账号报警期间持续读帧，已读不停止检测或录制', as
   page.d.acknowledgeAlarm()
   await waitUntil(()=>env.reads>before+4)
   assert.equal(env.alarmRequests,1)
+  assert.equal(page.alarm.value,undefined)
+  env.alarm=2
+  await waitUntil(()=>page.alarm.value?.id===2)
+  page.d.snoozeAlarms()
+  const atSnooze=env.reads
+  env.alarm=3
+  await waitUntil(()=>env.reads>atSnooze+2)
+  assert.equal(page.state.value,'波形异常')
+  assert.equal(env.alarmRequests,2)
   assert.equal(page.alarm.value,undefined)
   assert.equal(page.isDetecting.value,true)
   assert.equal(page.isPlaying.value,true)

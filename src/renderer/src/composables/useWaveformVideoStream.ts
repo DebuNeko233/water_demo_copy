@@ -366,6 +366,7 @@ export function useWaveformVideoStream(developerToken:()=>string|undefined=()=>u
   onBeforeUnmount(invalidate)
   return {
     alarm: alarms.alarm, pendingAlarms: alarms.pending, selectAlarm: alarms.select, acknowledgeAlarm: alarms.acknowledge,
+    snoozeAlarms: alarms.snooze,
     currentSession: () => sessionId, status, result, lastConfirmed, acquisition, error, openIssue, records, frameGeometry, renderedFrame, sourceFrameRate,
     currentTime, duration, isLive, sourceKind, videoWidth, videoHeight,
     actualFrameRate, isPlaying, hasSession, isDetecting, retryDetection,

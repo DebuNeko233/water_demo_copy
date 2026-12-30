@@ -8,12 +8,14 @@ export function useWaveAlarm() {
   const selected = ref(0)
   const alarm = computed(() => pending.value.find(item => item.id === selected.value) ?? pending.value[0])
   let session = '', latest = 0, fetched = 0, read = 0, generation = 0
+  let snoozedUntil = 0
   const readAhead = new Map<number, number>()
   let loading = false, waitingForSlot = false
   let retry: ReturnType<typeof setTimeout> | undefined
 
   function clear(keepRead = false) {
     generation++
+    snoozedUntil = 0
     clearTimeout(retry)
     retry = undefined
     loading = waitingForSlot = false
@@ -71,7 +73,21 @@ export function useWaveAlarm() {
     if (session !== sid) clear()
     session = sid
     latest = Math.max(latest, id)
+    if (Date.now() < snoozedUntil) {
+      // 只跳过弹窗，不取图，到期后也不补弹这段时间的提醒。
+      read = fetched = Math.max(fetched, latest)
+      return
+    }
     void load()
+  }
+
+  function snooze() {
+    if (!alarm.value) return
+    // 包括所有标签、正在取图和等待空位的提醒。保留当前会话的读取位置。
+    read = Math.max(fetched, latest)
+    readAhead.clear()
+    clear(true)
+    snoozedUntil = Date.now() + 60_000
   }
 
   function select(id:number) {
@@ -94,5 +110,5 @@ export function useWaveAlarm() {
     void load()
   }
 
-  return { alarm, pending, select, notify, clear, acknowledge }
+  return { alarm, pending, select, notify, clear, acknowledge, snooze }
 }

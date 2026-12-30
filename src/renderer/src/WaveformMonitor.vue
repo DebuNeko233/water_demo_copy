@@ -1012,7 +1012,7 @@ onBeforeUnmount(()=>{offSession?.();workspaceObserver?.disconnect();off?.();wind
       </div>
     </footer>
     <WaveAlarmDialog v-if="token && alarm" :alarm="alarm" :pending="pendingAlarms" :detailed="detailedMode"
-                     @select="d.selectAlarm" @read="d.acknowledgeAlarm"/>
+                     @select="d.selectAlarm" @read="d.acknowledgeAlarm" @snooze="d.snoozeAlarms"/>
     <IncidentHistory v-if="incidentsOpen && canReview" :key="token" :token="token" :live-state="state" :detailed="detailedMode"
                      @viewed="markViewed" @close="incidentsOpen=false"/>
     <OperationHistory v-if="operationsOpen&&canReview" :token="token" @close="operationsOpen=false"/>

@@ -5,7 +5,7 @@ import { regionLabel } from '../utils/incident-replay'
 import WaveScope from './WaveScope.vue'
 
 const props = defineProps<{alarm: WaveAlarm; pending: WaveAlarm[]; detailed:boolean}>()
-const emit = defineEmits<{read: []; select: [id:number]}>()
+const emit = defineEmits<{read: []; snooze: []; select: [id:number]}>()
 const dialog = ref<HTMLDialogElement>()
 function timestamp(alarm: WaveAlarm) {
   if (alarm.clock) return alarm.clock
@@ -59,7 +59,10 @@ onBeforeUnmount(() => dialog.value?.close())
         <p v-else-if="detailed">报警时无可显示的波形</p>
       </section>
     </div>
-    <footer><button class="btn btn-primary" autofocus @click="emit('read')">已读</button></footer>
+    <footer>
+      <button type="button" class="btn btn-muted" @click="emit('snooze')">1分钟内不再提醒</button>
+      <button type="button" class="btn btn-primary" autofocus @click="emit('read')">已读</button>
+    </footer>
   </dialog>
 </template>
 
@@ -99,6 +102,7 @@ strong.multiple{font-size:20px}
 .stamp,p{font-size:14px;color:#aac5db;margin:6px 0 14px}
 time{margin-left:10px;font-variant-numeric:tabular-nums}
 .alarm-wave{width:100%;aspect-ratio:1.84;border:1px solid #2e4d62;border-radius:6px;overflow:hidden;background:#071721}
-footer{padding:14px 0 17px;justify-content:flex-end}
-footer button{font-size:15px;width:112px}
+footer{padding:14px 0 17px;justify-content:flex-end;flex-wrap:wrap}
+footer button{font-size:15px}
+footer .btn-primary{width:112px}
 </style>
