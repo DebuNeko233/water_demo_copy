@@ -32,6 +32,7 @@ export interface RecordingItem {
 export interface Playback {
   recorded_scale:boolean
   window_s:number
+  display_window_ms:number
   handle: string
   frames: number
   rate: number
@@ -47,6 +48,7 @@ export interface Playback {
   complete: boolean|null
 }
 export interface ScopeFrame {
+  cursor?: string
   start: number
   count: number
   display: ScopeDisplay

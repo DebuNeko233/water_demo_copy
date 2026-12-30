@@ -4,7 +4,7 @@ import math
 import os
 import re
 from collections import OrderedDict
-from contextlib import closing, ExitStack
+from contextlib import closing, contextmanager, ExitStack
 from pathlib import Path
 from threading import BoundedSemaphore, Lock
 from uuid import uuid4
@@ -19,6 +19,8 @@ from .display_sampling import legacy_stride
 from .recording_writer import check_space
 from .wave_storage import output_folder
 from .video_source import VideoSourceSettings
+from .scope_data import DisplayWindow
+from .waveform_pipeline import WaveformPipeline
 
 
 def _display_bounds(meta, info):
@@ -41,6 +43,7 @@ class PlaybackLibrary:
         self.lock = Lock()
         self.slots = BoundedSemaphore(2)
         self.opened = OrderedDict()
+        self._monitor = None
 
     def libraries(self):
         return tuple(self.storage.recordings()) if self.storage else (self.folder(),)
@@ -105,6 +108,7 @@ class PlaybackLibrary:
 
     def close(self):
         with self.lock:
+            self._monitor = None
             while self.opened:
                 self.opened.popitem()[1][-1].close()
 
@@ -169,7 +173,11 @@ class PlaybackLibrary:
                         raise ValueError('来源索引无效')
             bounds = _display_bounds(rec.metadata, info)
             seconds = rec.metadata.get('raw_window_s', .5)
+            display_ms = rec.metadata.get('display_window_ms')
+            if type(display_ms) is not int or not 20 <= display_ms <= 2000:
+                display_ms = round(seconds * 1000) if demo and type(seconds) in (float, int) and .02 <= seconds <= 2 else 250
             result = {
+                'display_window_ms': display_ms,
                 'recorded_scale': bounds is not None,
                 'window_s': seconds if type(seconds) in (float, int) and .02 <= seconds <= 2 else .5,
                 'handle': uuid4().hex,
@@ -209,15 +217,20 @@ class PlaybackLibrary:
                 return bounds
             return None
 
-    def read(self, handle, start, count, *, xy=False):
-        with self.lock:
-            if handle not in self.opened:
-                raise ValueError('请重新打开录制')
-            file, source, manifest, stamp, indexed, _, _ = self.opened[handle]
-            # 持锁到内存映射释放，避免同一时刻淘汰临时目录。
-            return self._read(file, source, manifest, stamp, indexed, start, count, xy)
-
-    def _read(self, file, source, manifest, stamp, indexed, start, count, xy):
+    @contextmanager
+    def _recording(self, handle, axes=None):
+        # 调用方持锁到内存映射释放，避免同时淘汰临时目录。
+        if handle not in self.opened:
+            raise ValueError('请重新打开录制')
+        file, source, manifest, stamp, indexed, bounds, _ = self.opened[handle]
+        if axes:
+            x, y, ttl = axes
+            if not source:
+                raise ValueError('检测画面需要两个通道')
+            settings = dict(scan_channel=x, beam_channel=y, ttlb_channel=ttl)
+            if bounds and (x, y) == (source.scan_channel, source.beam_channel):
+                settings.update(zip(('scan_min', 'scan_max', 'beam_min', 'beam_max'), bounds))
+            source = VideoSourceSettings(kind='csv', **settings)
         path = manifest or file
         if (
             path.is_symlink()
@@ -229,6 +242,34 @@ class PlaybackLibrary:
         with closing(RecordingSession(file, source, manifest=manifest, external=True)) as rec:
             if indexed and rec.index is None:
                 raise ValueError('触发索引已丢失')
+            yield rec, source
+
+    def monitor(self, req):
+        axes = (req.x, req.y, req.ttl)
+        with self.lock, self._recording(req.handle, axes) as (rec, source):
+            if not 0 <= req.start < rec.frames or not 1 <= req.count <= max(1, round(2 * rec.rate)):
+                raise ValueError('回放区间无效')
+            end = min(req.start + req.count, rec.frames)
+            key = (req.handle, axes, req.count)
+            # 仅保留最近一个独立回放窗。客户端确认接收上一帧后才能续传增量。
+            prior, self._monitor = self._monitor, None
+            if prior and prior[0] == (key, req.cursor) and prior[1] < req.start:
+                window = prior[2]
+            else:
+                window = DisplayWindow(track=True)
+            pipe = WaveformPipeline(source, rec.frames / rec.rate, recording=rec, hi=rec.frames)
+            display = window.recorded(pipe, source, req.start, end, req.count)
+            display['unit'] = 'a.u.' if rec.metadata.get('source') == 'live_demo' else 'V'
+            cursor = uuid4().hex
+            self._monitor = ((key, cursor), req.start, window)
+            first, stop = rec.start_index + req.start, rec.start_index + end
+            triggers = rec.triggers(first, stop)
+            return dict(display=display, cursor=cursor, start=req.start, count=end-req.start,
+                        first=first, breaks=sum(first < gap < stop for gap in rec.break_offsets),
+                        triggers=len(triggers) if triggers is not None else None)
+
+    def read(self, handle, start, count, *, xy=False):
+        with self.lock, self._recording(handle) as (rec, _):
             if not 0 <= start < rec.frames or not 1 <= count <= 1_000_000:
                 raise ValueError('回放区间无效')
             end = min(start + count, rec.frames)
@@ -236,8 +277,6 @@ class PlaybackLibrary:
             for block in rec.blocks(start, end):
                 pos = block.start - rec.start_index - start
                 samples[pos : pos + len(block.samples)] = block.samples
-            if not np.isfinite(samples).all():
-                raise ValueError('采样数据含无效值')
             first = start + rec.start_index
             triggers = rec.triggers(first, end + rec.start_index)
             gaps = rec.metadata.get('break_offsets', [])

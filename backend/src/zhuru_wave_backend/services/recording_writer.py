@@ -256,6 +256,7 @@ class ArchiveWriter:
             'stop_reason': reason,
             'complete': not reason,
             'raw_window_s': s.raw_window_s,
+            'display_window_ms': s.capture_window_ms if hardware else round(s.raw_window_s * 1000),
             'bounds': [s.scan_min, s.scan_max, s.beam_min, s.beam_max],
         }
         if hardware:

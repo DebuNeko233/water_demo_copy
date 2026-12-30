@@ -33,6 +33,7 @@ class RecordingSession:
         self.index = self.single = None
         self.metadata = {}
         # 单通道只允许在外部时域回放中读取，不可作为检测来源。
+        self.external = external
         self.physical_only = source is None and external
         self.roles = () if self.physical_only else (source.scan_channel, source.beam_channel, source.ttlb_channel)
         manifest = self.root/'metadata.json'
@@ -95,8 +96,10 @@ class RecordingSession:
                 while pos < min(stop, h.start+h.frames):
                     end = min(pos+BLOCK_FRAMES, stop, h.start+h.frames)
                     # 返回有所有权的副本，跨分段或关闭映射后仍能安全使用。
-                    yield SampleBlock(pos, np.array(part.values[pos-h.start:end-h.start]),
-                                      self.channels, self.triggers(pos, end))
+                    samples = np.array(part.values[pos-h.start:end-h.start])
+                    if self.external and not np.isfinite(samples).all():
+                        raise ValueError('采样数据含无效值')
+                    yield SampleBlock(pos, samples, self.channels, self.triggers(pos, end))
                     pos = end
             finally:
                 if self.single is None:

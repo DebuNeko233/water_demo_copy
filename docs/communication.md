@@ -315,7 +315,7 @@ POST /api/waveform/acquisition/status 请求体为 {"session_id":"wave-…"}。�
 | status | 无业务参数 | state、reason、frames、blocks、pre_blocks、gaps、queued、capacity、native、hardware_connected、disconnected 和 id |
 | list | 无业务参数 | 本机清单摘要。录制中和收尾中的条目暂不显示，未发布清单的目录标为不可读 |
 | open | id 或 selected，二选一 | 外部 metadata.json 可传 physical=true 按物理通道回看，不自动应用显示角色和 TTL。 selected 为开发者选择的绝对路径。清单与其中任一分段共用整次录制的样点序号。返回只读 handle、采样率、通道映射、行数、段数、单位和完整性标志。最多保留 16 个句柄，重启后需重开 |
-| view | handle、start、count、mode 和通道 | split / overlay 用 channels，xy / crt 用 x、y 和可选 ttl。每窗至多 250,000 行，尾窗可短。返回数值 display 和区间摘要 |
+| view | handle、start、count、mode 和通道 | split / overlay 用 channels，xy / crt / monitor 用 x、y 和可选 ttl。monitor 最长 2 秒且不超过 2500 万行，其他视图至多 250,000 行，尾窗可短。返回数值 display 和区间摘要 |
 | export | handle、start、count | 每次最多 1,000,000 行，越过文件尾则拒绝。返回文件名和行数，不能指定写入路径 |
 
 区间从所选录制的第 0 行起，包含 start，不含 start + count。CSV 的 sample_index 沿用原始文件头的全局序号，time_s 按当前选择的起点从零折算，block_start 和 host_ms 来自触发索引，缺失时为 -1。各通道按物理顺序输出，后缀为 V 或 au。桌面 `system:open-recordings` 复核发送者和开发者身份，只能打开当前数据文件夹下的 recordings 目录。详见[录制说明](recording-playback.md)。
@@ -336,7 +336,9 @@ POST /api/waveform/acquisition/status 请求体为 {"session_id":"wave-…"}。�
 
 ### 回放显示范围
 
-共享录制在 metadata.json 中保存 bounds 和 raw_window_s。录制 open 响应的 recorded_scale 表示原映射是否有可复用的量程，window_s 为建议窗口秒数。view 可传 recorded_scale=true。服务端只在 X、Y 对应录制的原映射时使用已验证的显示范围，先做 TTLB 和视野过滤，再按时间顺序编码。未请求或映射不匹配时继续按当前窗口自动适配。采样数据与区间导出不变。
+共享录制在 metadata.json 中保存 display_window_ms，open 响应通过同名字段给出建议显示时长。检测画面请求示例为 `POST /api/recordings/view`，请求体 `{"admin_token":"<token>","handle":"<handle>","mode":"monitor","x":"X1","y":"Y1","ttl":"X2","start":0,"count":312500}`。显示包沿用导入检测的 viewport、ranges、steps、seams 和 trail_span，原映射量程只用于初始取景。下一次顺播带上上次响应的 cursor，仅取增量。跳转、换通道或游标失效时重建整窗。独立回放不创建生产检测会话。
+
+XY 和 CRT 回放使用共享录制的 bounds 和 raw_window_s。录制 open 响应的 recorded_scale 表示原映射是否有可复用的量程，window_s 为建议窗口秒数。view 可传 recorded_scale=true。服务端只在 X、Y 对应录制的原映射时使用已验证的显示范围，先做 TTLB 和视野过滤，再按时间顺序编码。未请求或映射不匹配时继续按当前窗口自动适配。采样数据与区间导出不变。
 
 ### 检测报警
 

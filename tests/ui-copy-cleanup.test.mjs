@@ -91,7 +91,7 @@ test('follow mode reuses the live monitor canvas and keeps transport and playbac
   assert.match(collector,/props.session\?'monitor':'overlay'/)
   assert.match(collector,/if\(monitorView.value\)return\s+const bytes/)
   assert.doesNotMatch(collector,/空格 暂停画面|显示参数不改变原始数据|分箱包络/)
-  assert.match(playback,/data.channels.length<2\?'split':'xy'/)
+  assert.match(playback,/data.channels.length<2\?'split':'monitor'/)
   assert.match(playback,/selected.value.x===x.value && selected.value.y===y.value/)
 })
 

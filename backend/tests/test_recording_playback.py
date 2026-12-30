@@ -358,6 +358,10 @@ def test_permissions_live_playback_and_logout(tmp_path, monkeypatch):
         assert rec['window_s'] == .08 and rec['recorded_scale']
         fixed = call('view', mode='xy', recorded_scale=True, **params)
         assert fixed['display']['bounds'] == [-3, 3, -.2, 2.2]
+        assert rec['display_window_ms'] == 80
+        replay = call('view', mode='monitor', **params)
+        assert replay['display']['viewport']['span'] == 100
+        assert replay['cursor'] and replay['display']['reset']
         original = post('waveform/acquisition/status', session_id=sid)['frame_index']
         for _ in range(4):
             assert call('view', mode='xy', **params)['count'] == 100
@@ -578,3 +582,49 @@ def test_fixed_xy_view_gates_visible_points_and_preserves_gaps():
     assert path[-3:] == bytes([0, 1, 0])
     np.testing.assert_array_equal(np.frombuffer(path[:-3], '<f4').reshape(-1, 2), data[[0, 2, 4], :2])
     np.testing.assert_array_equal(data, original)
+
+
+def test_monitor_replay_matches_import_and_recovers_from_stale_cursor(tmp_path):
+    from zhuru_wave_backend.services.recording_session import RecordingSession
+    from zhuru_wave_backend.services.scope_data import DisplayWindow
+    from zhuru_wave_backend.services.waveform_pipeline import WaveformPipeline
+
+    key, blocks = fixture(tmp_path, hardware=True)
+    lib = PlaybackLibrary(tmp_path)
+    data = lib.open(key, None)
+    assert data['display_window_ms'] == 250
+    source = VideoSourceSettings(scan_channel='X2', beam_channel='X1', ttlb_channel='Y1',
+                                 import_window_ms=40)
+    req = SimpleNamespace(handle=data['handle'], x=data['x'], y=data['y'], ttl=data['ttl'],
+                          count=800, cursor=None, start=0)
+    root = tmp_path / key
+    rec = RecordingSession(root / 'part_0001.zwraw', source, manifest=root / 'metadata.json', external=True)
+    try:
+        pipe = WaveformPipeline(source, rec.frames / rec.rate, recording=rec, hi=rec.frames)
+        cap = SimpleNamespace(source=source, pipeline=pipe, index=1)
+        monitor = DisplayWindow(track=True)
+        for index, start in [(1, 0), (2, 667)]:
+            cap.index, req.start = index, start
+            expected = monitor.offline(cap)
+            frame = lib.monitor(req)
+            assert frame['display'] == dict(expected, unit='V')
+            assert frame['display']['reset'] == (index == 1)
+            if index == 1:
+                stale = frame['cursor']
+                # 录制量程外的有效点仍参与居中和扩展，TTLB 高电平不参与。
+                samples = np.concatenate([b.samples for b in blocks])[:800]
+                visible = samples[samples[:, 1] < .2]
+                ranges = [row for b in expected['batches'] for row in b['ranges']]
+                assert min(r[2] for r in ranges) == visible[:, 0].min() < source.beam_min
+            req.cursor = frame['cursor']
+        req.cursor, req.start = stale, 700
+        assert lib.monitor(req)['display']['reset']
+        req.cursor, req.start = None, 0
+        cap.index = 1
+        assert lib.monitor(req)['display'] == dict(DisplayWindow(track=True).offline(cap), unit='V')
+        req.ttl = req.x
+        with pytest.raises(ValueError):
+            lib.monitor(req)
+    finally:
+        rec.close()
+        lib.close()

@@ -4,6 +4,7 @@ import { ElIcon } from 'element-plus'
 import { Refresh, Upload, VideoPlay, VideoPause, ArrowLeft, ArrowRight, Download, Files, Aim } from '@element-plus/icons-vue'
 import SplineControls from '../components/SplineControls.vue'
 import WaveScope from '../components/WaveScope.vue'
+import WaveViewPad from '../components/WaveViewPad.vue'
 import { recordings, type Playback, type RecentCapture, type RecordingItem, type ScopeFrame } from '../services/recordings'
 
 const props=defineProps<{token:string; visible:boolean; recent:RecentCapture[]; revision:string}>()
@@ -35,7 +36,11 @@ const frame = shallowRef<ScopeFrame>()
 const mode = ref('xy'), channels = ref<string[]>([]), x = ref(''), y = ref(''), ttl = ref('')
 const start = ref(0), width = ref(10000), playing = ref(false), interval = ref(400)
 const first = ref(0), end = ref(0), notice = ref(''), loading = ref(false)
-const modes = {xy:'XY 轨迹',split:'分轨',overlay:'叠加',crt:'CRT 余辉'}
+const scope = ref<InstanceType<typeof WaveScope>>()
+const scopeKey = ref('')
+const windowMs = ref(250)
+const monitor = computed(()=>mode.value==='monitor')
+const modes = {monitor:'检测画面',xy:'XY 轨迹',split:'分轨',overlay:'叠加',crt:'CRT 余辉'}
 const fit = ref(false)
 const recordedScale = computed(()=>selected.value?.recorded_scale && selected.value.x===x.value && selected.value.y===y.value)
 const plotDisplay = computed(()=>{
@@ -49,9 +54,29 @@ const axisTitle = computed(()=>{
   const [a,b,c,e]=d.bounds.map(v=>Number(v.toPrecision(4)))
   return 'X '+a+' … '+b+'   Y '+c+' … '+e+' '+d.unit
 })
-const count = computed(()=>Math.min(width.value,selected.value?.frames??0))
-const maxStart = computed(()=>Math.max(0,(selected.value?.frames??0)-1))
-const pair = computed(()=>mode.value==='xy'||mode.value==='crt')
+const count = computed(()=>{
+  const data=selected.value
+  if(!data)return 0
+  const samples=monitor.value ? Math.max(1,Math.round(data.rate*windowMs.value/1000)) : width.value
+  return Math.min(samples,data.frames)
+})
+const maxStart = computed(()=>Math.max(0,(selected.value?.frames??0)-(monitor.value?count.value:1)))
+const pair = computed(()=>monitor.value||mode.value==='xy'||mode.value==='crt')
+let tick=0
+function nextStart(current:ScopeFrame){
+  if(!monitor.value)return current.start+current.count
+  // 每次移动约 1/30 秒，保留重叠部分。末尾停在最后一个完整视窗。
+  // 按累计时间取整，避免 1.25 MSa/s 等档位每帧积累误差。
+  const rate=selected.value!.rate
+  const offset=(i:number)=>Math.ceil(i*rate/30-1e-7)
+  const step=Math.min(current.count,Math.max(1,offset(tick+1)-offset(tick)))
+  tick++
+  return Math.min(maxStart.value,current.start+step)
+}
+function fitMonitor(){
+  notice.value=scope.value?.fitView()?'':'当前没有可适应的完整波形'
+}
+function pan(dx:number,dy:number){scope.value?.adjustView({dx,dy})}
 const channelName = (name:string)=>'CH'+(['X1','Y1','X2','Y2'].indexOf(name)+1)
 const format = (n:number)=>n.toLocaleString()
 
@@ -90,13 +115,14 @@ async function load(file:FileRef, label=''){
     if('selected' in file && !props.recent.some(item=>item.path===file.selected))
       emit('remember',{path:file.selected,created:Date.now(),frames:data.frames,rate:data.rate,source:'external'})
     selected.value=data
-    mode.value=data.channels.length<2?'split':'xy'
+    mode.value=data.channels.length<2?'split':'monitor'
+    windowMs.value=data.display_window_ms??250
     fit.value=false
     x.value=data.x;y.value=data.y;ttl.value=data.ttl
     channels.value=data.channels.slice()
     start.value=0
     width.value=Math.min(data.frames,250000,Math.max(1,Math.round(data.rate*data.window_s)))
-    first.value=0;end.value=width.value
+    first.value=0;end.value=count.value
     await draw()
   } catch { if(id===requestId)notice.value='无法打开录制，请检查清单、分段和采集索引是否完整' }
   finally { if(id===requestId)loading.value=false }
@@ -109,30 +135,35 @@ function external(e:Event){
   const path=window.desktop.system.getPathForFile(file)
   if(path)void load({selected:path},file.name)
 }
-async function draw(){
+async function draw(cursor?:string){
   const data=selected.value
   if(!data||disposed)return
   clearTimeout(timer)
   const id=++requestId
   loading.value=true
   notice.value=''
+  windowMs.value=Math.max(20,Math.min(2000,Math.round(Number(windowMs.value)||250)))
   start.value=Math.max(0,Math.min(maxStart.value,Math.trunc(Number(start.value)||0)))
   width.value=Math.max(1,Math.min(250000,Math.trunc(Number(width.value)||1)))
   if(!pair.value&&!channels.value.length){
     pause();frame.value=undefined;loading.value=false;notice.value='至少选择一路时域通道';return
   }
+  if(!cursor)tick=0
   const began=performance.now()
+  const key=[data.handle,mode.value,x.value,y.value,ttl.value].join(':')
+  const delay=monitor.value?Math.min(1000/30,windowMs.value):interval.value
   try{
     const next=await recordings(props.token,'view',{handle:data.handle,mode:mode.value,start:start.value,
-      count:count.value,channels:channels.value.slice(),...(pair.value?{x:x.value,y:y.value,ttl:ttl.value,recorded_scale:!!recordedScale.value&&!fit.value}:{})})
+      count:count.value,cursor,channels:channels.value.slice(),...(pair.value?{x:x.value,y:y.value,ttl:ttl.value,recorded_scale:!!recordedScale.value&&!fit.value}:{})})
     if(id!==requestId)return
+    scopeKey.value=key
     frame.value=next
     if(playing.value && props.visible){
       if(next.start+next.count>=data.frames)pause()
       else timer=setTimeout(()=>{
-        start.value=next.start+next.count
-        void draw()
-      },Math.max(0,interval.value-(performance.now()-began)))
+        start.value=nextStart(next)
+        void draw(next.cursor)
+      },Math.max(0,delay-(performance.now()-began)))
     }
   } catch {
     if(id===requestId){pause();frame.value=undefined;notice.value='读取失败，请核对通道、文件及样点范围'}
@@ -140,7 +171,8 @@ async function draw(){
 }
 function axis(which:'x'|'y'){
   if(x.value===y.value){
-    const other=selected.value!.channels.find(ch=>ch!==x.value&&ch!==ttl.value)
+    const available=selected.value!.channels.filter(ch=>ch!==x.value)
+    const other=available.find(ch=>ch!==ttl.value)??available[0]
     if(which==='x')y.value=other!
     else x.value=other!
   }
@@ -149,16 +181,21 @@ function axis(which:'x'|'y'){
 }
 function play(){
   if(playing.value){pause();return}
-  if(frame.value && frame.value.start===start.value){
-    const next=frame.value.start+frame.value.count
-    start.value=next>=selected.value!.frames?0:next
+  const current=frame.value
+  let cursor:string|undefined
+  if(current && current.start===start.value){
+    if(current.start+current.count>=selected.value!.frames) start.value=0
+    else {
+      start.value=nextStart(current)
+      cursor=current.cursor
+    }
   }
   playing.value=true
-  void draw()
+  void draw(cursor)
 }
 function move(n:number){
   pause()
-  start.value=Math.min(maxStart.value,Math.max(0,start.value+n*width.value))
+  start.value=Math.min(maxStart.value,Math.max(0,start.value+n*count.value))
   void draw()
 }
 function useWindow(){
@@ -234,25 +271,29 @@ defineExpose({review,saving})
         <div class="review-scope">
           <div class="row options">
             <div class="mode-list">
-              <button v-for="(label,key) in modes" :key="key" :disabled="selected.channels.length<2&&(key==='xy'||key==='crt')"
+              <button v-for="(label,key) in modes" :key="key" :disabled="selected.channels.length<2&&(key==='monitor'||key==='xy'||key==='crt')"
                 :aria-pressed="mode===key" @click="mode=key;draw()">{{label}}</button>
             </div>
             <div v-if="pair" class="row push">
-              <button v-if="recordedScale" class="wc-tool" :aria-pressed="fit" :title="fit?'恢复录制量程':'自动适配当前窗口'"
+              <button v-if="monitor" class="wc-tool" title="适应当前波形" aria-label="适应当前波形" @click="fitMonitor"><el-icon><Aim/></el-icon></button>
+              <button v-else-if="recordedScale" class="wc-tool" :aria-pressed="fit" :title="fit?'恢复录制量程':'自动适配当前窗口'"
                 aria-label="自动适配当前窗口" @click="fit=!fit;draw()"><el-icon><Aim/></el-icon></button>
               <label>X<select v-model="x" @change="axis('x')"><option v-for="ch in selected.channels" :key="ch" :value="ch">{{channelName(ch)}}</option></select></label>
               <label>Y<select v-model="y" @change="axis('y')"><option v-for="ch in selected.channels" :key="ch" :value="ch">{{channelName(ch)}}</option></select></label>
-              <label>TTLB<select v-model="ttl" @change="draw"><option value="">关闭</option>
+              <label>TTLB<select v-model="ttl" @change="draw()"><option value="">关闭</option>
                 <option v-for="ch in selected.channels.filter(v=>v!==x&&v!==y)" :key="ch" :value="ch">{{channelName(ch)}} 低有效</option>
               </select></label>
             </div>
             <div v-else class="row push">
               <label v-for="ch in selected.channels" :key="ch"><input v-model="channels" type="checkbox" :value="ch"
-                :disabled="channels.length===1&&channels.includes(ch)" @change="draw">{{channelName(ch)}}</label>
+                :disabled="channels.length===1&&channels.includes(ch)" @change="draw()">{{channelName(ch)}}</label>
             </div>
           </div>
-          <div class="plot" :title="axisTitle" :class="{paired:plotDisplay?.format==='xy-f32le-link-v1'}">
-            <WaveScope v-if="plotDisplay&&visible" :display="plotDisplay"/>
+          <div class="plot point-viewport" :title="monitor?'':axisTitle" :class="{paired:!monitor&&plotDisplay?.format==='xy-f32le-link-v1'}">
+            <!-- 切页只暂停，不销毁承载增量批次的画布。 -->
+            <WaveScope v-if="plotDisplay" :key="scopeKey" ref="scope" :display="plotDisplay"/>
+            <WaveViewPad v-if="monitor&&frame?.cursor" @pan="pan" @zoom="scope?.adjustView({zoom:$event})"
+                         @center="scope?.adjustView({center:true})"/>
             <span v-if="loading&&!playing">读取中…</span>
           </div>
           <div class="row metadata">
@@ -274,9 +315,10 @@ defineExpose({review,saving})
             <button class="wc-tool" title="上一窗" aria-label="上一窗" :disabled="start<=0" @click="move(-1)"><el-icon><ArrowLeft/></el-icon></button>
             <button class="wc-btn primary" @click="play"><el-icon><component :is="playing?VideoPause:VideoPlay"/></el-icon>{{playing?'暂停':'播放'}}</button>
             <button class="wc-tool" title="下一窗" aria-label="下一窗" :disabled="start+count>=selected.frames" @click="move(1)"><el-icon><ArrowRight/></el-icon></button>
-            <select v-model.number="interval" aria-label="播放间隔"><option :value="1000">1 秒/窗</option><option :value="400">0.4 秒/窗</option><option :value="150">0.15 秒/窗</option><option :value="1000/30">30 帧/秒</option></select>
+            <select v-if="!monitor" v-model.number="interval" aria-label="播放间隔"><option :value="1000">1 秒/窗</option><option :value="400">0.4 秒/窗</option><option :value="150">0.15 秒/窗</option><option :value="1000/30">30 帧/秒</option></select>
             <label class="push">起始帧<input v-model.number="start" type="number" min="0" :max="maxStart" @focus="pause" @change="move(0)"></label>
-            <label>每窗帧数<input v-model.number="width" type="number" min="1" max="250000" @focus="pause" @change="move(0)"></label>
+            <label v-if="monitor">显示窗口 (ms)<input v-model.number="windowMs" type="number" min="20" max="2000" @focus="pause" @change="move(0)"></label>
+            <label v-else>每窗帧数<input v-model.number="width" type="number" min="1" max="250000" @focus="pause" @change="move(0)"></label>
             <button class="wc-btn" :aria-expanded="expanded" @click="expanded=!expanded;if(expanded)useWindow()"><el-icon><Download/></el-icon>区间导出</button>
           </div>
           <div v-if="expanded" class="row clip">

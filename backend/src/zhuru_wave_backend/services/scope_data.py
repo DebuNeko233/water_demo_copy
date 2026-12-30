@@ -215,6 +215,11 @@ class DisplayWindow:
             lo, hi = pipe.sample_span(t, cap.source.import_window_ms / 1000)
         else:
             lo, hi = pipe.previous.geometry
+        seconds = cap.source.import_window_ms / 1000 if cap.source.kind == 'csv' else cap.source.raw_window_s
+        return self.recorded(pipe, cap.source, lo, hi, seconds * pipe.rate, analysis=analysis)
+
+    def recorded(self, pipe, source, lo, hi, span, *, analysis=False):
+        """导入检测与独立回放共用的样点窗口，显示层不推进检测器。"""
         reset = self.last is None or not lo <= self.last <= hi
         if reset:
             if self.tracker:
@@ -232,15 +237,14 @@ class DisplayWindow:
             b = min(a+step, hi)
             limit = max(1, round(MAX_POINTS*(b-a)/(hi-start)))
             paths, steps, thinned, seams, ranges = self._section(
-                pipe, a, b, min(limit, 12000), _bounds(cap.source), analysis)
+                pipe, a, b, min(limit, 12000), _bounds(source), analysis)
             batches.append(dict(start=a, stop=b, paths=paths, steps=steps, thinned=thinned, seams=seams))
             if not analysis:
                 batches[-1]['ranges'] = ranges
         self.last = hi
-        result = packet(cap.source, batches, reset=reset, begin=lo, end=hi, rate=pipe.rate)
+        result = packet(source, batches, reset=reset, begin=lo, end=hi, rate=pipe.rate)
         if not analysis:
-            seconds = cap.source.import_window_ms / 1000 if cap.source.kind == 'csv' else cap.source.raw_window_s
-            result['viewport'] = dict(auto=False, span=seconds * pipe.rate)
+            result['viewport'] = dict(auto=False, span=span)
             self._retain(batches, lo, reset)
             if self.tracker:
                 self.tracker.attach(result)
